@@ -1346,3 +1346,30 @@ test_that("trials with matrix and data-frame params round-trip across verified a
   expect_equal(loaded[[1]]@params$weights, matrix(1:2, ncol = 1))
   expect_equal(loaded[[2]]@params$weights, matrix(3:6, nrow = 2, ncol = 2))
 })
+
+test_that("publishing over an existing trial log preserves trust errors without double-closing holds", {
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "trials.jsonl")
+  t1 <- create_trial("HoldOpt", list(k = 1), trial_id = "trial_hold_1")
+  t2 <- create_trial("HoldOpt", list(k = 2), trial_id = "trial_hold_2")
+
+  write_trials_jsonl(list(t1), path)
+
+  # Releasing an already-closed hold is a safe no-op
+  hold <- artifact_file_hold(path)
+  expect_no_error(artifact_file_hold_release(hold))
+  expect_no_error(artifact_file_hold_release(hold))
+
+  # An error after releasing existing_hold must preserve the trust error class
+  withr::local_options(list(
+    dsprrr.trial_log_publication_hook = function(phase, path, temporary, what) {
+      if (identical(phase, "after_publish")) {
+        trial_log_trust_abort("simulated post-publish trust failure")
+      }
+    }
+  ))
+  expect_error(
+    write_trials_jsonl(list(t2), path, append = FALSE),
+    class = "dsprrr_trial_log_trust_error"
+  )
+})

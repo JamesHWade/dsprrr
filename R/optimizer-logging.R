@@ -845,8 +845,14 @@ trial_log_atomic_publish <- function(path, what, guard, writer, verifier) {
     trial_log_trust_abort(paste0(what, " target is a symbolic link"))
   }
   existing <- NULL
-  existing_hold <- NULL
-  on.exit(artifact_file_hold_release(existing_hold), add = TRUE)
+  existing_hold_state <- new.env(parent = emptyenv())
+  existing_hold_state$hold <- NULL
+  release_existing_hold <- function() {
+    artifact_file_hold_release(existing_hold_state$hold)
+    existing_hold_state$hold <- NULL
+    invisible(NULL)
+  }
+  on.exit(release_existing_hold(), add = TRUE)
   if (file.exists(path)) {
     trial_log_assert_private_file(path, what, guard)
     existing <- trial_log_file_identity(path, guard)$identity
@@ -860,13 +866,14 @@ trial_log_atomic_publish <- function(path, what, guard, writer, verifier) {
         parent = existing_hold
       )
     }
+    existing_hold_state$hold <- existing_hold
   }
 
   private_storage_atomic_publish(
     path = path,
     what = what,
     existing = existing,
-    existing_hold = existing_hold,
+    release_existing_hold = release_existing_hold,
     get_identity = function(candidate) {
       trial_log_file_identity(candidate, guard)
     },
@@ -906,7 +913,6 @@ trial_log_atomic_publish <- function(path, what, guard, writer, verifier) {
     ),
     check_symlink_on_absent = TRUE
   )
-  existing_hold <- NULL
   invisible(path)
 }
 

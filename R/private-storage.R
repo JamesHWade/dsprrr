@@ -205,7 +205,7 @@ private_storage_atomic_publish <- function(
   path,
   what,
   existing = NULL,
-  existing_hold = NULL,
+  release_existing_hold = NULL,
   get_identity,
   assert_parent,
   abort_trust,
@@ -299,8 +299,8 @@ private_storage_atomic_publish <- function(
 
   artifact_file_hold_release(staging_hold)
   staging_hold <- NULL
-  if (!is.null(existing_hold)) {
-    artifact_file_hold_release(existing_hold)
+  if (is.function(release_existing_hold)) {
+    release_existing_hold()
   }
 
   tryCatch(

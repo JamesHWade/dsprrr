@@ -172,8 +172,11 @@ artifact_file_hold <- function(path) {
 }
 
 artifact_file_hold_release <- function(connection) {
-  if (inherits(connection, "connection") && isOpen(connection)) {
-    close(connection)
+  if (inherits(connection, "connection")) {
+    is_open <- tryCatch(isOpen(connection), error = function(e) FALSE)
+    if (isTRUE(is_open)) {
+      close(connection)
+    }
   }
   invisible(NULL)
 }
