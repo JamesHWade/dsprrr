@@ -427,7 +427,9 @@ test_that("module_metrics extracts predictions even when estimate name matches t
 test_that("session_cost preserves unknown NA costs in per-model breakdown", {
   env <- dsprrr:::.dsprrr_env
   old_history <- env$prompt_history
-  on.exit(env$prompt_history <- old_history, add = TRUE)
+  withr::defer({
+    env$prompt_history <- old_history
+  })
 
   env$prompt_history <- list(
     list(
