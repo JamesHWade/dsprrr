@@ -978,10 +978,6 @@ optimizer_checkpoint_file_identity <- function(path, guard) {
   )
 }
 
-optimizer_checkpoint_identity_core <- function(identity) {
-  private_storage_identity_fields(identity, include_content = FALSE)
-}
-
 optimizer_checkpoint_identity_content <- function(
   identity,
   include_change_time = TRUE

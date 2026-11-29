@@ -701,18 +701,6 @@ trial_log_known_files <- function() {
   )
 }
 
-trial_log_identity_value <- function(
-  identity,
-  include_content = FALSE,
-  include_change_time = TRUE
-) {
-  private_storage_identity_fields(
-    identity,
-    include_content = include_content,
-    include_change_time = include_change_time
-  )
-}
-
 trial_log_assert_same_file <- function(
   before,
   after,
@@ -2165,45 +2153,14 @@ write_trials_jsonl <- function(trials, path, append = FALSE) {
   invisible(original_path)
 }
 
-trial_log_simplify_json_value <- function(x) {
+trial_log_has_json_array <- function(x) {
   if (!is.list(x) || length(x) == 0L) {
-    return(x)
+    return(FALSE)
   }
-  if (!is.null(names(x))) {
-    return(lapply(x, trial_log_simplify_json_value))
+  if (is.null(names(x))) {
+    return(TRUE)
   }
-  all_scalar <- all(vapply(
-    x,
-    function(el) is.null(el) || (is.atomic(el) && length(el) == 1L),
-    logical(1)
-  ))
-  if (!all_scalar) {
-    return(lapply(x, trial_log_simplify_json_value))
-  }
-  non_null <- Filter(Negate(is.null), x)
-  if (length(non_null) == 0L) {
-    return(x)
-  }
-  types <- unique(vapply(non_null, typeof, character(1)))
-  if (
-    length(types) == 1L ||
-      (length(types) == 2L && all(types %in% c("integer", "double")))
-  ) {
-    na_val <- if ("character" %in% types) {
-      NA_character_
-    } else if ("double" %in% types) {
-      NA_real_
-    } else if ("integer" %in% types) {
-      NA_integer_
-    } else {
-      NA
-    }
-    return(unlist(
-      lapply(x, function(el) if (is.null(el)) na_val else el),
-      use.names = FALSE
-    ))
-  }
-  x
+  any(vapply(x, trial_log_has_json_array, logical(1)))
 }
 
 trial_log_parse_jsonl_lines <- function(lines, path) {
@@ -2216,8 +2173,10 @@ trial_log_parse_jsonl_lines <- function(lines, path) {
     !is.null(x) && length(x) > 0 && !is.na(x) && nzchar(x)
   }
 
-  # Parse each line once with simplifyVector = FALSE so schema validation and
-  # trace_context_validate() receive exact JSON structure.
+  # Parse each line with simplifyVector = FALSE so schema validation and
+  # trace_context_validate() receive exact JSON structure, falling back to
+  # default jsonlite simplification only when a payload contains a JSON array
+  # (preserving vectors, matrices, and data frames identically).
   parsed_trials <- lapply(seq_along(lines), function(i) {
     line <- lines[[i]]
 
@@ -2225,6 +2184,15 @@ trial_log_parse_jsonl_lines <- function(lines, path) {
       {
         data <- jsonlite::fromJSON(line, simplifyVector = FALSE)
         validate_trial_record(data)
+
+        needs_simplify <- trial_log_has_json_array(data$params) ||
+          trial_log_has_json_array(data$metric_summary) ||
+          trial_log_has_json_array(data$cost_summary)
+        simplified <- if (needs_simplify) {
+          jsonlite::fromJSON(line)
+        } else {
+          data
+        }
 
         # Parse timestamps
         start_time <- if (is_valid_timestamp(data$start_time)) {
@@ -2239,9 +2207,7 @@ trial_log_parse_jsonl_lines <- function(lines, path) {
           NULL
         }
 
-        cost_summary <- as.list(trial_log_simplify_json_value(
-          data$cost_summary
-        ))
+        cost_summary <- as.list(simplified$cost_summary)
         if ("total_cost" %in% names(cost_summary)) {
           cost_summary$total_cost <- normalize_trial_cost(
             cost_summary$total_cost
@@ -2271,10 +2237,8 @@ trial_log_parse_jsonl_lines <- function(lines, path) {
         Trial(
           trial_id = data$trial_id,
           optimizer_name = data$optimizer_name,
-          params = as.list(trial_log_simplify_json_value(data$params)),
-          metric_summary = as.list(
-            trial_log_simplify_json_value(data$metric_summary)
-          ),
+          params = as.list(simplified$params),
+          metric_summary = as.list(simplified$metric_summary),
           cost_summary = cost_summary,
           start_time = start_time,
           end_time = end_time,

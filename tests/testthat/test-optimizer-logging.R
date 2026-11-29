@@ -1322,3 +1322,27 @@ test_that("trial-log chmod remedies safely quote unusual paths", {
   expect_s3_class(condition, "dsprrr_trial_log_trust_error")
   expect_match(conditionMessage(condition), shQuote(path), fixed = TRUE)
 })
+
+test_that("trials with matrix and data-frame params round-trip across verified appends", {
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "trials.jsonl")
+
+  t1 <- create_trial(
+    "MatrixOpt",
+    list(weights = matrix(1:2, ncol = 1), label = "first"),
+    trial_id = "trial_matrix_1"
+  )
+  t2 <- create_trial(
+    "MatrixOpt",
+    list(weights = matrix(3:6, nrow = 2, ncol = 2), label = "second"),
+    trial_id = "trial_matrix_2"
+  )
+
+  write_trials_jsonl(list(t1), path)
+  expect_no_error(write_trials_jsonl(list(t2), path, append = TRUE))
+
+  loaded <- read_trials_jsonl(path)
+  expect_length(loaded, 2L)
+  expect_equal(loaded[[1]]@params$weights, matrix(1:2, ncol = 1))
+  expect_equal(loaded[[2]]@params$weights, matrix(3:6, nrow = 2, ncol = 2))
+})
