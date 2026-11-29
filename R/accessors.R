@@ -333,12 +333,16 @@ print.dsprrr_cost_summary <- function(x, ...) {
     return(invisible(x))
   }
 
-  cli::cli_alert_success("Total Cost: ${round(x$total, 4)}")
+  if (is.na(x$total)) {
+    cli::cli_alert_info("Total Cost: unknown (missing cost data)")
+  } else {
+    cli::cli_alert_success("Total Cost: ${round(x$total, 4)}")
+  }
   cli::cli_text("{.field Items}: {nrow(x$costs)}")
 
   if (x$n_missing > 0) {
     cli::cli_alert_warning(
-      "{.field Missing}: {x$n_missing} items without cost data"
+      "{.field Missing}: {x$n_missing} item{?s} without cost data"
     )
   }
 

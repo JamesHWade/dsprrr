@@ -1779,7 +1779,7 @@ TrialLog <- R6::R6Class(
     #' @param trial A trial record created by [create_trial()].
     #' @param persist Whether to immediately persist to disk if log_dir is set.
     add_trial = function(trial, persist = TRUE) {
-      if (!inherits(trial, "dsprrr::Trial")) {
+      if (!S7::S7_inherits(trial, Trial)) {
         cli::cli_abort("{.arg trial} must be a Trial object")
       }
 
@@ -2279,7 +2279,7 @@ trial_log_parse_jsonl_lines <- function(lines, path) {
   })
 
   # Filter out failed parses (NULL values)
-  trials <- Filter(Negate(is.null), parsed_trials)
+  trials <- purrr::compact(parsed_trials)
 
   # Returning an empty list after rejecting every record is indistinguishable
   # from reading an empty log, so a total failure has to be loud.

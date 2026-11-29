@@ -754,7 +754,7 @@ artifact_serialize_signature <- function(
   exclusions,
   path
 ) {
-  if (!inherits(signature, "dsprrr::Signature")) {
+  if (!S7::S7_inherits(signature, Signature)) {
     cli::cli_abort(
       "Artifact module has an invalid signature",
       class = "dsprrr_artifact_malformed"

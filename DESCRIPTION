@@ -37,7 +37,7 @@ Imports:
     jsonlite,
     mirai,
     nanonext,
-    purrr,
+    purrr (>= 1.0.0),
     R6,
     rlang,
     S7 (>= 1.0.0),

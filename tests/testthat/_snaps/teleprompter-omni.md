@@ -103,7 +103,7 @@
       compile(make_omni_mock_module(), make_omni(parallel = TRUE), omni_trainset,
       valset = omni_valset, .llm = list(provider = "not-serializable"))
     Condition
-      Error in `assert_ellmer_chat()`:
+      Error in `compile()`:
       ! `.llm` must be an ellmer Chat R6 object
       x Got <list>.
       i Create one with an `ellmer::chat_*()` constructor.

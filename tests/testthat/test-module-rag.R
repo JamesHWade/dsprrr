@@ -150,3 +150,84 @@ test_that("pipelines, tools, workflows and vitals tasks leave supplied inputs to
     as_vitals_task(rag, data, scorer = vitals::detect_includes(), .llm = llm)
   )
 })
+
+test_that("RAGModule uses shared caching, rollout_id, multimodal payloads, and truthful NA tokens", {
+  local_reset_cache()
+  configure_cache(enable = TRUE, enable_memory = TRUE, enable_disk = FALSE)
+  clear_cache()
+
+  calls <- 0L
+  received_prompts <- list()
+  testthat::local_mocked_bindings(
+    chat_structured_parts = function(llm, prompt, output_type) {
+      calls <<- calls + 1L
+      received_prompts[[calls]] <<- prompt
+      list(answer = paste0("Paris-", calls))
+    },
+    .package = "dsprrr"
+  )
+  llm <- suppressWarnings(ellmer::chat_openai(
+    api_key = "dummy-key",
+    model = "gpt-4o-mini"
+  ))
+  rag <- rag_module(
+    "question, image -> answer",
+    retriever = function(query, k) "Paris is the capital of France."
+  )
+
+  # Cache miss then hit on repeat call
+  r1 <- rag$forward(list(question = "Capital?"), .llm = llm, trace = FALSE)
+  expect_identical(calls, 1L)
+  expect_identical(r1$metadata[[1]]$cache, "miss")
+  expect_identical(r1$metadata[[1]]$provider_calls, 1L)
+
+  r2 <- rag$forward(list(question = "Capital?"), .llm = llm, trace = FALSE)
+  expect_identical(calls, 1L)
+  expect_identical(r2$metadata[[1]]$cache, "hit")
+  expect_identical(r2$metadata[[1]]$provider_calls, 0L)
+
+  # Different rollout_id bypasses prior cached response
+  rag$forward(
+    list(question = "Capital?"),
+    .llm = llm,
+    trace = FALSE,
+    rollout_id = "rollout-2"
+  )
+  expect_identical(calls, 2L)
+
+  # Multimodal Content input is forwarded as a Content list payload
+  img <- ellmer::ContentImageRemote(url = "https://example.com/paris.png")
+  rag$forward(
+    list(question = "What city is this?", image = img),
+    .llm = llm,
+    trace = FALSE,
+    .cache = FALSE
+  )
+  expect_identical(calls, 3L)
+  expect_true(is.list(received_prompts[[3]]))
+  expect_true(inherits(received_prompts[[3]][[1]], "ellmer::ContentText"))
+  expect_true(inherits(
+    received_prompts[[3]][[2]],
+    "ellmer::ContentImageRemote"
+  ))
+
+  # Truthful NA tokens when assistant turn has unknown token counts
+  na_turn <- ellmer::AssistantTurn(
+    contents = list(ellmer::ContentText("Paris")),
+    tokens = c(NA_integer_, NA_integer_, NA_integer_),
+    cost = NA_real_,
+    duration = 0.01
+  )
+  na_llm <- new_test_chat(
+    chat_structured = function(...) list(answer = "Paris"),
+    turns = list(na_turn),
+    model = "mock-rag-model"
+  )
+  r_na <- rag$forward(
+    list(question = "Capital?"),
+    .llm = na_llm,
+    trace = FALSE,
+    .cache = FALSE
+  )
+  expect_true(is.na(r_na$metadata[[1]]$total_tokens))
+})

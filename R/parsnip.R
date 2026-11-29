@@ -299,7 +299,7 @@ fit_llm_predict <- function(
   if (is.character(signature) && length(signature) == 1L) {
     signature <- parse_signature(signature)
   }
-  if (!inherits(signature, "dsprrr::Signature")) {
+  if (!S7::S7_inherits(signature, Signature)) {
     cli::cli_abort(
       "{.arg signature} must be one signature string or the result of {.fn signature}"
     )
@@ -504,18 +504,20 @@ top_p <- function(range = c(0, 1), trans = NULL) {
 #' and `"high"`. Use it instead of [temperature()] when tuning a reasoning
 #' model.
 #'
+#' @param values Character vector of allowed effort levels (default
+#'   `c("low", "medium", "high")`).
 #' @return A dials qualitative parameter.
 #' @export
 #' @family integrations
 #' @examplesIf rlang::is_installed("dials")
 #' reasoning_effort()
 #' dials::grid_regular(reasoning_effort())
-reasoning_effort <- function() {
+reasoning_effort <- function(values = c("low", "medium", "high")) {
   rlang::check_installed("dials", reason = "for reasoning_effort()")
 
   dials::new_qual_param(
     type = "character",
-    values = c("low", "medium", "high"),
+    values = values,
     label = c(reasoning_effort = "Reasoning Effort")
   )
 }

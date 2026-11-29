@@ -109,7 +109,7 @@ best_demos <- function(module, as_tibble = FALSE) {
     # Convert list of demos to tibble
     if (is.list(demos) && !is.data.frame(demos)) {
       # Each demo is typically a list with input/output fields
-      tibble::as_tibble(do.call(rbind, lapply(demos, as.data.frame)))
+      purrr::list_rbind(lapply(demos, tibble::as_tibble))
     } else if (is.data.frame(demos)) {
       tibble::as_tibble(demos)
     } else {
@@ -408,7 +408,7 @@ config_diff <- function(module, baseline = NULL) {
     )
   })
 
-  result <- do.call(rbind, rows)
+  result <- purrr::list_rbind(rows)
 
   # Sort changed items first
   result[order(!result$changed), ]

@@ -32,7 +32,12 @@ is_ellmer_chat <- function(chat) {
 
 #' Validate a current ellmer Chat
 #' @noRd
-assert_ellmer_chat <- function(chat, arg = "chat", allow_null = FALSE) {
+assert_ellmer_chat <- function(
+  chat,
+  arg = "chat",
+  allow_null = FALSE,
+  call = rlang::caller_env()
+) {
   if (isTRUE(allow_null) && is.null(chat)) {
     return(chat)
   }
@@ -43,7 +48,8 @@ assert_ellmer_chat <- function(chat, arg = "chat", allow_null = FALSE) {
         "x" = "Got {.cls {class(chat)[1]}}.",
         "i" = "Create one with an {.code ellmer::chat_*()} constructor."
       ),
-      class = "dsprrr_chat_type_error"
+      class = "dsprrr_chat_type_error",
+      call = call
     )
   }
   chat

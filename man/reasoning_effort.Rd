@@ -4,7 +4,11 @@
 \alias{reasoning_effort}
 \title{Reasoning effort parameter for dials}
 \usage{
-reasoning_effort()
+reasoning_effort(values = c("low", "medium", "high"))
+}
+\arguments{
+\item{values}{Character vector of allowed effort levels (default
+\code{c("low", "medium", "high")}).}
 }
 \value{
 A dials qualitative parameter.

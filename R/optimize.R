@@ -251,9 +251,7 @@ is_dials_parameters <- function(x) {
 signature_parameter_defaults <- function(signature, prefix = "input") {
   defaults <- list()
 
-  if (
-    !inherits(signature, "dsprrr::Signature") || length(signature@inputs) == 0
-  ) {
+  if (!S7::S7_inherits(signature, Signature) || length(signature@inputs) == 0) {
     return(defaults)
   }
 
@@ -444,8 +442,8 @@ module_parameters <- function(
 
     label <- stats::setNames(paste("Module", name), name)
 
-    if (all(values %in% c(TRUE, FALSE))) {
-      unique_vals <- sort(unique(as.logical(values)))
+    if (is.logical(values)) {
+      unique_vals <- sort(unique(values))
       return(dials::new_qual_param(
         type = "logical",
         values = unique_vals,
@@ -458,6 +456,12 @@ module_parameters <- function(
       if (rng[1] == rng[2]) {
         rng <- rng + c(-0.1, 0.1)
       }
+      if (identical(name, "temperature")) {
+        return(temperature(range = rng))
+      }
+      if (identical(name, "top_p")) {
+        return(top_p(range = rng))
+      }
       return(dials::new_quant_param(
         type = "double",
         range = rng,
@@ -468,6 +472,9 @@ module_parameters <- function(
 
     if (is.character(values)) {
       unique_vals <- sort(unique(values))
+      if (identical(name, "reasoning_effort")) {
+        return(reasoning_effort(values = unique_vals))
+      }
       return(dials::new_qual_param(
         type = "character",
         values = unique_vals,
@@ -478,12 +485,10 @@ module_parameters <- function(
     NULL
   }
 
-  params <- vector("list", length(param_values))
-  param_names <- names(param_values)
-  for (i in seq_along(param_values)) {
-    params[[i]] <- build_param(param_names[[i]], param_values[[i]])
-  }
-  params <- params[!vapply(params, is.null, logical(1))]
+  params <- unname(purrr::compact(purrr::imap(
+    param_values,
+    function(values, name) build_param(name, values)
+  )))
 
   if (length(params) == 0) {
     return(dials::parameters())

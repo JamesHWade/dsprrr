@@ -135,17 +135,20 @@ run <- function(module, ..., .history = NULL) {
 #' Shared by [run()] methods so every module type rejects malformed `.cache`
 #' values the same way.
 #' @noRd
-validate_cache_arg <- function(.cache) {
+validate_cache_arg <- function(.cache, call = rlang::caller_env()) {
   if (!is.null(.cache)) {
-    if (!is.logical(.cache) || length(.cache) != 1 || is.na(.cache)) {
+    if (!rlang::is_bool(.cache)) {
       cache_value <- .cache
-      cli::cli_abort(c(
-        "{.arg .cache} must be {.code TRUE}, {.code FALSE}, or {.code NULL}",
-        "x" = "You provided: {.cls {class(cache_value)}} with value {.val {cache_value}}",
-        "i" = "{.code TRUE} attempts to use cache (if available)",
-        "i" = "{.code FALSE} bypasses cache for this call",
-        "i" = "{.code NULL} uses global cache configuration (default)"
-      ))
+      cli::cli_abort(
+        c(
+          "{.arg .cache} must be {.code TRUE}, {.code FALSE}, or {.code NULL}",
+          "x" = "You provided: {.cls {class(cache_value)}} with value {.val {cache_value}}",
+          "i" = "{.code TRUE} attempts to use cache (if available)",
+          "i" = "{.code FALSE} bypasses cache for this call",
+          "i" = "{.code NULL} uses global cache configuration (default)"
+        ),
+        call = call
+      )
     }
   }
   invisible(.cache)
@@ -285,15 +288,15 @@ run.Module <- function(
   .verbose = FALSE,
   .concurrency = NULL,
   .progress = TRUE,
-  .return_format = "simple",
+  .return_format = c("simple", "structured"),
   .show_prompt = FALSE,
   .cache = NULL,
   .trace_context = list(),
   .history = NULL
 ) {
   assert_explicit_history_module(module, .history, entrypoint = "run()")
+  .return_format <- rlang::arg_match(.return_format)
   if (!is.null(.history)) {
-    .return_format <- match.arg(.return_format, c("simple", "structured"))
     assert_explicit_history_structured(.history, .return_format)
   }
   if (!is.null(.llm)) {
@@ -308,7 +311,6 @@ run.Module <- function(
   )
 
   concurrency <- resolve_concurrency_control(.concurrency)
-  .return_format <- match.arg(.return_format, c("simple", "structured"))
   validate_cache_arg(.cache)
 
   inputs <- list(...)
@@ -463,13 +465,14 @@ run.PredictModule <- function(
   .verbose = FALSE,
   .concurrency = NULL,
   .progress = TRUE,
-  .return_format = "simple",
+  .return_format = c("simple", "structured"),
   .show_prompt = FALSE,
   .cache = NULL,
   .trace_context = list(),
   .history = NULL
 ) {
   assert_explicit_history_module(module, .history, entrypoint = "run()")
+  .return_format <- rlang::arg_match(.return_format)
   assert_explicit_history_structured(.history, .return_format)
   invocation_trace_fields <- local_trace_context(
     module,
@@ -732,11 +735,17 @@ is_content_input <- function(x) {
     any(grepl("(^|::)Content", class(x)))
 }
 
-#' Build the canonical request payload for a module execution
+#' Build a canonical request payload from an already-rendered prompt
 #' @noRd
-build_module_request <- function(module, inputs) {
-  prompt <- build_prompt(module, inputs)
-  instructions <- module$signature@instructions %||% ""
+build_prompt_request <- function(prompt, instructions = "", inputs = list()) {
+  prompt <- as.character(prompt %||% "")
+  if (length(prompt) != 1L || is.na(prompt)) {
+    prompt <- ""
+  }
+  instructions <- as.character(instructions %||% "")
+  if (length(instructions) != 1L || is.na(instructions)) {
+    instructions <- ""
+  }
   full_prompt <- if (nzchar(instructions) && nzchar(prompt)) {
     paste(instructions, prompt, sep = "\n\n")
   } else if (nzchar(instructions)) {
@@ -746,7 +755,7 @@ build_module_request <- function(module, inputs) {
   }
 
   content_inputs <- unname(Filter(is_content_input, inputs))
-  payload <- if (length(content_inputs) > 0) {
+  payload <- if (length(content_inputs) > 0L) {
     c(list(ellmer::ContentText(full_prompt)), content_inputs)
   } else {
     full_prompt
@@ -757,7 +766,103 @@ build_module_request <- function(module, inputs) {
     instructions = instructions,
     full_prompt = full_prompt,
     payload = payload,
-    is_multimodal = length(content_inputs) > 0
+    is_multimodal = length(content_inputs) > 0L
+  )
+}
+
+#' Build the canonical request payload for a module execution
+#' @noRd
+build_module_request <- function(module, inputs) {
+  build_prompt_request(
+    prompt = build_prompt(module, inputs),
+    instructions = module$signature@instructions %||% "",
+    inputs = inputs
+  )
+}
+
+#' Extract turn, token, cost, duration, and provider-call metadata after a call
+#' @noRd
+extract_call_usage_metadata <- function(
+  llm,
+  turns_before = NULL,
+  cache_status = "unknown"
+) {
+  assistant_turn <- tryCatch(
+    llm$last_turn(role = "assistant"),
+    error = function(e) NULL
+  )
+  user_turn <- tryCatch(
+    llm$last_turn(role = "user"),
+    error = function(e) NULL
+  )
+  turn_delta <- verified_chat_turn_delta(llm, turns_before)
+  turns <- turn_delta %||% list(user_turn, assistant_turn)
+
+  verified_usage <- chat_usage_metadata(llm, turns_before)
+  token_info <- if (!is.na(verified_usage$provider_calls)) {
+    verified_usage[c(
+      "input_tokens",
+      "output_tokens",
+      "cached_input_tokens",
+      "total_tokens"
+    )]
+  } else if (!is.null(assistant_turn) && !is.null(assistant_turn@tokens)) {
+    tokens <- assistant_turn@tokens
+    input_tokens <- tokens[1]
+    output_tokens <- tokens[2]
+    list(
+      input_tokens = input_tokens,
+      output_tokens = output_tokens,
+      cached_input_tokens = tokens[3],
+      total_tokens = if (anyNA(c(input_tokens, output_tokens))) {
+        NA_integer_
+      } else {
+        as.integer(input_tokens + output_tokens)
+      }
+    )
+  } else {
+    list(
+      input_tokens = NA_integer_,
+      output_tokens = NA_integer_,
+      cached_input_tokens = NA_integer_,
+      total_tokens = NA_integer_
+    )
+  }
+
+  cost <- if (!is.na(verified_usage$provider_calls)) {
+    verified_usage$cost
+  } else if (!is.null(assistant_turn)) {
+    assistant_turn@cost
+  } else {
+    NA_real_
+  }
+  duration_s <- if (!is.na(verified_usage$provider_calls)) {
+    verified_usage$duration_s
+  } else if (!is.null(assistant_turn)) {
+    assistant_turn@duration
+  } else {
+    NA_real_
+  }
+
+  provider_calls <- if (identical(cache_status, "hit")) {
+    0L
+  } else if (!is.na(verified_usage$provider_calls)) {
+    verified_usage$provider_calls
+  } else if (cache_status %in% c("miss", "bypass")) {
+    1L
+  } else {
+    NA_integer_
+  }
+
+  list(
+    assistant_turn = assistant_turn,
+    user_turn = user_turn,
+    turn_delta = turn_delta,
+    turns = turns,
+    token_info = token_info,
+    cost = cost,
+    duration_s = duration_s,
+    provider_calls = provider_calls
   )
 }
 
@@ -1970,7 +2075,7 @@ run_dataset.Module <- function(
   .verbose = FALSE,
   .concurrency = NULL,
   .progress = TRUE,
-  .return_format = "simple",
+  .return_format = c("simple", "structured"),
   ...,
   .trace_context = list(),
   .history = NULL
@@ -1987,7 +2092,7 @@ run_dataset.Module <- function(
   )
 
   concurrency <- resolve_concurrency_control(.concurrency)
-  .return_format <- match.arg(.return_format, c("simple", "structured"))
+  .return_format <- rlang::arg_match(.return_format)
   dots <- list(...)
   if (".cache" %in% names(dots)) {
     validate_cache_arg(dots$.cache)
@@ -2518,7 +2623,7 @@ show_prompt_preview <- function(module) {
 
   # Show if module has demos
   if (inherits(module, "PredictModule") && length(module$demos) > 0) {
-    cli::cli_text("{.emph Demos:} {length(module$demos)} example(s)")
+    cli::cli_text("{.emph Demos:} {length(module$demos)} example{?s}")
   }
 
   cli::cat_line()

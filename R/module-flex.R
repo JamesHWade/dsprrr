@@ -134,7 +134,7 @@ flex <- function(
     signature
   }
 
-  if (!inherits(sig, "dsprrr::Signature")) {
+  if (!S7::S7_inherits(sig, Signature)) {
     cli::cli_abort(
       "{.arg signature} must be a Signature object or one signature string",
       class = "dsprrr_flex_config_error"

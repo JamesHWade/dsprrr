@@ -1186,7 +1186,7 @@ run_factory_interpreter_batch <- function(
     ) {
       if (
         file.exists(file.path(namespace_path, "R", "module-base.R")) &&
-          requireNamespace("pkgload", quietly = TRUE)
+          rlang::is_installed("pkgload")
       ) {
         pkgload::load_all(namespace_path, quiet = TRUE)
       } else {

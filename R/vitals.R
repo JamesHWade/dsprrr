@@ -237,22 +237,22 @@ as_dsprrr_metric <- function(
   }
 
   function(prediction, expected_row) {
-    sample <- tibble::tibble(
-      !!input_column := list(
-        if (input_column %in% names(expected_row)) {
-          expected_row[[input_column]]
-        } else {
-          NA
-        }
+    input_val <- if (input_column %in% names(expected_row)) {
+      expected_row[[input_column]]
+    } else {
+      NA
+    }
+    target_val <- if (target_column %in% names(expected_row)) {
+      expected_row[[target_column]]
+    } else {
+      NA
+    }
+    sample <- tibble::new_tibble(
+      stats::setNames(
+        list(list(input_val), list(target_val), list(prediction)),
+        c(input_column, target_column, result_column)
       ),
-      !!target_column := list(
-        if (target_column %in% names(expected_row)) {
-          expected_row[[target_column]]
-        } else {
-          NA
-        }
-      ),
-      !!result_column := list(prediction)
+      nrow = 1L
     )
 
     scores <- vitals_scorer(sample)
@@ -684,7 +684,7 @@ infer_provider_from_model <- function(model) {
 
   model_lower <- tolower(model)
 
-  if (grepl("^gpt|^o1|^o3|^text-|^davinci|^curie|^babbage|^ada", model_lower)) {
+  if (grepl("^gpt|^o[0-9]|^text-|^davinci|^curie|^babbage|^ada", model_lower)) {
     return("OpenAI")
   }
   if (grepl("^claude", model_lower)) {
@@ -692,6 +692,12 @@ infer_provider_from_model <- function(model) {
   }
   if (grepl("^gemini|^palm", model_lower)) {
     return("Google")
+  }
+  if (grepl("^deepseek", model_lower)) {
+    return("DeepSeek")
+  }
+  if (grepl("^grok", model_lower)) {
+    return("xAI")
   }
   if (grepl("^llama|^mistral|^mixtral", model_lower)) {
     return("Meta/Mistral")
@@ -1174,7 +1180,10 @@ summarize_traces_df <- function(traces) {
         avg_latency_ms = NA_real_,
         avg_tokens_per_request = NA_real_,
         token_breakdown = list(input = 0L, output = 0L, ratio = NA_real_),
-        model_usage = data.frame(model = character(0), n_requests = integer(0))
+        model_usage = tibble::tibble(
+          model = character(0),
+          n_requests = integer(0)
+        )
       ),
       class = "dsprrr_trace_summary"
     ))
@@ -1193,12 +1202,15 @@ summarize_traces_df <- function(traces) {
   # Model usage breakdown
   if ("model" %in% names(traces)) {
     model_counts <- table(traces$model)
-    model_usage <- data.frame(
+    model_usage <- tibble::tibble(
       model = names(model_counts),
       n_requests = as.integer(model_counts)
     )
   } else {
-    model_usage <- data.frame(model = character(0), n_requests = integer(0))
+    model_usage <- tibble::tibble(
+      model = character(0),
+      n_requests = integer(0)
+    )
   }
 
   structure(

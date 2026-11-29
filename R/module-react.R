@@ -685,7 +685,7 @@ ReactModule <- R6::R6Class(
 
       if (length(self$demos) > 0) {
         cli::cli_h3("Demos")
-        cli::cli_text("{length(self$demos)} demonstration(s) loaded")
+        cli::cli_text("{length(self$demos)} demonstration{?s} loaded")
       }
 
       if (self$is_compiled()) {
@@ -702,7 +702,7 @@ ReactModule <- R6::R6Class(
       trace_summary <- self$trace_summary()
       if (trace_summary$n_traces > 0) {
         cli::cli_h3("Traces")
-        cli::cli_text("  {trace_summary$n_traces} trace(s) recorded")
+        cli::cli_text("  {trace_summary$n_traces} trace{?s} recorded")
         cli::cli_text(
           "  Total tokens: {trace_summary$total_tokens} (in: {trace_summary$total_input_tokens}, out: {trace_summary$total_output_tokens})"
         )

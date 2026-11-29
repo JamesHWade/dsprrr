@@ -427,6 +427,19 @@ reanchor_rescore <- function(run, decisions, data, metric) {
   reanchor_score_outputs(outputs, metadata, run$events, data, metric)
 }
 
+print_reanchor <- function(x, ...) {
+  cli::cli_h3("ReAnchor Teleprompter")
+  fields_str <- if (is.null(x@fields)) {
+    "all compatible"
+  } else {
+    paste(x@fields, collapse = ", ")
+  }
+  cli::cli_text("{.field fields}: {fields_str}")
+  cli::cli_text("{.field folds}: {x@folds}")
+  cli::cli_text("{.field max_candidates}: {x@max_candidates}")
+  invisible(x)
+}
+
 #' Example indexes split into up to `k` parts, the same way on every run
 #' @noRd
 reanchor_folds <- function(n, k) {
@@ -556,7 +569,7 @@ reanchor_fit_field <- function(
   max_candidates
 ) {
   decision <- decisions[[field]]
-  evidence <- Filter(Negate(is.null), evidence)
+  evidence <- purrr::compact(evidence)
   check <- list(passed = 0L, failed = 0L)
   best_scores <- base
   candidates <- 0L

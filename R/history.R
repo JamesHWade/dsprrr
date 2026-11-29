@@ -204,8 +204,8 @@ history_limits <- function() {
   )
 }
 
-history_abort <- function(message) {
-  cli::cli_abort("{message}", class = "dsprrr_history_error")
+history_abort <- function(message, call = rlang::caller_env()) {
+  cli::cli_abort("{message}", class = "dsprrr_history_error", call = call)
 }
 
 history_new_budget <- function() {

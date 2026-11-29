@@ -95,7 +95,7 @@ signature_transform_input <- function(x) {
 #'   instructions get " Think through your reasoning step by step before
 #'   providing the answer." appended, and empty instructions are replaced by
 #'   "Given `inputs`, think step by step and produce `outputs`."
-#' @param ... Ignored.
+#' @param ... Must be empty.
 #'
 #' @return A new signature whose output is an object with the reasoning field
 #'   first, followed by the original output fields. A bare output type becomes
@@ -119,6 +119,7 @@ with_reasoning <- function(
   instructions = NULL,
   ...
 ) {
+  rlang::check_dots_empty()
   # Coerce to Signature if string
   sig <- if (is.character(x)) {
     signature(x)

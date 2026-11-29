@@ -339,6 +339,25 @@ LabeledFewShot <- S7::new_class(
 
 #' Compile method for LabeledFewShot
 #' @noRd
+print_labeled_few_shot <- function(x, ...) {
+  cli::cli_h3("LabeledFewShot Teleprompter")
+  cli::cli_text("{.field k}: {x@k}")
+  cli::cli_text("{.field sample}: {x@sample}")
+  if (!is.null(x@seed) && !is.na(x@seed)) {
+    cli::cli_text("{.field seed}: {x@seed}")
+  }
+  invisible(x)
+}
+
+print_grid_search_teleprompter <- function(x, ...) {
+  cli::cli_h3("GridSearchTeleprompter")
+  cli::cli_text("{.field variants}: {nrow(x@variants)} row{?s}")
+  cli::cli_text("{.field k}: {x@k}")
+  cli::cli_text("{.field eval_sample_size}: {x@eval_sample_size}")
+  cli::cli_text("{.field verbose}: {x@verbose}")
+  invisible(x)
+}
+
 compile_labeled <- function(teleprompter, program, trainset, .llm = NULL, ...) {
   # Validate inputs
   if (!inherits(program, "Module")) {

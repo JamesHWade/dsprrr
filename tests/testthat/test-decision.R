@@ -46,7 +46,8 @@ test_that("decision helpers build validated specifications", {
   expect_s3_class(spec, "dsprrr_decision_spec")
   expect_identical(spec$kind, "bool")
   expect_identical(spec$threshold, 0.7)
-  expect_output(print(spec), "threshold")
+  spec_out <- capture.output(print(spec), type = "message")
+  expect_true(any(grepl("threshold", spec_out, fixed = TRUE)))
 
   expect_identical(decision_score()$kind, "score")
   expect_identical(decision_choice(weights = c(a = 2))$weights, c(a = 2))
