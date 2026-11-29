@@ -31,15 +31,15 @@ output_field_names <- function(output_type) {
   }
 }
 
-validate_signature_instructions <- function(instructions) {
-  if (
-    !is.character(instructions) ||
-      length(instructions) != 1L ||
-      is.na(instructions)
-  ) {
+validate_signature_instructions <- function(
+  instructions,
+  call = rlang::caller_env()
+) {
+  if (!rlang::is_string(instructions)) {
     cli::cli_abort(
       "{.arg instructions} must be one non-missing character string",
-      class = "dsprrr_signature_instruction_error"
+      class = "dsprrr_signature_instruction_error",
+      call = call
     )
   }
   instructions
@@ -262,8 +262,7 @@ format_ellmer_type <- function(type, verbose = FALSE) {
 #'   at the top of every prompt. For a string signature, the default is
 #'   generated from the field names, for example "Given the fields
 #'   `question`, produce the fields `answer`."
-#' @param ... Ignored. Misspelled arguments are dropped without a warning, so
-#'   check the spelling of `instructions`.
+#' @param ... Must be empty.
 #'
 #' @details
 #' ## String notation
@@ -322,6 +321,7 @@ signature <- function(
   instructions = "",
   ...
 ) {
+  rlang::check_dots_empty()
   instructions <- validate_signature_instructions(instructions)
 
   # If first argument is a string, parse it as DSPy-style notation

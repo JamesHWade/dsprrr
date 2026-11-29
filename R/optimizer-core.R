@@ -371,7 +371,7 @@ optimizer_control_for_teleprompter <- function(
   num_threads = 1L
 ) {
   if (!is.null(control)) {
-    if (!inherits(control, "dsprrr::OptimizerControl")) {
+    if (!S7::S7_inherits(control, OptimizerControl)) {
       cli::cli_abort(
         "{.arg control} must be created by {.fn optimizer_control}",
         class = "dsprrr_optimizer_control_error"
@@ -912,7 +912,7 @@ generate_trial_id <- function(prefix = "trial") {
 
 # Helper to get input names from signature
 get_input_names <- function(signature) {
-  if (!inherits(signature, "dsprrr::Signature")) {
+  if (!S7::S7_inherits(signature, Signature)) {
     return(character(0))
   }
   vapply(signature@inputs, function(x) x$name, character(1))

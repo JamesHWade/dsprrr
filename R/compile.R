@@ -74,7 +74,7 @@ compile <- S7::new_generic("compile", c("program", "teleprompter"))
 #' Validate and normalize shared compilation inputs
 #' @noRd
 validate_compile_inputs <- function(program, teleprompter, trainset, dots) {
-  if (!inherits(teleprompter, "dsprrr::Teleprompter")) {
+  if (!S7::S7_inherits(teleprompter, Teleprompter)) {
     cli::cli_abort(c(
       "`teleprompter` must be a Teleprompter object",
       "x" = "Got {.cls {class(teleprompter)[1]}}"
@@ -130,7 +130,12 @@ compile_with_trace_context <- function(
   ...,
   .llm = NULL
 ) {
-  assert_ellmer_chat(.llm, arg = ".llm", allow_null = TRUE)
+  assert_ellmer_chat(
+    .llm,
+    arg = ".llm",
+    allow_null = TRUE,
+    call = quote(compile())
+  )
   compiler_expression <- substitute(compiler)
   compiler_name <- if (is.symbol(compiler_expression)) {
     as.character(compiler_expression)

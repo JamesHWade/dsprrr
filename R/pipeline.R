@@ -137,7 +137,7 @@ PipelineModule <- R6::R6Class(
     initialize = function(steps, config = list(), chat = NULL) {
       # Convert modules to PipelineSteps if needed
       steps <- lapply(steps, function(s) {
-        if (inherits(s, "dsprrr::PipelineStep")) {
+        if (S7::S7_inherits(s, PipelineStep)) {
           s
         } else if (inherits(s, "Module")) {
           PipelineStep(module = s)
@@ -453,7 +453,7 @@ PipelineModule <- R6::R6Class(
       trace_summary <- self$trace_summary()
       if (trace_summary$n_traces > 0) {
         cli::cli_h3("Traces")
-        cli::cli_text("  {trace_summary$n_traces} trace(s) recorded")
+        cli::cli_text("  {trace_summary$n_traces} trace{?s} recorded")
         cli::cli_text("  Total tokens: {trace_summary$total_tokens}")
         if (!is.na(trace_summary$total_cost) && trace_summary$total_cost > 0) {
           cli::cli_text(
@@ -724,7 +724,7 @@ pipeline <- function(...) {
 
   # Convert to PipelineSteps
   steps <- lapply(args, function(x) {
-    if (inherits(x, "dsprrr::PipelineStep")) {
+    if (S7::S7_inherits(x, PipelineStep)) {
       x
     } else if (inherits(x, "Module")) {
       PipelineStep(module = x)

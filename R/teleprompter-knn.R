@@ -98,6 +98,17 @@ KNNFewShot <- S7::new_class(
   )
 )
 
+print_knn_few_shot <- function(x, ...) {
+  cli::cli_h3("KNNFewShot Teleprompter")
+  cli::cli_text("{.field k}: {x@k}")
+  cli::cli_text("{.field cache_embeddings}: {x@cache_embeddings}")
+  cli::cli_text("{.field merge_demos}: {x@merge_demos}")
+  if (!is.null(x@input_text)) {
+    cli::cli_text("{.field input_text}: <custom function>")
+  }
+  invisible(x)
+}
+
 #' Compile method for KNNFewShot
 #' @noRd
 compile_knn <- function(teleprompter, program, trainset, .llm = NULL, ...) {

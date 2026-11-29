@@ -3,7 +3,7 @@
     Code
       append_instructions(sig, NA_character_)
     Condition
-      Error in `validate_signature_instructions()`:
+      Error in `append_instructions()`:
       ! `instructions` must be one non-missing character string
 
 ---
@@ -11,7 +11,7 @@
     Code
       with_instructions(sig, c("one", "two"))
     Condition
-      Error in `validate_signature_instructions()`:
+      Error in `with_instructions()`:
       ! `instructions` must be one non-missing character string
 
 ---
@@ -22,3 +22,4 @@
       Error in `signature_transform_input()`:
       ! `x` must be a Signature or one signature string
       x Received <list>.
+

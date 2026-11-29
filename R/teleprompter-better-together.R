@@ -430,7 +430,7 @@ compile_better_together <- function(
 }
 
 is_teleprompter <- function(x) {
-  inherits(x, "dsprrr::Teleprompter") || inherits(x, "Teleprompter")
+  S7::S7_inherits(x, Teleprompter)
 }
 
 validate_better_together_seed <- function(seed, arg = "seed") {

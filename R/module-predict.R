@@ -119,76 +119,19 @@ PredictModule <- R6::R6Class(
       latency_ms <- as.numeric(difftime(end_time, start_time, units = "secs")) *
         1000
 
-      # Get the last assistant turn - it has tokens, cost, duration built in
-      assistant_turn <- tryCatch(
-        llm$last_turn(role = "assistant"),
-        error = function(e) NULL
+      usage <- extract_call_usage_metadata(
+        llm = llm,
+        turns_before = turns_before,
+        cache_status = cache_state$status
       )
-
-      # Get the last user turn for the prompt
-      user_turn <- tryCatch(
-        llm$last_turn(role = "user"),
-        error = function(e) NULL
-      )
-      turn_delta <- verified_chat_turn_delta(llm, turns_before)
-      turns <- turn_delta %||% list(user_turn, assistant_turn)
-
-      verified_usage <- chat_usage_metadata(llm, turns_before)
-      token_info <- if (!is.na(verified_usage$provider_calls)) {
-        verified_usage[c(
-          "input_tokens",
-          "output_tokens",
-          "cached_input_tokens",
-          "total_tokens"
-        )]
-      } else if (!is.null(assistant_turn) && !is.null(assistant_turn@tokens)) {
-        tokens <- assistant_turn@tokens
-        input_tokens <- tokens[1]
-        output_tokens <- tokens[2]
-        list(
-          input_tokens = input_tokens,
-          output_tokens = output_tokens,
-          cached_input_tokens = tokens[3],
-          total_tokens = if (anyNA(c(input_tokens, output_tokens))) {
-            NA_integer_
-          } else {
-            as.integer(input_tokens + output_tokens)
-          }
-        )
-      } else {
-        list(
-          input_tokens = NA,
-          output_tokens = NA,
-          cached_input_tokens = NA,
-          total_tokens = NA
-        )
-      }
-
-      # Get cost and duration from every verified current-call assistant turn.
-      cost <- if (!is.na(verified_usage$provider_calls)) {
-        verified_usage$cost
-      } else if (!is.null(assistant_turn)) {
-        assistant_turn@cost
-      } else {
-        NA_real_
-      }
-      duration_s <- if (!is.na(verified_usage$provider_calls)) {
-        verified_usage$duration_s
-      } else if (!is.null(assistant_turn)) {
-        assistant_turn@duration
-      } else {
-        NA_real_
-      }
-
-      provider_calls <- if (identical(cache_state$status, "hit")) {
-        0L
-      } else if (!is.na(verified_usage$provider_calls)) {
-        verified_usage$provider_calls
-      } else if (cache_state$status %in% c("miss", "bypass")) {
-        1L
-      } else {
-        NA_integer_
-      }
+      assistant_turn <- usage$assistant_turn
+      user_turn <- usage$user_turn
+      turn_delta <- usage$turn_delta
+      turns <- usage$turns
+      token_info <- usage$token_info
+      cost <- usage$cost
+      duration_s <- usage$duration_s
+      provider_calls <- usage$provider_calls
 
       model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
 
@@ -285,7 +228,7 @@ PredictModule <- R6::R6Class(
 
       if (length(self$demos) > 0) {
         cli::cli_h3("Demos")
-        cli::cli_text("{length(self$demos)} demonstration(s) loaded")
+        cli::cli_text("{length(self$demos)} demonstration{?s} loaded")
       }
 
       if (self$is_compiled()) {
@@ -315,7 +258,7 @@ PredictModule <- R6::R6Class(
       trace_summary <- self$trace_summary()
       if (trace_summary$n_traces > 0) {
         cli::cli_h3("Traces")
-        cli::cli_text("  {trace_summary$n_traces} trace(s) recorded")
+        cli::cli_text("  {trace_summary$n_traces} trace{?s} recorded")
         cli::cli_text(
           "  Total tokens: {trace_summary$total_tokens} (in: {trace_summary$total_input_tokens}, out: {trace_summary$total_output_tokens})"
         )
@@ -504,10 +447,9 @@ module_demos_as_tibble <- function(module) {
   })
 
   # Combine into tibble
-  # Use do.call(rbind, ...) to avoid dplyr dependency
   tbl_rows <- lapply(rows, tibble::as_tibble_row)
-  if (length(tbl_rows) == 0) {
+  if (length(tbl_rows) == 0L) {
     return(tibble::tibble())
   }
-  do.call(rbind, tbl_rows)
+  purrr::list_rbind(tbl_rows)
 }

@@ -161,18 +161,18 @@ The types are `str`, `int`, `float`, `bool`, `enum(...)` or `Literal[...]`,
 `Optional[...]`, `list[...]` and `dict[...]`. The
 [Quick reference](cheatsheet.html#define-signatures) has the full grammar.
 
-### Instructions or bounds are ignored
+### Misspelled arguments or dropped bounds
 
 ```{r}
 #| eval: true
-sig <- signature("question -> answer", instrctions = "Answer in one word.")
-sig@instructions
+try(signature("question -> answer", instrctions = "Answer in one word."))
 ```
 
-`signature()` silently drops arguments it does not recognize, so the misspelled
-`instrctions` never reaches the prompt and the default instruction is used.
-Bounds are dropped the same way: `score: number[0, 100]` is an unbounded
-number, so check ranges in R or with `with_assertions()`.
+`signature()` rejects unrecognized arguments in `...` so misspelled parameter
+names like `instrctions` fail immediately instead of falling back to the default
+instruction. Numeric and string bounds are still dropped when parsing string
+notation (`score: number[0, 100]` becomes an unbounded number), so enforce
+ranges in R or with `with_assertions()`.
 
 ## Module errors
 

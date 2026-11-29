@@ -117,7 +117,7 @@ new_decision_spec <- function(kind, ..., criteria = NULL, description = NULL) {
 
 #' @export
 print.dsprrr_decision_spec <- function(x, ...) {
-  cat("<dsprrr_decision_spec> ", x$kind, " decision\n", sep = "")
+  cli::cli_h3("Decision Specification ({x$kind})")
   for (name in intersect(c("threshold", "cuts", "weights"), names(x))) {
     value <- x[[name]]
     shown <- if (is.null(names(value))) {
@@ -125,18 +125,24 @@ print.dsprrr_decision_spec <- function(x, ...) {
     } else {
       paste0(names(value), " = ", format(value))
     }
-    cat(name, ": ", paste(shown, collapse = ", "), "\n", sep = "")
+    cli::cli_text("{.field {name}}: {paste(shown, collapse = ', ')}")
   }
   invisible(x)
 }
 
 #' @noRd
-decision_abort <- function(message, ..., .envir = parent.frame()) {
+decision_abort <- function(
+  message,
+  ...,
+  .envir = parent.frame(),
+  call = rlang::caller_env()
+) {
   cli::cli_abort(
     message,
     ...,
     class = "dsprrr_decision_config_error",
-    .envir = .envir
+    .envir = .envir,
+    call = call
   )
 }
 
@@ -856,7 +862,7 @@ decision_evidence <- function(x) {
       probabilities = list()
     ))
   }
-  do.call(rbind, rows)
+  purrr::list_rbind(rows)
 }
 
 #' @noRd

@@ -65,7 +65,7 @@ module_fn <- function(
     signature <- parse_signature(signature)
   }
 
-  if (!inherits(signature, "dsprrr::Signature")) {
+  if (!S7::S7_inherits(signature, Signature)) {
     cli::cli_abort("{.arg signature} must be a Signature object or string")
   }
 

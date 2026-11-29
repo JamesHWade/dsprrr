@@ -402,3 +402,78 @@ test_that("MultiChainComparisonModule forward handles partial failures", {
     "All.*attempts failed"
   )
 })
+
+test_that("MultiChainComparisonModule routes comparison through shared caching, multimodal payloads, and NA tokens", {
+  local_reset_cache()
+  configure_cache(enable = TRUE, enable_memory = TRUE, enable_disk = FALSE)
+  clear_cache()
+
+  calls <- 0L
+  received_prompts <- list()
+  testthat::local_mocked_bindings(
+    chat_structured_parts = function(llm, prompt, output_type) {
+      calls <<- calls + 1L
+      received_prompts[[calls]] <<- prompt
+      list(reasoning = "synthesis", answer = "answer1")
+    },
+    .package = "dsprrr"
+  )
+  mock_llm <- suppressWarnings(ellmer::chat_openai(
+    api_key = "dummy-key",
+    model = "gpt-4o-mini"
+  ))
+
+  mcc <- multi_chain_comparison(
+    "question, image -> answer",
+    inner_module = create_mock_module(list("answer1", "answer2"), cost = 0.001),
+    M = 2L
+  )
+
+  # First call misses cache on comparison step
+  r1 <- mcc$forward(list(question = "test"), .llm = mock_llm, trace = FALSE)
+  expect_identical(calls, 1L)
+  expect_identical(r1$metadata[[1]]$provider_calls, 3L)
+
+  # Repeat comparison hits cache (0 provider calls for comparison step)
+  r2 <- mcc$forward(list(question = "test"), .llm = mock_llm, trace = FALSE)
+  expect_identical(calls, 1L)
+  expect_identical(r2$metadata[[1]]$provider_calls, 2L)
+
+  # Multimodal Content input is forwarded into the comparison payload
+  img <- ellmer::ContentImageRemote(url = "https://example.com/chart.png")
+  mcc$forward(
+    list(question = "test", image = img),
+    .llm = mock_llm,
+    trace = FALSE,
+    .cache = FALSE
+  )
+  expect_identical(calls, 2L)
+  expect_true(is.list(received_prompts[[2]]))
+  expect_true(inherits(received_prompts[[2]][[1]], "ellmer::ContentText"))
+  expect_true(inherits(
+    received_prompts[[2]][[2]],
+    "ellmer::ContentImageRemote"
+  ))
+
+  # Truthful NA tokens when comparison turn has unknown tokens
+  na_turn <- ellmer::AssistantTurn(
+    contents = list(ellmer::ContentText("best answer")),
+    tokens = c(NA_integer_, NA_integer_, NA_integer_),
+    cost = NA_real_,
+    duration = 0.01
+  )
+  na_llm <- new_test_chat(
+    chat_structured = function(...) {
+      list(reasoning = "synthesis", answer = "answer1")
+    },
+    turns = list(na_turn),
+    model = "mock-mcc-model"
+  )
+  r_na <- mcc$forward(
+    list(question = "test"),
+    .llm = na_llm,
+    trace = FALSE,
+    .cache = FALSE
+  )
+  expect_true(is.na(r_na$metadata[[1]]$total_tokens))
+})

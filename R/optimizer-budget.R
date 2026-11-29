@@ -48,7 +48,7 @@ new_optimizer_budget <- function(control = NULL, state = NULL, clock = NULL) {
   if (is.null(control)) {
     control <- optimizer_control()
   }
-  if (!inherits(control, "dsprrr::OptimizerControl")) {
+  if (!S7::S7_inherits(control, OptimizerControl)) {
     cli::cli_abort(
       "{.arg control} must be created by {.fn optimizer_control}",
       class = "dsprrr_optimizer_invariant_error"
@@ -1269,7 +1269,7 @@ optimizer_error_condition <- function(error) {
 
 # Record the ordered row outcomes represented by an EvalResult.
 record_eval_result_outcomes <- function(budget, eval_result, stage) {
-  if (!inherits(eval_result, "dsprrr::EvalResult")) {
+  if (!S7::S7_inherits(eval_result, EvalResult)) {
     cli::cli_abort(
       "{.arg eval_result} must be an EvalResult",
       class = "dsprrr_optimizer_invariant_error"

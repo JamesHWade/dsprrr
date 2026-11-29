@@ -78,9 +78,18 @@ RAGModule <- R6::R6Class(
     #' @param batch Named list or data frame of inputs
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
+    #' @param .cache Optional cache override
+    #' @param rollout_id Optional cache rollout identifier
     #' @param ... Additional arguments
-    #' @return Tibble with result, .chat, .metadata columns
-    forward = function(batch, .llm = NULL, trace = TRUE, ...) {
+    #' @return Tibble with output, chat, metadata columns
+    forward = function(
+      batch,
+      .llm = NULL,
+      trace = TRUE,
+      .cache = NULL,
+      rollout_id = NULL,
+      ...
+    ) {
       inputs <- normalize_forward_batch(batch)
 
       # Extract query from inputs for retrieval
@@ -92,24 +101,37 @@ RAGModule <- R6::R6Class(
       # Add context to inputs
       inputs[[self$context_format]] <- context
 
-      # Build prompt with context
+      # Build prompt and canonical request payload (supports multimodal inputs)
       prompt <- private$build_prompt(inputs)
+      request <- build_prompt_request(
+        prompt = prompt,
+        instructions = self$signature@instructions %||% "",
+        inputs = inputs
+      )
 
       # Resolve the invocation Chat through the package-wide contract.
       llm <- resolve_module_llm(self, .llm = .llm)
+      turns_before <- batch_chat_turns(llm)
+      cache_state <- new.env(parent = emptyenv())
+      cache_state$status <- "unknown"
+      cache_observer <- function(status, ...) {
+        cache_state$status <- status
+        invisible(NULL)
+      }
 
       # Record start time
       start_time <- Sys.time()
 
-      # Make LLM call
+      # Make LLM call through shared cached request pipeline
       result <- tryCatch(
         {
-          private$call_llm(
+          call_llm_request(
             llm = llm,
-            prompt = prompt,
+            request = request,
             output_type = self$signature@output_type,
-            instructions = self$signature@instructions,
-            inputs = inputs
+            .cache = .cache,
+            rollout_id = rollout_id,
+            .observer = cache_observer
           )
         },
         error = function(e) {
@@ -126,42 +148,17 @@ RAGModule <- R6::R6Class(
       latency_ms <- as.numeric(difftime(end_time, start_time, units = "secs")) *
         1000
 
-      # Get turn info from ellmer
-      assistant_turn <- tryCatch(
-        llm$last_turn(role = "assistant"),
-        error = function(e) NULL
+      usage <- extract_call_usage_metadata(
+        llm = llm,
+        turns_before = turns_before,
+        cache_status = cache_state$status
       )
-      user_turn <- tryCatch(
-        llm$last_turn(role = "user"),
-        error = function(e) NULL
-      )
-
-      # Extract token info
-      token_info <- if (
-        !is.null(assistant_turn) && !is.null(assistant_turn@tokens)
-      ) {
-        tokens <- assistant_turn@tokens
-        list(
-          input_tokens = tokens[1],
-          output_tokens = tokens[2],
-          cached_input_tokens = tokens[3],
-          total_tokens = sum(tokens[1:2], na.rm = TRUE)
-        )
-      } else {
-        list(
-          input_tokens = NA,
-          output_tokens = NA,
-          cached_input_tokens = NA,
-          total_tokens = NA
-        )
-      }
-
-      cost <- if (!is.null(assistant_turn)) assistant_turn@cost else NA_real_
-      duration_s <- if (!is.null(assistant_turn)) {
-        assistant_turn@duration
-      } else {
-        NA_real_
-      }
+      assistant_turn <- usage$assistant_turn
+      user_turn <- usage$user_turn
+      token_info <- usage$token_info
+      cost <- usage$cost
+      duration_s <- usage$duration_s
+      provider_calls <- usage$provider_calls
 
       model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
 
@@ -179,6 +176,8 @@ RAGModule <- R6::R6Class(
         cost = cost,
         duration_s = duration_s,
         latency_ms = latency_ms,
+        cache = cache_state$status,
+        provider_calls = provider_calls,
         # RAG-specific metadata
         retrieved_context = context,
         k = self$k,
@@ -193,12 +192,15 @@ RAGModule <- R6::R6Class(
           output = result,
           user_turn = user_turn,
           assistant_turn = assistant_turn,
+          turns = usage$turns,
+          tokens = token_info,
+          cost = cost,
           model = model,
           retrieved_context = context,
           query = query
         )
         self$state$traces <- append(self$state$traces, list(trace_entry))
-        trace_entry$prompt <- prompt
+        trace_entry$prompt <- request$full_prompt
         add_to_global_history(trace_entry, source = "RAGModule")
       }
 
@@ -219,7 +221,7 @@ RAGModule <- R6::R6Class(
       print(self$signature)
 
       cli::cli_h3("Retrieval Configuration")
-      cli::cli_text("  k: {self$k} documents")
+      cli::cli_text("  k: {self$k} document{?s}")
       cli::cli_text("  Context field: {.field {self$context_format}}")
 
       if (!is.null(self$store)) {
@@ -233,7 +235,7 @@ RAGModule <- R6::R6Class(
       trace_summary <- self$trace_summary()
       if (trace_summary$n_traces > 0) {
         cli::cli_h3("Traces")
-        cli::cli_text("  {trace_summary$n_traces} trace(s) recorded")
+        cli::cli_text("  {trace_summary$n_traces} trace{?s} recorded")
       }
 
       invisible(self)
@@ -303,7 +305,7 @@ RAGModule <- R6::R6Class(
             cli::cli_abort(
               c(
                 "Retriever failed",
-                "x" = retrieval_error$message,
+                "x" = "{retrieval_error$message}",
                 "i" = "Set {.code config$fail_on_retrieval_error = FALSE} to continue with empty context"
               ),
               parent = retrieval_error
@@ -311,7 +313,7 @@ RAGModule <- R6::R6Class(
           } else {
             cli::cli_warn(c(
               "Retriever failed, continuing with empty context",
-              "x" = retrieval_error$message,
+              "x" = "{retrieval_error$message}",
               "i" = "Set {.code config$fail_on_retrieval_error = TRUE} to fail on errors"
             ))
           }
@@ -352,7 +354,7 @@ RAGModule <- R6::R6Class(
             cli::cli_abort(
               c(
                 "ragnar retrieval failed",
-                "x" = retrieval_error$message,
+                "x" = "{retrieval_error$message}",
                 "i" = "Set {.code config$fail_on_retrieval_error = FALSE} to continue with empty context"
               ),
               parent = retrieval_error
@@ -360,7 +362,7 @@ RAGModule <- R6::R6Class(
           } else {
             cli::cli_warn(c(
               "ragnar retrieval failed, continuing with empty context",
-              "x" = retrieval_error$message,
+              "x" = "{retrieval_error$message}",
               "i" = "Set {.code config$fail_on_retrieval_error = TRUE} to fail on errors"
             ))
           }
@@ -414,7 +416,12 @@ RAGModule <- R6::R6Class(
             )
           }
 
-          if (is.character(value) && length(value) == 1) {
+          if (is_content_input(value)) {
+            prompt_parts <- c(
+              prompt_parts,
+              paste0(name, ": <", class(value)[1], ">")
+            )
+          } else if (is.character(value) && length(value) == 1) {
             prompt_parts <- c(prompt_parts, paste0(name, ": ", value))
           } else {
             prompt_parts <- c(
@@ -437,27 +444,6 @@ RAGModule <- R6::R6Class(
       }
 
       paste(prompt_parts, collapse = "\n")
-    },
-
-    # Call LLM with structured output
-    call_llm = function(
-      llm,
-      prompt,
-      output_type,
-      instructions = "",
-      inputs = list()
-    ) {
-      full_prompt <- if (nchar(instructions) > 0) {
-        paste(instructions, prompt, sep = "\n\n")
-      } else {
-        prompt
-      }
-
-      llm$chat_structured(
-        full_prompt,
-        type = output_type,
-        echo = "none"
-      )
     }
   )
 )
@@ -547,7 +533,7 @@ rag_module <- function(
   # Parse signature if string
   sig <- if (is.character(signature)) {
     signature(signature)
-  } else if (inherits(signature, "dsprrr::Signature")) {
+  } else if (S7::S7_inherits(signature, Signature)) {
     signature
   } else {
     cli::cli_abort(c(

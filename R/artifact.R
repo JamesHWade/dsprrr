@@ -381,7 +381,7 @@ artifact_validate_dependencies <- function(metadata) {
   }
   for (package in names(metadata$packages)) {
     required <- metadata$packages[[package]]
-    if (!requireNamespace(package, quietly = TRUE)) {
+    if (!rlang::is_installed(package)) {
       cli::cli_abort(
         c(
           "Program artifact dependency is unavailable",

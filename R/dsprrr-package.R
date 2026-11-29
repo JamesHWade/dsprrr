@@ -7,8 +7,3 @@
 ## usethis namespace: start
 ## usethis namespace: end
 NULL
-
-# Global variables used by tibble operations
-utils::globalVariables(c(
-  ":="
-))

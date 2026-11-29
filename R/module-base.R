@@ -42,7 +42,7 @@ Module <- R6::R6Class(
     #' @param config Optional list of configuration parameters
     #' @param chat Optional ellmer Chat object
     initialize = function(signature, config = list(), chat = NULL) {
-      if (!inherits(signature, "dsprrr::Signature")) {
+      if (!S7::S7_inherits(signature, Signature)) {
         cli::cli_abort("signature must be a Signature object")
       }
 
@@ -570,28 +570,30 @@ Module <- R6::R6Class(
         ))
       }
 
-      # Convert list of traces to tibble
+      # Convert list of traces to tibble (compute tokens and prompt text once per trace)
+      token_list <- lapply(traces, trace_tokens)
+      prompts <- vapply(traces, trace_prompt_text, character(1))
       tibble::tibble(
         timestamp = vapply(traces, function(x) x$timestamp, .POSIXct(1)),
         latency_ms = vapply(traces, trace_latency_ms, numeric(1)),
         input_tokens = vapply(
-          traces,
-          function(x) trace_tokens(x)$input_tokens,
+          token_list,
+          function(t) t$input_tokens,
           integer(1)
         ),
         cached_input_tokens = vapply(
-          traces,
-          function(x) trace_tokens(x)$cached_input_tokens,
+          token_list,
+          function(t) t$cached_input_tokens,
           integer(1)
         ),
         output_tokens = vapply(
-          traces,
-          function(x) trace_tokens(x)$output_tokens,
+          token_list,
+          function(t) t$output_tokens,
           integer(1)
         ),
         total_tokens = vapply(
-          traces,
-          function(x) trace_tokens(x)$total_tokens,
+          token_list,
+          function(t) t$total_tokens,
           integer(1)
         ),
         cost = vapply(traces, trace_cost, numeric(1)),
@@ -600,25 +602,14 @@ Module <- R6::R6Class(
           function(x) x$model %||% NA_character_,
           character(1)
         ),
-        prompt_length = vapply(
-          traces,
-          function(x) {
-            prompt <- trace_prompt_text(x)
-            if (!is.na(prompt)) nchar(prompt) else NA_integer_
-          },
-          integer(1)
-        ),
-        prompt = vapply(traces, trace_prompt_text, character(1)),
+        prompt_length = ifelse(is.na(prompts), NA_integer_, nchar(prompts)),
+        prompt = prompts,
         response = vapply(traces, trace_response_text, character(1)),
         program_artifact_id = vapply(
           traces,
           function(trace) {
             id <- trace$program_artifact_id %||% NA_character_
-            if (
-              !is.character(id) ||
-                length(id) != 1L ||
-                is.na(id)
-            ) {
+            if (!rlang::is_string(id)) {
               return(NA_character_)
             }
             id
@@ -767,7 +758,7 @@ Module <- R6::R6Class(
       trace_summary <- self$trace_summary()
       if (trace_summary$n_traces > 0) {
         cli::cli_h3("Traces")
-        cli::cli_text("  {trace_summary$n_traces} trace(s) recorded")
+        cli::cli_text("  {trace_summary$n_traces} trace{?s} recorded")
         cli::cli_text(
           "  Total tokens: {trace_summary$total_tokens} (in: {trace_summary$total_input_tokens}, out: {trace_summary$total_output_tokens})"
         )

@@ -337,7 +337,7 @@ compile_simba <- function(
   }
 
   budget_summary <- optimizer_budget_summary(budget)
-  trials <- do.call(rbind, trial_records)
+  trials <- purrr::list_rbind(trial_records)
   best_trial <- if (nrow(trials) > 0L) {
     which.max(replace(trials$score, is.na(trials$score), -Inf))
   } else {
@@ -405,7 +405,7 @@ simba_variability <- function(
         cli::cli_warn(
           c(
             "SIMBA candidate run {i}/{num_candidates} failed",
-            "x" = conditionMessage(e),
+            "x" = "{conditionMessage(e)}",
             "i" = "Continuing with remaining candidates"
           ),
           class = "dsprrr_simba_candidate_warning"
@@ -446,8 +446,8 @@ simba_variability <- function(
   }
 
   # Filter out NULL outputs from failed runs
-  valid_outputs <- Filter(Negate(is.null), outputs)
-  valid_scores <- Filter(Negate(is.null), score_outputs)
+  valid_outputs <- purrr::compact(outputs)
+  valid_scores <- purrr::compact(score_outputs)
 
   variability <- vector("list", nrow(minibatch))
   for (i in seq_len(nrow(minibatch))) {
@@ -462,7 +462,6 @@ simba_variability <- function(
 
     mean_score <- NA_real_
     if (!is.null(output_col)) {
-      row <- minibatch[i, , drop = FALSE]
       scores <- vapply(valid_scores, function(x) x[[i]], numeric(1))
       mean_score <- if (all(is.na(scores))) {
         NA_real_
@@ -485,7 +484,7 @@ simba_variability <- function(
     )
   }
 
-  do.call(rbind, variability)
+  purrr::list_rbind(variability)
 }
 
 select_simba_hard_examples <- function(minibatch, variability, max_examples) {

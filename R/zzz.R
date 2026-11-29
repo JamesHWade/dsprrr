@@ -24,6 +24,10 @@
   S7::method(print, MetaHarness) <- print_meta_harness
   S7::method(print, Omni) <- print_omni
   S7::method(print, SIMBA) <- print_simba
+  S7::method(print, LabeledFewShot) <- print_labeled_few_shot
+  S7::method(print, GridSearchTeleprompter) <- print_grid_search_teleprompter
+  S7::method(print, KNNFewShot) <- print_knn_few_shot
+  S7::method(print, ReAnchor) <- print_reanchor
 
   # Register compile methods for teleprompters (still S7)
   S7::method(

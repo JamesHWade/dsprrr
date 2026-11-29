@@ -532,7 +532,7 @@ run_factory_interpreter_async <- function(module, inputs, .llm = NULL) {
   worker <- function(module, inputs, llm, namespace_path) {
     if (
       file.exists(file.path(namespace_path, "R", "module-base.R")) &&
-        requireNamespace("pkgload", quietly = TRUE)
+        rlang::is_installed("pkgload")
     ) {
       pkgload::load_all(namespace_path, quiet = TRUE)
     } else {

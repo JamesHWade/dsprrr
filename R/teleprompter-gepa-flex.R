@@ -823,7 +823,7 @@ gepa_flex_tool_contract <- function(tool, name) {
         ) &
           formal_names != "..."
       ],
-      defaults = Filter(Negate(is.null), defaults)
+      defaults = purrr::compact(defaults)
     ))
   }
 }
@@ -1736,7 +1736,7 @@ gepa_initial_component_population <- function(
       failure_score = failure_score
     )
   }
-  Filter(Negate(is.null), population)
+  purrr::compact(population)
 }
 
 gepa_component_select_parent <- function(records, ranks, crowding) {
@@ -1894,7 +1894,7 @@ gepa_next_component_generation <- function(
     }
     population[[index]] <- child
   }
-  population <- Filter(Negate(is.null), population)
+  population <- purrr::compact(population)
   attr(population, "merge_invocations") <- merge_invocations
   attr(population, "lineage_merges") <- lineage_merges
   population

@@ -459,7 +459,7 @@ shutdown_dsprrr_mirai_profile <- function(
     }
   }
 
-  for (task in Filter(Negate(is.null), tasks)) {
+  for (task in purrr::compact(tasks)) {
     if (isTRUE(tryCatch(mirai::unresolved(task), error = function(e) FALSE))) {
       try(mirai::stop_mirai(task), silent = TRUE)
     }

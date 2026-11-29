@@ -131,7 +131,7 @@ KNNFewShotModule <- R6::R6Class(
           row_inputs <- as.list(batch[i, , drop = FALSE])
           private$forward_single(row_inputs, .llm = .llm, trace = trace, ...)
         })
-        result <- do.call(rbind, results)
+        result <- purrr::list_rbind(results)
       } else {
         # Single input as list
         result <- private$forward_single(batch, .llm = .llm, trace = trace, ...)

@@ -2,10 +2,12 @@
 
     Code
       print(optimization_result(program))
-    Output
-      <dsprrr_optimization_result>
+    Message
+      
+      -- Optimization Result 
       Optimizer: TestSearch
       Status: completed
       Best score: 0.8
       Trials: 0
       Stopped: completed
+

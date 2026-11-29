@@ -63,15 +63,17 @@ optimization_result <- function(program) {
 #' @param ... Additional arguments, currently unused.
 #' @rdname optimization_result
 print.dsprrr_optimization_result <- function(x, ...) {
-  cat("<dsprrr_optimization_result>\n", sep = "")
-  cat("Optimizer: ", x$optimizer, "\n", sep = "")
-  cat("Status: ", x$status, "\n", sep = "")
+  cli::cli_h3("Optimization Result")
+  cli::cli_text("{.field Optimizer}: {x$optimizer}")
+  cli::cli_text("{.field Status}: {x$status}")
   if (!is.na(x$best_score)) {
-    cat("Best score: ", format(x$best_score, digits = 6L), "\n", sep = "")
+    cli::cli_text(
+      "{.field Best score}: {format(x$best_score, digits = 6L)}"
+    )
   }
-  cat("Trials: ", nrow(x$trials), "\n", sep = "")
+  cli::cli_text("{.field Trials}: {nrow(x$trials)}")
   if (!is.na(x$stop_reason)) {
-    cat("Stopped: ", x$stop_reason, "\n", sep = "")
+    cli::cli_text("{.field Stopped}: {x$stop_reason}")
   }
   invisible(x)
 }
@@ -86,11 +88,12 @@ assert_optimization_program <- function(program) {
   invisible(program)
 }
 
-optimization_result_abort <- function(message) {
+optimization_result_abort <- function(message, call = rlang::caller_env()) {
   cli::cli_abort(
     message,
     class = "dsprrr_optimization_result_error",
-    .envir = parent.frame()
+    .envir = parent.frame(),
+    call = call
   )
 }
 

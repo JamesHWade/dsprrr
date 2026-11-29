@@ -507,7 +507,7 @@ chat_run_receipt <- function(llm) {
     session_id = field("session_id"),
     stop_reason = field("stop_reason")
   )
-  receipt <- Filter(Negate(is.null), receipt)
+  receipt <- purrr::compact(receipt)
   if (is.null(receipt$run_id)) NULL else receipt
 }
 
