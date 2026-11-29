@@ -108,8 +108,12 @@ best_demos <- function(module, as_tibble = FALSE) {
   if (as_tibble) {
     # Convert list of demos to tibble
     if (is.list(demos) && !is.data.frame(demos)) {
-      # Each demo is typically a list with input/output fields
-      purrr::list_rbind(lapply(demos, tibble::as_tibble))
+      # Each demo is typically a list with nested inputs/output fields;
+      # flatten each demo to a single row before binding.
+      purrr::list_rbind(lapply(
+        demos,
+        function(demo) tibble::as_tibble(as.data.frame(demo))
+      ))
     } else if (is.data.frame(demos)) {
       tibble::as_tibble(demos)
     } else {

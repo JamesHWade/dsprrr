@@ -102,3 +102,25 @@ test_that("signature() and with_reasoning() reject unknown arguments in dots", {
     "must be empty"
   )
 })
+
+test_that("best_demos(as_tibble = TRUE) flattens nested multi-input demos into one row per demo", {
+  mod <- module(signature("context, question -> answer"))
+  trainset <- tibble::tibble(
+    context = c("France is in Europe.", "Japan is in Asia."),
+    question = c("Capital of France?", "Capital of Japan?"),
+    answer = c("Paris", "Tokyo")
+  )
+  compiled <- compile(mod, LabeledFewShot(k = 2L, sample = FALSE), trainset)
+
+  tbl <- best_demos(compiled, as_tibble = TRUE)
+  expect_s3_class(tbl, "tbl_df")
+  expect_identical(nrow(tbl), 2L)
+  expect_true(all(
+    c("inputs.context", "inputs.question", "output") %in% names(tbl)
+  ))
+  expect_identical(
+    tbl$inputs.context,
+    c("France is in Europe.", "Japan is in Asia.")
+  )
+  expect_identical(tbl$output, c("Paris", "Tokyo"))
+})
