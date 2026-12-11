@@ -10,7 +10,7 @@
 ## Citation
 
 Source:
-[`DESCRIPTION`](https://github.com/JamesHWade/dsprrr/blob/main/DESCRIPTION)
+[`DESCRIPTION`](https://github.com/JamesHWade/dsprrr/blob/v0.1.0/DESCRIPTION)
 
 Wade J, Sokolov A (2026). *dsprrr: Declarative Self-Improving Language
 Programs*. R package version 0.1.0,

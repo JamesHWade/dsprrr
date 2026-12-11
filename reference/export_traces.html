@@ -94,7 +94,7 @@ can contain sensitive data."><meta property="og:image" content="https://jameshwa
 <div class="row">
   <main id="main" class="col-md-9"><div class="page-header">
       <img src="../logo.svg" class="logo" alt=""><h1>Export a module's traces as a tibble</h1>
-      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/main/R/traces.R" class="external-link"><code>R/traces.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/v0.1.0/R/traces.R" class="external-link"><code>R/traces.R</code></a></small>
       <div class="d-none name"><code>export_traces.Rd</code></div>
     </div>
 
@@ -166,8 +166,8 @@ and a message.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 2 × 11</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     timestamp latency_ms input_tokens cached_input_tokens output_tokens</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>        <span style="color: #949494; font-style: italic;">&lt;int&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;int&gt;</span>         <span style="color: #949494; font-style: italic;">&lt;int&gt;</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> <span style="text-decoration: underline;">1</span>795<span style="text-decoration: underline;">655</span>404.     0.019<span style="text-decoration: underline;">1</span>           <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span>            <span style="color: #BB0000;">NA</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> <span style="text-decoration: underline;">1</span>795<span style="text-decoration: underline;">655</span>405.     0.019<span style="text-decoration: underline;">6</span>           <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span>            <span style="color: #BB0000;">NA</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> <span style="text-decoration: underline;">1</span>797<span style="text-decoration: underline;">033</span>272.     0.018<span style="text-decoration: underline;">6</span>           <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span>            <span style="color: #BB0000;">NA</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> <span style="text-decoration: underline;">1</span>797<span style="text-decoration: underline;">033</span>272.     0.020<span style="text-decoration: underline;">5</span>           <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span>            <span style="color: #BB0000;">NA</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># ℹ 6 more variables: total_tokens &lt;int&gt;, cost &lt;dbl&gt;, model &lt;chr&gt;,</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;">#   prompt_length &lt;int&gt;, program_artifact_id &lt;chr&gt;, trace_context &lt;list&gt;</span></span>
 <span class="r-in"><span><span class="fu">export_traces</span><span class="op">(</span><span class="va">shout</span>, include_outputs <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">$</span><span class="va">output</span></span></span>

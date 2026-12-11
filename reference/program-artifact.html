@@ -102,7 +102,7 @@ never saved: give the restored program a chat when you run it."><meta property="
 <div class="row">
   <main id="main" class="col-md-9"><div class="page-header">
       <img src="../logo.svg" class="logo" alt=""><h1>Save and load complete programs</h1>
-      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/main/R/artifact.R" class="external-link"><code>R/artifact.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/v0.1.0/R/artifact.R" class="external-link"><code>R/artifact.R</code></a></small>
       <div class="d-none name"><code>program-artifact.Rd</code></div>
     </div>
 
@@ -260,7 +260,7 @@ not.</p>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">artifact</span> <span class="op">&lt;-</span> <span class="fu">program_artifact</span><span class="op">(</span><span class="va">mod</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">program_artifact_id</span><span class="op">(</span><span class="va">artifact</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "sha256:40cf24d777b50bde5ccfd15aeff68c389f380a20eaca9706f23bde7ad4b18d05"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "sha256:82df400afbc55191441d2b51a82f312b83446b3934d58ca6318ba214ccd5e8d9"</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu">program_artifact_id</span><span class="op">(</span><span class="va">restored</span><span class="op">)</span>, <span class="fu">program_artifact_id</span><span class="op">(</span><span class="va">artifact</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] TRUE</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/unlink.html" class="external-link">unlink</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span></span></span>
