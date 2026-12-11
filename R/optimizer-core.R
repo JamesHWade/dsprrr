@@ -371,7 +371,7 @@ optimizer_control_for_teleprompter <- function(
   num_threads = 1L
 ) {
   if (!is.null(control)) {
-    if (!inherits(control, "dsprrr::OptimizerControl")) {
+    if (!S7::S7_inherits(control, OptimizerControl)) {
       cli::cli_abort(
         "{.arg control} must be created by {.fn optimizer_control}",
         class = "dsprrr_optimizer_control_error"
@@ -679,30 +679,13 @@ sample_dataset <- function(dataset, n = NULL, seed = NULL, replace = FALSE) {
 
   # Sample with proper RNG state management
   if (!is.null(seed)) {
-    # Save current RNG state
-    old_seed <- if (exists(".Random.seed", envir = globalenv())) {
-      get(".Random.seed", envir = globalenv())
-    } else {
-      NULL
-    }
-
-    set.seed(seed)
-
-    # Restore RNG state on exit
-    on.exit(
-      {
-        if (is.null(old_seed)) {
-          rm(".Random.seed", envir = globalenv())
-        } else {
-          assign(".Random.seed", old_seed, envir = globalenv())
-        }
-      },
-      add = TRUE
-    )
+    withr::local_seed(as.integer(seed))
   }
 
   # Sample indices
-  indices <- sample(total_rows, size = min(n, total_rows), replace = replace)
+  n_target <- n %||% total_rows
+  sample_size <- if (replace) n_target else min(n_target, total_rows)
+  indices <- sample(total_rows, size = sample_size, replace = replace)
 
   dataset[indices, , drop = FALSE]
 }
@@ -746,26 +729,7 @@ split_dataset <- function(dataset, prop = 0.8, seed = NULL) {
 
   # Split with proper RNG state management
   if (!is.null(seed)) {
-    # Save current RNG state
-    old_seed <- if (exists(".Random.seed", envir = globalenv())) {
-      get(".Random.seed", envir = globalenv())
-    } else {
-      NULL
-    }
-
-    set.seed(seed)
-
-    # Restore RNG state on exit
-    on.exit(
-      {
-        if (is.null(old_seed)) {
-          rm(".Random.seed", envir = globalenv())
-        } else {
-          assign(".Random.seed", old_seed, envir = globalenv())
-        }
-      },
-      add = TRUE
-    )
+    withr::local_seed(as.integer(seed))
   }
 
   n_train <- floor(n * prop)
@@ -948,7 +912,7 @@ generate_trial_id <- function(prefix = "trial") {
 
 # Helper to get input names from signature
 get_input_names <- function(signature) {
-  if (!inherits(signature, "dsprrr::Signature")) {
+  if (!S7::S7_inherits(signature, Signature)) {
     return(character(0))
   }
   vapply(signature@inputs, function(x) x$name, character(1))

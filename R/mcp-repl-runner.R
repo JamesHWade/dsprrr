@@ -310,7 +310,7 @@ mcp_repl_tool <- function(
       if (inherits(cleanup_error, "condition")) {
         attr(condition, "dsprrr_interpreter_close_error") <- cleanup_error
       }
-      stop(condition)
+      resignal_condition(condition)
     }
   )
   tool_names <- vapply(
@@ -958,7 +958,7 @@ McpReplRunner <- R6::R6Class(
         interrupt = function(condition) {
           # The abandoned reply could still arrive and answer a later request.
           private$mark_terminal("An mcp-repl request was interrupted")
-          stop(condition)
+          resignal_condition(condition)
         },
         error = function(e) e
       )
@@ -1051,7 +1051,10 @@ McpReplRunner <- R6::R6Class(
     },
 
     finalize = function() {
-      try(self$shutdown(), silent = TRUE)
+      # Do not call processx teardown from an R garbage-collection finalizer;
+      # re-entering processx from GC can crash the host R process. Callers
+      # should close runners via `with_code_runner_lease()` or `$shutdown()`.
+      invisible(NULL)
     }
   )
 )
@@ -1232,43 +1235,20 @@ mcp_repl_inline_flex_control <- function(text, nonce, max_bytes) {
     return(NULL)
   }
 
-  prefix_locations <- gregexpr(
-    .flex_code_control_prefix,
-    text,
-    fixed = TRUE
-  )[[1L]]
+  decoded <- decode_control_frames(
+    text = text,
+    prefix = .flex_code_control_prefix,
+    max_bytes = max_bytes
+  )
   if (
-    identical(prefix_locations[[1L]], -1L) ||
-      length(prefix_locations) != 1L
+    decoded$count != 1L ||
+      isTRUE(decoded$malformed) ||
+      isTRUE(decoded$oversize) ||
+      length(decoded$envelopes) != 1L
   ) {
     return(NULL)
   }
-  frame_pattern <- paste0(
-    .flex_code_control_prefix,
-    "[A-Za-z0-9+/=]+"
-  )
-  frames <- regmatches(text, gregexpr(frame_pattern, text, perl = TRUE))[[1L]]
-  if (
-    length(frames) != 1L ||
-      !nzchar(frames[[1L]]) ||
-      nchar(frames[[1L]], type = "bytes") > max_bytes
-  ) {
-    return(NULL)
-  }
-
-  token <- sub(
-    .flex_code_control_prefix,
-    "",
-    frames[[1L]],
-    fixed = TRUE
-  )
-  envelope <- tryCatch(
-    jsonlite::fromJSON(
-      rawToChar(jsonlite::base64_dec(token)),
-      simplifyVector = FALSE
-    ),
-    error = function(error) NULL
-  )
+  envelope <- decoded$envelopes[[1L]]
 
   # The nonce is a current-step correlation value, not a secret credential.
   # Exact framing, schema validation, and the byte bound are all required.

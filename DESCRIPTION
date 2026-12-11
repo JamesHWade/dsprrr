@@ -35,10 +35,9 @@ Imports:
     fs,
     glue,
     jsonlite,
-    methods,
     mirai,
-    openssl,
-    purrr,
+    nanonext,
+    purrr (>= 1.0.0),
     R6,
     rlang,
     S7 (>= 1.0.0),
@@ -81,6 +80,9 @@ Collate:
     'async-trace.R'
     'async.R'
     'bootstrap-phases.R'
+    'cache-disk-security.R'
+    'cache-fingerprint.R'
+    'cache-replay.R'
     'cache.R'
     'chat-default.R'
     'compile.R'
@@ -88,6 +90,7 @@ Collate:
     'decision.R'
     'demo.R'
     'dsprrr-package.R'
+    'ellmer-types.R'
     'ellmer.R'
     'evaluate.R'
     'file-identity.R'
@@ -111,7 +114,6 @@ Collate:
     'module-predict.R'
     'module-program-of-thought.R'
     'module-rag.R'
-    'module-react-doc.R'
     'module-react.R'
     'module-rlm-phases.R'
     'module-rlm.R'
@@ -131,6 +133,7 @@ Collate:
     'pareto.R'
     'parsnip.R'
     'pipeline.R'
+    'private-storage.R'
     'r-code-runner.R'
     'ragnar.R'
     'react-async.R'

@@ -117,13 +117,15 @@ MultiChainComparisonModule <- R6::R6Class(
     #' @param trace Logical whether to record trace information
     #' @param ... Additional arguments
     #' @return Tibble with output, chat, metadata columns
-    forward = function(batch, .llm = NULL, trace = TRUE, ...) {
-      # Handle both list and data frame inputs
-      if (is.data.frame(batch)) {
-        inputs <- as.list(batch[1, , drop = FALSE])
-      } else {
-        inputs <- batch
-      }
+    forward = function(
+      batch,
+      .llm = NULL,
+      trace = TRUE,
+      .cache = NULL,
+      rollout_id = NULL,
+      ...
+    ) {
+      inputs <- normalize_forward_batch(batch)
 
       start_time <- Sys.time()
       attempts <- list()
@@ -149,13 +151,15 @@ MultiChainComparisonModule <- R6::R6Class(
               batch,
               .llm = iter_llm,
               trace = FALSE,
+              .cache = .cache,
+              rollout_id = rollout_id,
               ...
             )
           },
           error = function(e) {
             cli::cli_warn(c(
               "Attempt {i} failed in MultiChainComparison",
-              "i" = e$message
+              "i" = "{e$message}"
             ))
             NULL
           }
@@ -185,7 +189,9 @@ MultiChainComparisonModule <- R6::R6Class(
       comparison_result <- private$run_comparison(
         inputs = inputs,
         attempts = attempts,
-        .llm = .llm
+        .llm = .llm,
+        .cache = .cache,
+        rollout_id = rollout_id
       )
 
       comparison_metadata <- comparison_result$metadata[[1]]
@@ -259,41 +265,19 @@ MultiChainComparisonModule <- R6::R6Class(
     #' @param all Logical. If TRUE, return all attempts across all runs
     #' @return A tibble of attempts
     get_attempts = function(all = FALSE) {
-      if (length(self$state$attempts) == 0) {
-        return(tibble::tibble(
-          run = integer(),
-          attempt = integer(),
-          prediction = list()
-        ))
-      }
-
-      if (all) {
-        rows <- list()
-        for (run_idx in seq_along(self$state$attempts)) {
-          run_attempts <- self$state$attempts[[run_idx]]
-          for (a in run_attempts) {
-            rows <- append(
-              rows,
-              list(list(
-                run = run_idx,
-                attempt = a$attempt,
-                prediction = list(a$prediction)
-              ))
-            )
-          }
-        }
-      } else {
-        last_run <- self$state$attempts[[length(self$state$attempts)]]
-        rows <- lapply(last_run, function(a) {
+      rows <- collect_run_records(
+        self$state$attempts,
+        all = all,
+        format_row = function(run_idx, a, idx) {
           list(
-            run = length(self$state$attempts),
+            run = run_idx,
             attempt = a$attempt,
             prediction = list(a$prediction)
           )
-        })
-      }
+        }
+      )
 
-      if (length(rows) == 0) {
+      if (length(rows) == 0L) {
         return(tibble::tibble(
           run = integer(),
           attempt = integer(),
@@ -427,7 +411,13 @@ MultiChainComparisonModule <- R6::R6Class(
     },
 
     #' Run the comparison step
-    run_comparison = function(inputs, attempts, .llm = NULL) {
+    run_comparison = function(
+      inputs,
+      attempts,
+      .llm = NULL,
+      .cache = NULL,
+      rollout_id = NULL
+    ) {
       # Format attempts for prompt
       attempts_text <- private$format_attempts(attempts)
 
@@ -461,80 +451,60 @@ MultiChainComparisonModule <- R6::R6Class(
       )
 
       llm <- resolve_module_llm(self, .llm = .llm)
-      start_turn_count <- tryCatch(
-        length(llm$get_turns()),
-        error = function(e) 0L
+      turns_before <- batch_chat_turns(llm)
+      cache_state <- new.env(parent = emptyenv())
+      cache_state$status <- "unknown"
+      cache_observer <- function(status, ...) {
+        cache_state$status <- status
+        invisible(NULL)
+      }
+
+      # Build comparison signature and canonical request payload
+      comparison_sig <- private$build_comparison_signature()
+      request <- build_prompt_request(
+        prompt = as.character(comparison_prompt),
+        instructions = comparison_sig@instructions %||% "",
+        inputs = inputs
       )
 
-      # Build comparison signature
-      comparison_sig <- private$build_comparison_signature()
-
-      # Make comparison call
+      # Make comparison call through shared cached request pipeline
       start_time <- Sys.time()
 
-      result <- llm$chat_structured(
-        paste(comparison_sig@instructions, comparison_prompt, sep = "\n\n"),
-        type = comparison_sig@output_type,
-        echo = "none"
+      result <- call_llm_request(
+        llm = llm,
+        request = request,
+        output_type = comparison_sig@output_type,
+        .cache = .cache,
+        rollout_id = rollout_id,
+        .observer = cache_observer
       )
 
       end_time <- Sys.time()
       latency_ms <- as.numeric(difftime(end_time, start_time, units = "secs")) *
         1000
 
-      # Get token info
-      user_turn <- tryCatch(
-        llm$last_turn(role = "user"),
-        error = function(e) NULL
+      usage <- extract_call_usage_metadata(
+        llm = llm,
+        turns_before = turns_before,
+        cache_status = cache_state$status
       )
-      assistant_turn <- tryCatch(
-        llm$last_turn(role = "assistant"),
-        error = function(e) NULL
-      )
-
-      token_info <- if (
-        !is.null(assistant_turn) && !is.null(assistant_turn@tokens)
-      ) {
-        tokens <- assistant_turn@tokens
-        list(
-          input_tokens = tokens[1],
-          output_tokens = tokens[2],
-          total_tokens = sum(tokens[1:2], na.rm = TRUE)
-        )
-      } else {
-        list(
-          input_tokens = NA,
-          output_tokens = NA,
-          total_tokens = NA
-        )
-      }
-
-      cost <- if (!is.null(assistant_turn)) assistant_turn@cost else NA_real_
       model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
 
       metadata <- list(
         timestamp = end_time,
         model = model,
-        prompt = as.character(comparison_prompt),
-        user_turn = user_turn,
-        assistant_turn = assistant_turn,
-        turns = tryCatch(
-          {
-            current_turns <- llm$get_turns()
-            new_start <- start_turn_count + 1L
-            if (new_start <= length(current_turns)) {
-              current_turns[seq.int(new_start, length(current_turns))]
-            } else {
-              list()
-            }
-          },
-          error = function(e) list(user_turn, assistant_turn)
-        ),
-        input_tokens = token_info$input_tokens,
-        output_tokens = token_info$output_tokens,
-        total_tokens = token_info$total_tokens,
-        cost = cost,
-        provider_calls = 1L,
+        prompt = request$prompt,
+        user_turn = usage$user_turn,
+        assistant_turn = usage$assistant_turn,
+        turns = usage$turns,
+        input_tokens = usage$token_info$input_tokens,
+        output_tokens = usage$token_info$output_tokens,
+        cached_input_tokens = usage$token_info$cached_input_tokens,
+        total_tokens = usage$token_info$total_tokens,
+        cost = usage$cost,
+        duration_s = usage$duration_s,
+        cache = cache_state$status,
+        provider_calls = usage$provider_calls,
         latency_ms = latency_ms
       )
 
@@ -542,15 +512,6 @@ MultiChainComparisonModule <- R6::R6Class(
         output = list(result),
         chat = list(llm),
         metadata = list(metadata)
-      )
-    },
-
-    #' Get default LLM client
-    get_default_llm = function() {
-      resolve_module_llm(
-        self,
-        create = TRUE,
-        extra_params = list(temperature = self$temperature)
       )
     }
   )

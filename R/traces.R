@@ -69,7 +69,7 @@ export_traces <- function(
   if (include_outputs) {
     result$output <- lapply(traces, function(x) x$output)
     result$turns <- lapply(traces, function(x) {
-      x$turns %||% Filter(Negate(is.null), list(x$user_turn, x$assistant_turn))
+      x$turns %||% purrr::compact(list(x$user_turn, x$assistant_turn))
     })
     result$response_text <- vapply(traces, trace_response_text, character(1))
     result$response_markdown <- vapply(
@@ -168,12 +168,18 @@ print.dsprrr_trace_summary <- function(x, ...) {
     return(invisible(x))
   }
 
+  cost_str <- if (is.null(x$total_cost) || is.na(x$total_cost)) {
+    "unknown"
+  } else {
+    paste0("$", format(x$total_cost, digits = 4))
+  }
+
   cli::cli_h3("Usage Metrics")
   cli::cli_bullets(c(
     "*" = "{x$n_traces} request{?s}",
     "*" = "{x$total_tokens} total tokens",
     "*" = "Input/Output ratio: {x$token_breakdown$ratio %||% 'N/A'}",
-    "*" = "Total cost: ${format(x$total_cost, digits = 4)}"
+    "*" = "Total cost: {cost_str}"
   ))
 
   cli::cli_h3("Performance")

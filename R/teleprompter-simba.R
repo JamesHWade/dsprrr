@@ -96,79 +96,13 @@ SIMBA <- S7::new_class(
   "SIMBA",
   parent = Teleprompter,
   properties = list(
-    bsize = S7::new_property(
-      S7::class_integer,
-      default = 32L,
-      validator = function(value) {
-        if (value < 1) {
-          return("bsize must be at least 1")
-        }
-        NULL
-      }
-    ),
-    num_candidates = S7::new_property(
-      S7::class_integer,
-      default = 6L,
-      validator = function(value) {
-        if (value < 1) {
-          return("num_candidates must be at least 1")
-        }
-        NULL
-      }
-    ),
-    max_steps = S7::new_property(
-      S7::class_integer,
-      default = 8L,
-      validator = function(value) {
-        if (value < 1) {
-          return("max_steps must be at least 1")
-        }
-        NULL
-      }
-    ),
-    max_demos = S7::new_property(
-      S7::class_integer,
-      default = 4L,
-      validator = function(value) {
-        if (value < 0) {
-          return("max_demos must be non-negative")
-        }
-        NULL
-      }
-    ),
-    prompt_model = S7::new_property(
-      S7::class_any,
-      default = NULL,
-      validator = function(value) {
-        if (is.null(value)) {
-          return(NULL)
-        }
-        if (is_ellmer_chat(value)) {
-          return(NULL)
-        }
-        "prompt_model must be NULL or an ellmer Chat R6 object"
-      }
-    ),
-    seed = S7::new_property(
-      S7::class_any,
-      default = 0L,
-      validator = function(value) {
-        if (!is.null(value) && (!is.numeric(value) || length(value) != 1)) {
-          return("seed must be a single numeric value or NULL")
-        }
-        NULL
-      }
-    ),
-    log_dir = S7::new_property(
-      S7::class_any,
-      default = NULL,
-      validator = function(value) {
-        if (!is.null(value) && !is.character(value)) {
-          return("log_dir must be a character string or NULL")
-        }
-        NULL
-      }
-    )
+    bsize = prop_scalar_int("bsize", default = 32L, min = 1L),
+    num_candidates = prop_scalar_int("num_candidates", default = 6L, min = 1L),
+    max_steps = prop_scalar_int("max_steps", default = 8L, min = 1L),
+    max_demos = prop_scalar_int("max_demos", default = 4L, min = 0L),
+    prompt_model = prop_optional_chat("prompt_model"),
+    seed = prop_optional_seed(default = 0L),
+    log_dir = prop_optional_log_dir()
   )
 )
 
@@ -207,36 +141,11 @@ compile_simba <- function(
   optimizer_require_ledger_only_checkpoint(control, "SIMBA")
   budget <- new_optimizer_budget(control)
 
-  trial_log <- if (!is.null(control@log_dir)) {
-    TrialLog$new(
-      optimizer_name = "SIMBA",
-      log_dir = control@log_dir
-    )
-  } else {
-    NULL
-  }
+  trial_log <- teleprompter_init_trial_log(control, "SIMBA")
 
   # Save and restore RNG state to avoid side effects
-
   if (!is.null(teleprompter@seed) && !is.na(teleprompter@seed)) {
-    old_seed <- if (exists(".Random.seed", envir = globalenv())) {
-      get(".Random.seed", envir = globalenv())
-    } else {
-      NULL
-    }
-    set.seed(teleprompter@seed)
-    on.exit(
-      {
-        if (is.null(old_seed)) {
-          if (exists(".Random.seed", envir = globalenv())) {
-            rm(".Random.seed", envir = globalenv())
-          }
-        } else {
-          assign(".Random.seed", old_seed, envir = globalenv())
-        }
-      },
-      add = TRUE
-    )
+    withr::local_seed(as.integer(teleprompter@seed))
   }
 
   input_names <- get_input_names(program$signature)
@@ -428,7 +337,7 @@ compile_simba <- function(
   }
 
   budget_summary <- optimizer_budget_summary(budget)
-  trials <- do.call(rbind, trial_records)
+  trials <- purrr::list_rbind(trial_records)
   best_trial <- if (nrow(trials) > 0L) {
     which.max(replace(trials$score, is.na(trials$score), -Inf))
   } else {
@@ -496,7 +405,7 @@ simba_variability <- function(
         cli::cli_warn(
           c(
             "SIMBA candidate run {i}/{num_candidates} failed",
-            "x" = conditionMessage(e),
+            "x" = "{conditionMessage(e)}",
             "i" = "Continuing with remaining candidates"
           ),
           class = "dsprrr_simba_candidate_warning"
@@ -537,8 +446,8 @@ simba_variability <- function(
   }
 
   # Filter out NULL outputs from failed runs
-  valid_outputs <- Filter(Negate(is.null), outputs)
-  valid_scores <- Filter(Negate(is.null), score_outputs)
+  valid_outputs <- purrr::compact(outputs)
+  valid_scores <- purrr::compact(score_outputs)
 
   variability <- vector("list", nrow(minibatch))
   for (i in seq_len(nrow(minibatch))) {
@@ -553,7 +462,6 @@ simba_variability <- function(
 
     mean_score <- NA_real_
     if (!is.null(output_col)) {
-      row <- minibatch[i, , drop = FALSE]
       scores <- vapply(valid_scores, function(x) x[[i]], numeric(1))
       mean_score <- if (all(is.na(scores))) {
         NA_real_
@@ -576,7 +484,7 @@ simba_variability <- function(
     )
   }
 
-  do.call(rbind, variability)
+  purrr::list_rbind(variability)
 }
 
 select_simba_hard_examples <- function(minibatch, variability, max_examples) {
@@ -633,7 +541,6 @@ generate_simba_rule <- function(
   )
 
   rule <- NULL
-  used_fallback <- FALSE
 
   if (!is.null(budget) && !is.null(prompt_model)) {
     request <- optimizer_budgeted_provider_call(
@@ -675,7 +582,6 @@ generate_simba_rule <- function(
   }
 
   if (is.null(rule) || !nzchar(rule)) {
-    used_fallback <- TRUE
     rule <- paste(
       "SIMBA rule:",
       example_lines[1]

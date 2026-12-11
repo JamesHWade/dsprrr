@@ -99,8 +99,25 @@ as_vitals_solver <- function(
       }
     })
 
-    # Build data frame from rows
-    data <- tibble::as_tibble(do.call(rbind, lapply(rows, as.data.frame)))
+    # Build tibble column-wise so list/S7 Content cells are preserved safely
+    cols <- stats::setNames(
+      lapply(sig_input_names, function(col_name) {
+        vals <- lapply(rows, function(row) row[[col_name]])
+        if (
+          all(vapply(
+            vals,
+            function(v) is.atomic(v) && !is.null(v) && length(v) == 1L,
+            logical(1)
+          ))
+        ) {
+          unlist(vals, recursive = FALSE, use.names = FALSE)
+        } else {
+          vals
+        }
+      }),
+      sig_input_names
+    )
+    data <- tibble::new_tibble(cols, nrow = length(rows))
 
     # Each batch gets an independent, history-free Chat.
     ch <- clone_ellmer_chat(
@@ -220,22 +237,22 @@ as_dsprrr_metric <- function(
   }
 
   function(prediction, expected_row) {
-    sample <- tibble::tibble(
-      !!input_column := list(
-        if (input_column %in% names(expected_row)) {
-          expected_row[[input_column]]
-        } else {
-          NA
-        }
+    input_val <- if (input_column %in% names(expected_row)) {
+      expected_row[[input_column]]
+    } else {
+      NA
+    }
+    target_val <- if (target_column %in% names(expected_row)) {
+      expected_row[[target_column]]
+    } else {
+      NA
+    }
+    sample <- tibble::new_tibble(
+      stats::setNames(
+        list(list(input_val), list(target_val), list(prediction)),
+        c(input_column, target_column, result_column)
       ),
-      !!target_column := list(
-        if (target_column %in% names(expected_row)) {
-          expected_row[[target_column]]
-        } else {
-          NA
-        }
-      ),
-      !!result_column := list(prediction)
+      nrow = 1L
     )
 
     scores <- vitals_scorer(sample)
@@ -493,6 +510,17 @@ metric_detect_pattern <- function(
   )
 }
 
+empty_vitals_cost <- function() {
+  tibble::tibble(
+    source = character(0),
+    provider = character(0),
+    model = character(0),
+    input = integer(0),
+    output = integer(0),
+    price = character(0)
+  )
+}
+
 #' Report dsprrr costs in the vitals format
 #'
 #' @description
@@ -505,9 +533,8 @@ metric_detect_pattern <- function(
 #'   * a traces data frame, such as [export_traces()] output, with `model`,
 #'     `input_tokens`, `output_tokens` and `cost` columns (one row per model);
 #'   * a cost summary from [get_cost()] or an [evaluate()] result (a single
-#'     row with the total price, and model and token counts unknown). This
-#'     currently fails when the total cost is unknown, for example for a
-#'     model without price data.
+#'     row with the total price, and model and token counts unknown). When the
+#'     total cost is `NA`, `price` is formatted as `"$0.00"`.
 #' @param source Label for the `source` column (default `"solver"`, the
 #'   vitals convention; vitals also uses `"scorer"`).
 #' @param ... Unused.
@@ -546,14 +573,7 @@ as_vitals_cost <- function(x, source = "solver", ...) {
 #' @export
 as_vitals_cost.dsprrr_session_cost <- function(x, source = "solver", ...) {
   if (nrow(x$by_model) == 0) {
-    return(tibble::tibble(
-      source = character(0),
-      provider = character(0),
-      model = character(0),
-      input = integer(0),
-      output = integer(0),
-      price = character(0)
-    ))
+    return(empty_vitals_cost())
   }
 
   tibble::tibble(
@@ -577,15 +597,8 @@ as_vitals_cost.dsprrr_session_cost <- function(x, source = "solver", ...) {
 #' @export
 as_vitals_cost.dsprrr_cost_summary <- function(x, source = "solver", ...) {
   # Cost summary doesn't have per-model breakdown, aggregate to single row
-  if (nrow(x$costs) == 0 || x$total == 0) {
-    return(tibble::tibble(
-      source = character(0),
-      provider = character(0),
-      model = character(0),
-      input = integer(0),
-      output = integer(0),
-      price = character(0)
-    ))
+  if (nrow(x$costs) == 0 || isTRUE(x$total == 0)) {
+    return(empty_vitals_cost())
   }
 
   tibble::tibble(
@@ -617,14 +630,7 @@ as_vitals_cost.data.frame <- function(x, source = "solver", ...) {
   }
 
   if (nrow(x) == 0) {
-    return(tibble::tibble(
-      source = character(0),
-      provider = character(0),
-      model = character(0),
-      input = integer(0),
-      output = integer(0),
-      price = character(0)
-    ))
+    return(empty_vitals_cost())
   }
 
   # Aggregate by model
@@ -678,7 +684,7 @@ infer_provider_from_model <- function(model) {
 
   model_lower <- tolower(model)
 
-  if (grepl("^gpt|^o1|^o3|^text-|^davinci|^curie|^babbage|^ada", model_lower)) {
+  if (grepl("^gpt|^o[0-9]|^text-|^davinci|^curie|^babbage|^ada", model_lower)) {
     return("OpenAI")
   }
   if (grepl("^claude", model_lower)) {
@@ -686,6 +692,12 @@ infer_provider_from_model <- function(model) {
   }
   if (grepl("^gemini|^palm", model_lower)) {
     return("Google")
+  }
+  if (grepl("^deepseek", model_lower)) {
+    return("DeepSeek")
+  }
+  if (grepl("^grok", model_lower)) {
+    return("xAI")
   }
   if (grepl("^llama|^mistral|^mixtral", model_lower)) {
     return("Meta/Mistral")
@@ -1167,7 +1179,11 @@ summarize_traces_df <- function(traces) {
         total_latency_ms = 0,
         avg_latency_ms = NA_real_,
         avg_tokens_per_request = NA_real_,
-        model_usage = data.frame(model = character(0), n_requests = integer(0))
+        token_breakdown = list(input = 0L, output = 0L, ratio = NA_real_),
+        model_usage = tibble::tibble(
+          model = character(0),
+          n_requests = integer(0)
+        )
       ),
       class = "dsprrr_trace_summary"
     ))
@@ -1186,12 +1202,15 @@ summarize_traces_df <- function(traces) {
   # Model usage breakdown
   if ("model" %in% names(traces)) {
     model_counts <- table(traces$model)
-    model_usage <- data.frame(
+    model_usage <- tibble::tibble(
       model = names(model_counts),
       n_requests = as.integer(model_counts)
     )
   } else {
-    model_usage <- data.frame(model = character(0), n_requests = integer(0))
+    model_usage <- tibble::tibble(
+      model = character(0),
+      n_requests = integer(0)
+    )
   }
 
   structure(

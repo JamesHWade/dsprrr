@@ -650,7 +650,11 @@ optimizer_eval_known_sum <- function(records, field, integer = FALSE) {
   if (integer) as.integer(sum(values)) else sum(values)
 }
 
-optimizer_combine_eval_records <- function(records, dataset) {
+optimizer_combine_eval_records <- function(
+  records,
+  dataset,
+  input_signature = NULL
+) {
   if (length(records) == 0L) {
     return(EvalResult(
       examples = tibble::tibble(),
@@ -701,7 +705,11 @@ optimizer_combine_eval_records <- function(records, dataset) {
       character(1)
     )
   }
-  input_names <- intersect(names(dataset), names(dataset))
+  input_names <- if (!is.null(input_signature)) {
+    intersect(get_input_names(input_signature), names(dataset))
+  } else {
+    names(dataset)
+  }
   for (name in input_names) {
     examples[[paste0("input_", name)]] <- dataset[[name]][row_indices]
   }
@@ -846,16 +854,8 @@ optimizer_eval_candidate <- function(
 }
 
 optimizer_clone_program_leaf_chats <- function(program) {
-  graph <- module_graph(program, boundaries = "cross", cycles = "error")
-  leaf <- vapply(
-    graph$path,
-    function(path) {
-      prefix <- if (identical(path, "$")) "$/" else paste0(path, "/")
-      !any(startsWith(graph$path, prefix))
-    },
-    logical(1)
-  )
-  for (module in graph$module[leaf]) {
+  graph <- module_leaf_nodes(program, cycles = "error")
+  for (module in graph$module) {
     chat <- tryCatch(module$chat, error = function(error) NULL)
     if (!is.null(chat)) {
       module$chat <- clone_ellmer_chat(

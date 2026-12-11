@@ -135,17 +135,20 @@ run <- function(module, ..., .history = NULL) {
 #' Shared by [run()] methods so every module type rejects malformed `.cache`
 #' values the same way.
 #' @noRd
-validate_cache_arg <- function(.cache) {
+validate_cache_arg <- function(.cache, call = rlang::caller_env()) {
   if (!is.null(.cache)) {
-    if (!is.logical(.cache) || length(.cache) != 1 || is.na(.cache)) {
+    if (!rlang::is_bool(.cache)) {
       cache_value <- .cache
-      cli::cli_abort(c(
-        "{.arg .cache} must be {.code TRUE}, {.code FALSE}, or {.code NULL}",
-        "x" = "You provided: {.cls {class(cache_value)}} with value {.val {cache_value}}",
-        "i" = "{.code TRUE} attempts to use cache (if available)",
-        "i" = "{.code FALSE} bypasses cache for this call",
-        "i" = "{.code NULL} uses global cache configuration (default)"
-      ))
+      cli::cli_abort(
+        c(
+          "{.arg .cache} must be {.code TRUE}, {.code FALSE}, or {.code NULL}",
+          "x" = "You provided: {.cls {class(cache_value)}} with value {.val {cache_value}}",
+          "i" = "{.code TRUE} attempts to use cache (if available)",
+          "i" = "{.code FALSE} bypasses cache for this call",
+          "i" = "{.code NULL} uses global cache configuration (default)"
+        ),
+        call = call
+      )
     }
   }
   invisible(.cache)
@@ -285,15 +288,15 @@ run.Module <- function(
   .verbose = FALSE,
   .concurrency = NULL,
   .progress = TRUE,
-  .return_format = "simple",
+  .return_format = c("simple", "structured"),
   .show_prompt = FALSE,
   .cache = NULL,
   .trace_context = list(),
   .history = NULL
 ) {
   assert_explicit_history_module(module, .history, entrypoint = "run()")
+  .return_format <- rlang::arg_match(.return_format)
   if (!is.null(.history)) {
-    .return_format <- match.arg(.return_format, c("simple", "structured"))
     assert_explicit_history_structured(.history, .return_format)
   }
   if (!is.null(.llm)) {
@@ -301,32 +304,13 @@ run.Module <- function(
   } else {
     assert_ellmer_chat(module$chat, arg = "module$chat", allow_null = TRUE)
   }
-  trace_context_supplied <- !missing(.trace_context)
-  trace_context <- trace_context_resolve(
+  invocation_trace_fields <- local_trace_context(
+    module,
     .trace_context,
-    supplied = trace_context_supplied
-  )
-  trace_cursor <- evaluation_trace_cursor(module)
-  previous_trace_context <- trace_context_enter(
-    trace_context,
-    program = module,
-    inherit_program_id = !trace_context_supplied
-  )
-  invocation_trace_fields <- trace_context_fields()
-  on.exit(
-    {
-      trace_context_restore(previous_trace_context)
-      trace_context_annotate_module_traces(
-        module,
-        trace_cursor,
-        fields = invocation_trace_fields
-      )
-    },
-    add = TRUE
+    supplied = !missing(.trace_context)
   )
 
   concurrency <- resolve_concurrency_control(.concurrency)
-  .return_format <- match.arg(.return_format, c("simple", "structured"))
   validate_cache_arg(.cache)
 
   inputs <- list(...)
@@ -481,36 +465,19 @@ run.PredictModule <- function(
   .verbose = FALSE,
   .concurrency = NULL,
   .progress = TRUE,
-  .return_format = "simple",
+  .return_format = c("simple", "structured"),
   .show_prompt = FALSE,
   .cache = NULL,
   .trace_context = list(),
   .history = NULL
 ) {
   assert_explicit_history_module(module, .history, entrypoint = "run()")
+  .return_format <- rlang::arg_match(.return_format)
   assert_explicit_history_structured(.history, .return_format)
-  trace_context_supplied <- !missing(.trace_context)
-  trace_context <- trace_context_resolve(
+  invocation_trace_fields <- local_trace_context(
+    module,
     .trace_context,
-    supplied = trace_context_supplied
-  )
-  trace_cursor <- evaluation_trace_cursor(module)
-  previous_trace_context <- trace_context_enter(
-    trace_context,
-    program = module,
-    inherit_program_id = !trace_context_supplied
-  )
-  invocation_trace_fields <- trace_context_fields()
-  on.exit(
-    {
-      trace_context_restore(previous_trace_context)
-      trace_context_annotate_module_traces(
-        module,
-        trace_cursor,
-        fields = invocation_trace_fields
-      )
-    },
-    add = TRUE
+    supplied = !missing(.trace_context)
   )
 
   concurrency <- resolve_concurrency_control(.concurrency)
@@ -768,11 +735,17 @@ is_content_input <- function(x) {
     any(grepl("(^|::)Content", class(x)))
 }
 
-#' Build the canonical request payload for a module execution
+#' Build a canonical request payload from an already-rendered prompt
 #' @noRd
-build_module_request <- function(module, inputs) {
-  prompt <- build_prompt(module, inputs)
-  instructions <- module$signature@instructions %||% ""
+build_prompt_request <- function(prompt, instructions = "", inputs = list()) {
+  prompt <- as.character(prompt %||% "")
+  if (length(prompt) != 1L || is.na(prompt)) {
+    prompt <- ""
+  }
+  instructions <- as.character(instructions %||% "")
+  if (length(instructions) != 1L || is.na(instructions)) {
+    instructions <- ""
+  }
   full_prompt <- if (nzchar(instructions) && nzchar(prompt)) {
     paste(instructions, prompt, sep = "\n\n")
   } else if (nzchar(instructions)) {
@@ -782,7 +755,7 @@ build_module_request <- function(module, inputs) {
   }
 
   content_inputs <- unname(Filter(is_content_input, inputs))
-  payload <- if (length(content_inputs) > 0) {
+  payload <- if (length(content_inputs) > 0L) {
     c(list(ellmer::ContentText(full_prompt)), content_inputs)
   } else {
     full_prompt
@@ -793,7 +766,103 @@ build_module_request <- function(module, inputs) {
     instructions = instructions,
     full_prompt = full_prompt,
     payload = payload,
-    is_multimodal = length(content_inputs) > 0
+    is_multimodal = length(content_inputs) > 0L
+  )
+}
+
+#' Build the canonical request payload for a module execution
+#' @noRd
+build_module_request <- function(module, inputs) {
+  build_prompt_request(
+    prompt = build_prompt(module, inputs),
+    instructions = module$signature@instructions %||% "",
+    inputs = inputs
+  )
+}
+
+#' Extract turn, token, cost, duration, and provider-call metadata after a call
+#' @noRd
+extract_call_usage_metadata <- function(
+  llm,
+  turns_before = NULL,
+  cache_status = "unknown"
+) {
+  assistant_turn <- tryCatch(
+    llm$last_turn(role = "assistant"),
+    error = function(e) NULL
+  )
+  user_turn <- tryCatch(
+    llm$last_turn(role = "user"),
+    error = function(e) NULL
+  )
+  turn_delta <- verified_chat_turn_delta(llm, turns_before)
+  turns <- turn_delta %||% list(user_turn, assistant_turn)
+
+  verified_usage <- chat_usage_metadata(llm, turns_before)
+  token_info <- if (!is.na(verified_usage$provider_calls)) {
+    verified_usage[c(
+      "input_tokens",
+      "output_tokens",
+      "cached_input_tokens",
+      "total_tokens"
+    )]
+  } else if (!is.null(assistant_turn) && !is.null(assistant_turn@tokens)) {
+    tokens <- assistant_turn@tokens
+    input_tokens <- tokens[1]
+    output_tokens <- tokens[2]
+    list(
+      input_tokens = input_tokens,
+      output_tokens = output_tokens,
+      cached_input_tokens = tokens[3],
+      total_tokens = if (anyNA(c(input_tokens, output_tokens))) {
+        NA_integer_
+      } else {
+        as.integer(input_tokens + output_tokens)
+      }
+    )
+  } else {
+    list(
+      input_tokens = NA_integer_,
+      output_tokens = NA_integer_,
+      cached_input_tokens = NA_integer_,
+      total_tokens = NA_integer_
+    )
+  }
+
+  cost <- if (!is.na(verified_usage$provider_calls)) {
+    verified_usage$cost
+  } else if (!is.null(assistant_turn)) {
+    assistant_turn@cost
+  } else {
+    NA_real_
+  }
+  duration_s <- if (!is.na(verified_usage$provider_calls)) {
+    verified_usage$duration_s
+  } else if (!is.null(assistant_turn)) {
+    assistant_turn@duration
+  } else {
+    NA_real_
+  }
+
+  provider_calls <- if (identical(cache_status, "hit")) {
+    0L
+  } else if (!is.na(verified_usage$provider_calls)) {
+    verified_usage$provider_calls
+  } else if (cache_status %in% c("miss", "bypass")) {
+    1L
+  } else {
+    NA_integer_
+  }
+
+  list(
+    assistant_turn = assistant_turn,
+    user_turn = user_turn,
+    turn_delta = turn_delta,
+    turns = turns,
+    token_info = token_info,
+    cost = cost,
+    duration_s = duration_s,
+    provider_calls = provider_calls
   )
 }
 
@@ -1579,9 +1648,10 @@ create_error_result <- function(
 #' Construct a typed concurrency boundary condition
 #' @noRd
 concurrency_condition <- function(message, classes) {
-  condition <- simpleError(as.character(message)[1])
-  class(condition) <- unique(c(classes, class(condition)))
-  condition
+  rlang::error_cnd(
+    class = classes,
+    message = as.character(message)[1]
+  )
 }
 
 #' Attach the normalized concurrency contract to one row and its trace
@@ -1768,7 +1838,7 @@ run_predict_scalar <- function(
     module = module,
     llm = llm,
     index = 1L,
-    .verbose = .verbose,
+    .verbose = FALSE,
     .return_format = "structured",
     .cache = .cache,
     backend = "sequential",
@@ -1783,7 +1853,7 @@ run_predict_scalar <- function(
   item$chat <- llm
 
   if (!is.null(error)) {
-    stop(error)
+    rlang::cnd_signal(error)
   }
 
   if (.verbose && !is.null(item$metadata$prompt)) {
@@ -1798,110 +1868,6 @@ run_predict_scalar <- function(
   } else {
     structure(item, class = "dsprrr_result")
   }
-}
-
-#' Whether ellmer's batch conversion preserves one type's presence
-#'
-#' Basic and enum values have an unambiguous missing sentinel. Objects are
-#' observable only when at least one required property eventually reaches such
-#' a sentinel. Empty arrays, arbitrary JSON, and objects without required
-#' scalar/enum evidence collapse absent and present-empty values together.
-#' @noRd
-ellmer_parallel_presence_observable <- function(type) {
-  if (inherits(type, c("ellmer::TypeBasic", "ellmer::TypeEnum"))) {
-    return(TRUE)
-  }
-  if (!inherits(type, "ellmer::TypeObject")) {
-    return(FALSE)
-  }
-
-  properties <- type@properties
-  required <- properties[vapply(
-    properties,
-    function(property) isTRUE(property@required),
-    logical(1)
-  )]
-  length(required) > 0L &&
-    any(vapply(
-      required,
-      ellmer_parallel_presence_observable,
-      logical(1)
-    ))
-}
-
-#' Whether native ellmer batching can reconstruct a schema without guessing
-#' @noRd
-ellmer_parallel_schema_supported <- function(type, top_level = TRUE) {
-  if (inherits(type, "ellmer::TypeJsonSchema")) {
-    return(FALSE)
-  }
-  if (inherits(type, "ellmer::TypeIgnore")) {
-    return(FALSE)
-  }
-  if (
-    inherits(type, "ellmer::TypeObject") &&
-      !isTRUE(type@required) &&
-      !ellmer_parallel_presence_observable(type)
-  ) {
-    return(FALSE)
-  }
-  if (inherits(type, "ellmer::TypeArray")) {
-    return(ellmer_parallel_schema_supported(type@items, top_level = FALSE))
-  }
-  if (!inherits(type, "ellmer::TypeObject")) {
-    return(TRUE)
-  }
-  if (length(type@properties) == 0L) {
-    return(FALSE)
-  }
-  if (isTRUE(top_level) && ".error" %in% names(type@properties)) {
-    return(FALSE)
-  }
-  if (isTRUE(type@additional_properties)) {
-    return(FALSE)
-  }
-  all(vapply(
-    type@properties,
-    function(property) {
-      ellmer_parallel_schema_supported(property, top_level = FALSE)
-    },
-    logical(1)
-  ))
-}
-
-#' Select a truthful runtime for the output schema before provider work
-#' @noRd
-ellmer_parallel_schema_runtime <- function(module, runtime) {
-  if (
-    !identical(runtime$effective_backend, "ellmer") ||
-      ellmer_parallel_schema_supported(module$signature@output_type)
-  ) {
-    return(runtime)
-  }
-
-  reason <- paste(
-    "ellmer batch conversion cannot preserve absent versus present-empty",
-    "values for this output schema"
-  )
-  may_fallback <- identical(runtime$requested_backend, "auto")
-  if (!may_fallback) {
-    cli::cli_abort(
-      c(
-        "The requested ellmer backend cannot preserve this output schema",
-        "x" = reason,
-        "i" = "Use {.code backend = \"sequential\"} or {.code backend = \"auto\"}."
-      ),
-      class = c(
-        "dsprrr_parallel_schema_unsupported_error",
-        "dsprrr_concurrency_unsupported_error"
-      )
-    )
-  }
-
-  runtime$effective_backend <- "sequential"
-  runtime$effective_workers <- 1L
-  runtime$fallback_reason <- reason
-  runtime
 }
 
 #' Build a prompt from a module and inputs
@@ -2037,64 +2003,6 @@ get_default_llm <- function(module) {
   resolve_module_llm(module, create = TRUE)
 }
 
-#' Call the LLM with structured output
-#'
-#' @noRd
-call_llm <- function(
-  llm,
-  prompt,
-  output_type,
-  instructions = "",
-  verbose = FALSE,
-  inputs = list(),
-  .cache = NULL
-) {
-  request <- list(
-    prompt = prompt,
-    instructions = instructions,
-    full_prompt = if (nchar(instructions) > 0) {
-      paste(instructions, prompt, sep = "\n\n")
-    } else {
-      prompt
-    },
-    payload = if (length(Filter(is_content_input, inputs)) > 0) {
-      c(
-        list(ellmer::ContentText(
-          if (nchar(instructions) > 0) {
-            paste(instructions, prompt, sep = "\n\n")
-          } else {
-            prompt
-          }
-        )),
-        unname(Filter(is_content_input, inputs))
-      )
-    } else {
-      if (nchar(instructions) > 0) {
-        paste(instructions, prompt, sep = "\n\n")
-      } else {
-        prompt
-      }
-    },
-    is_multimodal = length(Filter(is_content_input, inputs)) > 0
-  )
-
-  tryCatch(
-    call_llm_request(
-      llm = llm,
-      request = request,
-      output_type = output_type,
-      .cache = .cache
-    ),
-    error = function(e) {
-      cli::cli_abort(
-        "LLM call failed: {e$message}",
-        class = "dsprrr_provider_error",
-        parent = e
-      )
-    }
-  )
-}
-
 #' Run a module on each row of a data frame
 #'
 #' @description
@@ -2167,7 +2075,7 @@ run_dataset.Module <- function(
   .verbose = FALSE,
   .concurrency = NULL,
   .progress = TRUE,
-  .return_format = "simple",
+  .return_format = c("simple", "structured"),
   ...,
   .trace_context = list(),
   .history = NULL
@@ -2177,32 +2085,14 @@ run_dataset.Module <- function(
     match.call(expand.dots = FALSE),
     allowed_names = ".cache"
   )
-  trace_context_supplied <- !missing(.trace_context)
-  trace_context <- trace_context_resolve(
+  invocation_trace_fields <- local_trace_context(
+    module,
     .trace_context,
-    supplied = trace_context_supplied
-  )
-  trace_cursor <- evaluation_trace_cursor(module)
-  previous_trace_context <- trace_context_enter(
-    trace_context,
-    program = module,
-    inherit_program_id = !trace_context_supplied
-  )
-  invocation_trace_fields <- trace_context_fields()
-  on.exit(
-    {
-      trace_context_restore(previous_trace_context)
-      trace_context_annotate_module_traces(
-        module,
-        trace_cursor,
-        fields = invocation_trace_fields
-      )
-    },
-    add = TRUE
+    supplied = !missing(.trace_context)
   )
 
   concurrency <- resolve_concurrency_control(.concurrency)
-  .return_format <- match.arg(.return_format, c("simple", "structured"))
+  .return_format <- rlang::arg_match(.return_format)
   dots <- list(...)
   if (".cache" %in% names(dots)) {
     validate_cache_arg(dots$.cache)
@@ -2733,7 +2623,7 @@ show_prompt_preview <- function(module) {
 
   # Show if module has demos
   if (inherits(module, "PredictModule") && length(module$demos) > 0) {
-    cli::cli_text("{.emph Demos:} {length(module$demos)} example(s)")
+    cli::cli_text("{.emph Demos:} {length(module$demos)} example{?s}")
   }
 
   cli::cat_line()

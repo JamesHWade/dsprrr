@@ -108,8 +108,12 @@ best_demos <- function(module, as_tibble = FALSE) {
   if (as_tibble) {
     # Convert list of demos to tibble
     if (is.list(demos) && !is.data.frame(demos)) {
-      # Each demo is typically a list with input/output fields
-      tibble::as_tibble(do.call(rbind, lapply(demos, as.data.frame)))
+      # Each demo is typically a list with nested inputs/output fields;
+      # flatten each demo to a single row before binding.
+      purrr::list_rbind(lapply(
+        demos,
+        function(demo) tibble::as_tibble(as.data.frame(demo))
+      ))
     } else if (is.data.frame(demos)) {
       tibble::as_tibble(demos)
     } else {
@@ -261,6 +265,17 @@ top_trials <- function(x, k = 5L, objective = c("maximize", "minimize")) {
   UseMethod("top_trials")
 }
 
+slice_top_trials <- function(trials, score_col, k, objective) {
+  trials <- trials[
+    order(
+      trials[[score_col]],
+      decreasing = identical(objective, "maximize"),
+      na.last = TRUE
+    ),
+  ]
+  trials[seq_len(min(k, nrow(trials))), ]
+}
+
 #' @export
 top_trials.Module <- function(
   x,
@@ -287,16 +302,7 @@ top_trials.Module <- function(
     ))
   }
 
-  # Sort by score
-  if (objective == "maximize") {
-    trials <- trials[order(trials$score, decreasing = TRUE, na.last = TRUE), ]
-  } else {
-    trials <- trials[order(trials$score, decreasing = FALSE, na.last = TRUE), ]
-  }
-
-  # Take top k
-  n <- min(k, nrow(trials))
-  trials[seq_len(n), ]
+  slice_top_trials(trials, "score", k, objective)
 }
 
 #' @export
@@ -315,20 +321,7 @@ top_trials.TrialLog <- function(
     return(trials_tbl)
   }
 
-  # Sort by mean_score
-  if (objective == "maximize") {
-    trials_tbl <- trials_tbl[
-      order(trials_tbl$mean_score, decreasing = TRUE, na.last = TRUE),
-    ]
-  } else {
-    trials_tbl <- trials_tbl[
-      order(trials_tbl$mean_score, decreasing = FALSE, na.last = TRUE),
-    ]
-  }
-
-  # Take top k
-  n <- min(k, nrow(trials_tbl))
-  trials_tbl[seq_len(n), ]
+  slice_top_trials(trials_tbl, "mean_score", k, objective)
 }
 
 
@@ -419,7 +412,7 @@ config_diff <- function(module, baseline = NULL) {
     )
   })
 
-  result <- do.call(rbind, rows)
+  result <- purrr::list_rbind(rows)
 
   # Sort changed items first
   result[order(!result$changed), ]
@@ -701,34 +694,4 @@ format_value <- function(x) {
     return(format(round(x, 4), nsmall = if (x %% 1 == 0) 0 else 2))
   }
   as.character(x)
-}
-
-#' Format a value for R code generation
-#' @noRd
-format_value_for_code <- function(x) {
-  if (is.null(x)) {
-    return("NULL")
-  }
-  if (is.character(x)) {
-    escaped <- gsub("\"", "\\\\\"", x)
-    escaped <- gsub("\n", "\\\\n", escaped)
-    return(paste0("\"", escaped, "\""))
-  }
-  if (is.numeric(x)) {
-    return(as.character(x))
-  }
-  if (is.logical(x)) {
-    return(if (x) "TRUE" else "FALSE")
-  }
-  if (is.list(x)) {
-    items <- vapply(
-      names(x),
-      function(n) {
-        paste0(n, " = ", format_value_for_code(x[[n]]))
-      },
-      character(1)
-    )
-    return(paste0("list(", paste(items, collapse = ", "), ")"))
-  }
-  deparse(x)
 }

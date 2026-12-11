@@ -14,7 +14,7 @@ run_dataset(module, ..., .history = NULL)
   .verbose = FALSE,
   .concurrency = NULL,
   .progress = TRUE,
-  .return_format = "simple",
+  .return_format = c("simple", "structured"),
   ...,
   .trace_context = list(),
   .history = NULL

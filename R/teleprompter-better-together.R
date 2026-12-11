@@ -129,25 +129,16 @@ BetterTogether <- S7::new_class(
         NULL
       }
     ),
-    valset_ratio = S7::new_property(
-      S7::class_numeric,
+    valset_ratio = prop_unit_double(
+      "valset_ratio",
       default = 0.1,
-      validator = function(value) {
-        if (length(value) != 1 || is.na(value) || value < 0 || value >= 1) {
-          return("valset_ratio must be a single number in [0, 1)")
-        }
-        NULL
-      }
+      upper_open = TRUE,
+      type_message = "valset_ratio must be a single number in [0, 1)",
+      range_message = "valset_ratio must be a single number in [0, 1)"
     ),
-    shuffle_trainset_between_steps = S7::new_property(
-      S7::class_logical,
-      default = TRUE,
-      validator = function(value) {
-        if (length(value) != 1 || is.na(value)) {
-          return("shuffle_trainset_between_steps must be TRUE or FALSE")
-        }
-        NULL
-      }
+    shuffle_trainset_between_steps = prop_scalar_bool(
+      "shuffle_trainset_between_steps",
+      default = TRUE
     ),
     seed = S7::new_property(
       S7::class_any,
@@ -160,16 +151,7 @@ BetterTogether <- S7::new_class(
         NULL
       }
     ),
-    verbose = S7::new_property(
-      S7::class_logical,
-      default = TRUE,
-      validator = function(value) {
-        if (length(value) != 1 || is.na(value)) {
-          return("verbose must be TRUE or FALSE")
-        }
-        NULL
-      }
-    )
+    verbose = prop_scalar_bool("verbose", default = TRUE)
   ),
   constructor = function(
     metric = NULL,
@@ -302,22 +284,7 @@ compile_better_together <- function(
   }
 
   if (!is.null(seed)) {
-    old_seed <- if (exists(".Random.seed", envir = globalenv())) {
-      get(".Random.seed", envir = globalenv())
-    } else {
-      NULL
-    }
-    set.seed(seed)
-    on.exit(
-      {
-        if (is.null(old_seed)) {
-          rm(".Random.seed", envir = globalenv())
-        } else {
-          assign(".Random.seed", old_seed, envir = globalenv())
-        }
-      },
-      add = TRUE
-    )
+    withr::local_seed(as.integer(seed))
   }
 
   current <- copy_module(program)
@@ -463,7 +430,7 @@ compile_better_together <- function(
 }
 
 is_teleprompter <- function(x) {
-  inherits(x, "dsprrr::Teleprompter") || inherits(x, "Teleprompter")
+  S7::S7_inherits(x, Teleprompter)
 }
 
 validate_better_together_seed <- function(seed, arg = "seed") {
@@ -550,22 +517,7 @@ better_together_train_val_split <- function(
 
   indices <- seq_len(nrow(trainset))
   if (!is.null(seed)) {
-    old_seed <- if (exists(".Random.seed", envir = globalenv())) {
-      get(".Random.seed", envir = globalenv())
-    } else {
-      NULL
-    }
-    on.exit(
-      {
-        if (is.null(old_seed)) {
-          rm(".Random.seed", envir = globalenv())
-        } else {
-          assign(".Random.seed", old_seed, envir = globalenv())
-        }
-      },
-      add = TRUE
-    )
-    set.seed(seed)
+    withr::local_seed(as.integer(seed))
   }
 
   val_idx <- sample(indices, n_val)

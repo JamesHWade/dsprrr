@@ -1,3 +1,18 @@
+default_module_state <- function() {
+  list(
+    traces = list(),
+    cache = list(),
+    compiled = FALSE,
+    optimization_history = list(),
+    trials = tibble::tibble(),
+    last_grid = tibble::tibble(),
+    best_score = NULL,
+    best_params = NULL,
+    best_trial = NULL,
+    optimization_result = NULL
+  )
+}
+
 #' R6 Module Base Class
 #'
 #' @description
@@ -27,7 +42,7 @@ Module <- R6::R6Class(
     #' @param config Optional list of configuration parameters
     #' @param chat Optional ellmer Chat object
     initialize = function(signature, config = list(), chat = NULL) {
-      if (!inherits(signature, "dsprrr::Signature")) {
+      if (!S7::S7_inherits(signature, Signature)) {
         cli::cli_abort("signature must be a Signature object")
       }
 
@@ -36,18 +51,7 @@ Module <- R6::R6Class(
       self$signature <- signature
       self$config <- normalize_module_config(config)
       self$chat <- chat
-      self$state <- list(
-        traces = list(),
-        cache = list(),
-        compiled = FALSE,
-        optimization_history = list(),
-        trials = tibble::tibble(),
-        last_grid = tibble::tibble(),
-        best_score = NULL,
-        best_params = NULL,
-        best_trial = NULL,
-        optimization_result = NULL
-      )
+      self$state <- default_module_state()
     },
 
     #' @description
@@ -56,7 +60,7 @@ Module <- R6::R6Class(
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param ... Additional arguments passed to implementation
-    #' @return Tibble with output, trace, metadata columns
+    #' @return Tibble with output, chat, metadata columns
     forward = function(batch, .llm = NULL, trace = TRUE, ...) {
       cli::cli_abort("forward() must be implemented by subclass")
     },
@@ -81,12 +85,14 @@ Module <- R6::R6Class(
     #' @param .verbose Logical for debug output (currently unused, for API consistency)
     #' @param .concurrency Optional policy created by [concurrency_control()]
     #' @param .progress Logical for progress bar (currently unused, for API consistency)
+    #' @param .cache Logical or `NULL` to control response caching
     #' @param .return_format Either "simple" or "structured"
     #' @param .trace_context A named JSON-compatible correlation context
     #' @param .history A portable history for scalar root ReAct or RLM calls.
     #'   A non-`NULL` history requires structured output.
-    #' @return Module outputs. For .return_format="simple", returns the output value directly.
-    #'   For "structured", returns a tibble with output, chat, and metadata columns.
+    #' @return Module outputs. For `.return_format = "simple"`, returns the output
+    #'   value directly. For `"structured"`, returns a `dsprrr_result` list with
+    #'   `output`, `chat`, and `metadata` elements.
     run = function(
       ...,
       .llm = NULL,
@@ -356,7 +362,7 @@ Module <- R6::R6Class(
           "{.arg metric} must be a function",
           "x" = "Got {.cls {class(metric)[1]}}",
           "i" = "Use a built-in metric: {.code metric_exact_match()}, {.code metric_contains()}",
-          "i" = "Or wrap yardstick metrics: {.code as_dsprrr_metric(yardstick::accuracy)}"
+          "i" = "Or wrap vitals scorers: {.code as_dsprrr_metric(vitals::detect_includes())}"
         ))
       }
 
@@ -378,6 +384,7 @@ Module <- R6::R6Class(
       }
 
       progress_id <- NULL
+      msg_score <- "..."
       if (isTRUE(control$progress) && n_candidates > 1) {
         progress_id <- cli::cli_progress_bar(
           format = "Optimizing {cli::pb_current}/{cli::pb_total} | Score: {msg_score}",
@@ -515,18 +522,7 @@ Module <- R6::R6Class(
     #' @param hard Logical; if TRUE, also reset config
     #' @return Updated module (self)
     reset = function(hard = FALSE) {
-      self$state <- list(
-        traces = list(),
-        cache = list(),
-        compiled = FALSE,
-        optimization_history = list(),
-        trials = tibble::tibble(),
-        last_grid = tibble::tibble(),
-        best_score = NULL,
-        best_params = NULL,
-        best_trial = NULL,
-        optimization_result = NULL
-      )
+      self$state <- default_module_state()
 
       if (hard) {
         # Reset config to defaults while preserving signature
@@ -574,28 +570,30 @@ Module <- R6::R6Class(
         ))
       }
 
-      # Convert list of traces to tibble
+      # Convert list of traces to tibble (compute tokens and prompt text once per trace)
+      token_list <- lapply(traces, trace_tokens)
+      prompts <- vapply(traces, trace_prompt_text, character(1))
       tibble::tibble(
         timestamp = vapply(traces, function(x) x$timestamp, .POSIXct(1)),
         latency_ms = vapply(traces, trace_latency_ms, numeric(1)),
         input_tokens = vapply(
-          traces,
-          function(x) trace_tokens(x)$input_tokens,
+          token_list,
+          function(t) t$input_tokens,
           integer(1)
         ),
         cached_input_tokens = vapply(
-          traces,
-          function(x) trace_tokens(x)$cached_input_tokens,
+          token_list,
+          function(t) t$cached_input_tokens,
           integer(1)
         ),
         output_tokens = vapply(
-          traces,
-          function(x) trace_tokens(x)$output_tokens,
+          token_list,
+          function(t) t$output_tokens,
           integer(1)
         ),
         total_tokens = vapply(
-          traces,
-          function(x) trace_tokens(x)$total_tokens,
+          token_list,
+          function(t) t$total_tokens,
           integer(1)
         ),
         cost = vapply(traces, trace_cost, numeric(1)),
@@ -604,25 +602,14 @@ Module <- R6::R6Class(
           function(x) x$model %||% NA_character_,
           character(1)
         ),
-        prompt_length = vapply(
-          traces,
-          function(x) {
-            prompt <- trace_prompt_text(x)
-            if (!is.na(prompt)) nchar(prompt) else NA_integer_
-          },
-          integer(1)
-        ),
-        prompt = vapply(traces, trace_prompt_text, character(1)),
+        prompt_length = ifelse(is.na(prompts), NA_integer_, nchar(prompts)),
+        prompt = prompts,
         response = vapply(traces, trace_response_text, character(1)),
         program_artifact_id = vapply(
           traces,
           function(trace) {
             id <- trace$program_artifact_id %||% NA_character_
-            if (
-              !is.character(id) ||
-                length(id) != 1L ||
-                is.na(id)
-            ) {
+            if (!rlang::is_string(id)) {
               return(NA_character_)
             }
             id
@@ -745,7 +732,14 @@ Module <- R6::R6Class(
           cli::cli_text("  {length(config_names)} settings configured")
         } else {
           for (name in config_names) {
-            cli::cli_text("  {name}: {self$config[[name]]}")
+            val <- self$config[[name]]
+            if (is.null(val)) {
+              cli::cli_text("  {name}: {.val NULL}")
+            } else if (is.atomic(val) && length(val) == 1L) {
+              cli::cli_text("  {name}: {val}")
+            } else {
+              cli::cli_text("  {name}: {.cls {class(val)[1]}}")
+            }
           }
         }
       }
@@ -764,7 +758,7 @@ Module <- R6::R6Class(
       trace_summary <- self$trace_summary()
       if (trace_summary$n_traces > 0) {
         cli::cli_h3("Traces")
-        cli::cli_text("  {trace_summary$n_traces} trace(s) recorded")
+        cli::cli_text("  {trace_summary$n_traces} trace{?s} recorded")
         cli::cli_text(
           "  Total tokens: {trace_summary$total_tokens} (in: {trace_summary$total_input_tokens}, out: {trace_summary$total_output_tokens})"
         )
@@ -991,6 +985,8 @@ Module <- R6::R6Class(
           cli::cli_abort("{.arg callback} must be a function")
         }
 
+        rlang::check_installed("coro", reason = "for streaming with a callback")
+
         full_response <- character()
         coro::loop(
           for (chunk in gen) {
@@ -1024,18 +1020,7 @@ Module <- R6::R6Class(
       }
 
       # Reset state (traces, optimization history, etc.)
-      new_mod$state <- list(
-        traces = list(),
-        cache = list(),
-        compiled = FALSE,
-        optimization_history = list(),
-        trials = tibble::tibble(),
-        last_grid = tibble::tibble(),
-        best_score = NULL,
-        best_params = NULL,
-        best_trial = NULL,
-        optimization_result = NULL
-      )
+      new_mod$state <- default_module_state()
 
       artifact_copy_runtime(self, new_mod)
     },
@@ -1098,444 +1083,6 @@ Module$set("public", "apply_optimization_params", function(params) {
   invisible(self)
 })
 
-
-normalize_factory_interpreter_batch_runtime <- function(
-  runtime,
-  explicit_llm = FALSE
-) {
-  if (!inherits(runtime, "dsprrr_concurrency_runtime")) {
-    cli::cli_abort(
-      "Internal interpreter concurrency runtime is invalid",
-      class = "dsprrr_concurrency_config_error"
-    )
-  }
-
-  if (is.finite(runtime$max_errors) || !isTRUE(runtime$cancel)) {
-    cli::cli_abort(
-      c(
-        "Interpreter batches cannot enforce this concurrency control",
-        "x" = "Finite error budgets and non-default cancellation are unsupported.",
-        "i" = "Use {.code max_errors = Inf} and {.code cancel = TRUE}."
-      ),
-      class = "dsprrr_interpreter_concurrency_control_error"
-    )
-  }
-
-  if (identical(runtime$effective_backend, "ellmer")) {
-    if (identical(runtime$requested_backend, "ellmer")) {
-      cli::cli_abort(
-        c(
-          "The ellmer backend cannot execute interpreter workflows",
-          "i" = "Use {.code backend = \"mirai\"} so each row owns a fresh interpreter process."
-        ),
-        class = "dsprrr_interpreter_concurrency_backend_error"
-      )
-    }
-    if (
-      !isTRUE(explicit_llm) &&
-        concurrency_backend_available("mirai")
-    ) {
-      runtime$effective_backend <- "mirai"
-      runtime$effective_workers <- runtime$requested_workers
-      runtime$fallback_reason <- paste(
-        "mirai selected because ellmer cannot execute interpreter workflows"
-      )
-    } else {
-      runtime$effective_backend <- "sequential"
-      runtime$effective_workers <- 1L
-      runtime$fallback_reason <- paste(
-        "sequential execution selected because a supplied Chat cannot be",
-        "sent to mirai safely"
-      )
-    }
-  }
-
-  if (
-    identical(runtime$effective_backend, "mirai") &&
-      (is.finite(runtime$task_timeout) ||
-        is.finite(runtime$total_timeout) ||
-        is.finite(runtime$max_errors))
-  ) {
-    cli::cli_abort(
-      c(
-        "Interpreter batch controls cannot be enforced by this mirai adapter",
-        "x" = "Finite task/total timeouts and error budgets are not yet supported.",
-        "i" = "Use unlimited controls or sequential execution."
-      ),
-      class = "dsprrr_interpreter_concurrency_control_error"
-    )
-  }
-
-  runtime
-}
-
-
-factory_interpreter_history_field <- function(module) {
-  if (inherits(module, "ProgramOfThoughtModule")) {
-    return("executions")
-  }
-  if (inherits(module, "CodeActModule")) {
-    return("trajectories")
-  }
-  if (inherits(module, "RLMModule")) {
-    return("repl_history")
-  }
-  NULL
-}
-
-
-# Append one RLM observability record while preserving the module's bounded
-# retention contract when records are merged back from isolated workers.
-append_factory_interpreter_rlm_record <- function(records, record) {
-  limit <- getOption("dsprrr.rlm_trace_limit", 100L)
-  if (
-    !is.numeric(limit) ||
-      length(limit) != 1L ||
-      is.na(limit) ||
-      !is.finite(limit) ||
-      limit < 1L
-  ) {
-    limit <- 100L
-  }
-  records <- append(records %||% list(), list(record))
-  if (length(records) > floor(limit)) {
-    records <- utils::tail(records, floor(limit))
-  }
-  records
-}
-
-
-# Commit a canonical RLM trace produced by an isolated interpreter worker.
-# Worker-local state and prompt history disappear with the mirai process, so
-# both stores must be reconstructed in the parent in input-row order.
-commit_factory_interpreter_trace <- function(module, trace, index, runtime) {
-  if (!inherits(module, "RLMModule") || is.null(trace)) {
-    return(invisible(module))
-  }
-  if (!is.list(trace)) {
-    cli::cli_abort(
-      "Interpreter worker returned an invalid canonical trace",
-      class = "dsprrr_trace_contract_error"
-    )
-  }
-
-  trace_cursor <- evaluation_trace_cursor(module)
-  history_generation_before <- prompt_history_generation()
-  sequence <- module$state$trace_sequence %||% 0
-  valid_sequence <- is.numeric(sequence) &&
-    length(sequence) == 1L &&
-    !is.na(sequence) &&
-    is.finite(sequence) &&
-    sequence >= 0
-  if (!valid_sequence) {
-    cli::cli_abort(
-      "RLM trace sequence is invalid",
-      class = "dsprrr_trace_contract_error"
-    )
-  }
-
-  module$state$trace_sequence <- as.numeric(sequence) + 1
-  module$state$traces <- append_factory_interpreter_rlm_record(
-    module$state$traces,
-    trace
-  )
-
-  add_to_global_history(trace, source = "RLMModule")
-  reconcile_dataset_row_observability(
-    module = module,
-    trace_count_before = trace_cursor,
-    history_generation_before = history_generation_before,
-    row_index = index,
-    runtime = runtime
-  )
-  invisible(module)
-}
-
-
-format_factory_interpreter_batch_row <- function(
-  result,
-  index,
-  .return_format,
-  runtime,
-  chat = NULL
-) {
-  if (inherits(result, "condition")) {
-    row <- create_error_result(
-      error = result,
-      index = index,
-      prompt = "",
-      instructions = "",
-      llm = chat,
-      .return_format = .return_format,
-      metadata = if (identical(.return_format, "structured")) {
-        list(
-          error = conditionMessage(result),
-          error_class = class(result)[1L],
-          error_stage = "interpreter-workflow",
-          batch_index = index
-        )
-      } else {
-        NULL
-      }
-    )
-  } else if (identical(.return_format, "simple")) {
-    row <- result$output
-  } else {
-    metadata <- result$metadata %||% list()
-    metadata$batch_index <- index
-    row <- list(
-      output = result$output,
-      chat = result$chat %||% chat,
-      metadata = metadata
-    )
-  }
-  annotate_concurrency_result(row, runtime, .return_format)
-}
-
-
-run_factory_interpreter_batch <- function(
-  module,
-  inputs,
-  n,
-  .llm,
-  .progress,
-  .return_format,
-  .concurrency,
-  .cache = NULL
-) {
-  validate_cache_arg(.cache)
-  input_sets <- lapply(seq_len(n), function(i) lapply(inputs, `[[`, i))
-  history_field <- factory_interpreter_history_field(module)
-  row_trace_events <- vector("list", n)
-  llm <- .llm %||% module$chat %||% get_default_chat()
-  llm <- assert_ellmer_chat(llm, arg = ".llm")
-
-  if (identical(.concurrency$effective_backend, "sequential")) {
-    rows <- vector("list", n)
-    for (index in seq_len(n)) {
-      trace_count_before <- evaluation_trace_cursor(module)
-      history_generation_before <- prompt_history_generation()
-      result <- tryCatch(
-        {
-          forwarded <- module$forward(
-            input_sets[[index]],
-            .llm = llm,
-            trace = TRUE,
-            .cache = .cache
-          )
-          list(
-            output = forwarded$output[[1L]],
-            chat = forwarded$chat[[1L]],
-            metadata = forwarded$metadata[[1L]]
-          )
-        },
-        interrupt = function(condition) stop(condition),
-        error = function(condition) condition
-      )
-      reconcile_dataset_row_observability(
-        module = module,
-        trace_count_before = trace_count_before,
-        history_generation_before = history_generation_before,
-        row_index = index,
-        runtime = .concurrency
-      )
-      row_trace_events[[index]] <- new_evaluation_trace_events(
-        module,
-        trace_count_before
-      )
-      rows[[index]] <- format_factory_interpreter_batch_row(
-        result,
-        index,
-        .return_format,
-        .concurrency,
-        chat = llm
-      )
-    }
-  } else {
-    profile <- new_dsprrr_mirai_profile()
-    mapped <- NULL
-    profile_owned <- FALSE
-    on.exit(
-      {
-        if (profile_owned) {
-          shutdown_dsprrr_mirai_profile(
-            profile,
-            tasks = if (is.null(mapped)) list() else unclass(mapped),
-            strict = FALSE
-          )
-        }
-      },
-      add = TRUE
-    )
-    mirai::daemons(
-      n = .concurrency$effective_workers,
-      dispatcher = TRUE,
-      .compute = profile
-    )
-    profile_owned <- TRUE
-
-    namespace_path <- getNamespaceInfo(asNamespace("dsprrr"), "path")
-    worker <- function(
-      input_set,
-      module,
-      llm,
-      history_field,
-      namespace_path,
-      cache
-    ) {
-      if (
-        file.exists(file.path(namespace_path, "R", "module-base.R")) &&
-          requireNamespace("pkgload", quietly = TRUE)
-      ) {
-        pkgload::load_all(namespace_path, quiet = TRUE)
-      } else {
-        loadNamespace("dsprrr")
-      }
-      tryCatch(
-        {
-          trace_cursor <- if (inherits(module, "RLMModule")) {
-            get(
-              "evaluation_trace_cursor",
-              envir = asNamespace("dsprrr")
-            )(module)
-          } else {
-            NULL
-          }
-          forwarded <- module$forward(
-            input_set,
-            .llm = llm,
-            trace = TRUE,
-            .cache = cache
-          )
-          history <- if (is.null(history_field)) {
-            list()
-          } else {
-            module$state[[history_field]]
-          }
-          trace <- if (is.null(trace_cursor)) {
-            NULL
-          } else {
-            trace_indices <- get(
-              "evaluation_trace_indices",
-              envir = asNamespace("dsprrr")
-            )(module, trace_cursor)
-            if (length(trace_indices) == 0L) {
-              cli::cli_abort(
-                "RLM worker completed without a canonical trace",
-                class = "dsprrr_trace_contract_error"
-              )
-            } else {
-              module$state$traces[[trace_indices[[length(trace_indices)]]]]
-            }
-          }
-          list(
-            ok = TRUE,
-            output = forwarded$output[[1L]],
-            metadata = forwarded$metadata[[1L]],
-            history = if (length(history) > 0L) {
-              history[[length(history)]]
-            } else {
-              NULL
-            },
-            trace = trace
-          )
-        },
-        interrupt = function(condition) stop(condition),
-        error = function(condition) {
-          list(
-            ok = FALSE,
-            error = conditionMessage(condition),
-            error_class = class(condition)[1L]
-          )
-        }
-      )
-    }
-    mapped <- mirai::mirai_map(
-      input_sets,
-      worker,
-      .args = list(
-        module = module,
-        llm = llm,
-        history_field = history_field,
-        namespace_path = namespace_path,
-        cache = .cache
-      ),
-      .compute = profile
-    )
-    records <- mapped[]
-    stopped <- shutdown_dsprrr_mirai_profile(
-      profile,
-      tasks = unclass(mapped),
-      strict = TRUE
-    )
-    if (isTRUE(stopped)) {
-      profile_owned <- FALSE
-    }
-
-    rows <- vector("list", n)
-    for (index in seq_len(n)) {
-      record <- records[[index]]
-      if (mirai::is_mirai_error(record)) {
-        condition <- simpleError(record$message %||% as.character(record))
-        class(condition) <- unique(c("dsprrr_mirai_error", class(condition)))
-        result <- condition
-      } else if (!is.list(record) || !isTRUE(record$ok)) {
-        condition <- simpleError(record$error %||% "Interpreter worker failed")
-        class(condition) <- unique(c(
-          record$error_class %||% "dsprrr_interpreter_worker_error",
-          class(condition)
-        ))
-        result <- condition
-      } else {
-        result <- list(
-          output = record$output,
-          chat = NULL,
-          metadata = record$metadata
-        )
-        if (!is.null(history_field) && !is.null(record$history)) {
-          module$state[[history_field]] <- if (inherits(module, "RLMModule")) {
-            append_factory_interpreter_rlm_record(
-              module$state[[history_field]],
-              record$history
-            )
-          } else {
-            append(module$state[[history_field]], list(record$history))
-          }
-        }
-        trace_count_before <- evaluation_trace_cursor(module)
-        commit_factory_interpreter_trace(
-          module = module,
-          trace = record$trace,
-          index = index,
-          runtime = .concurrency
-        )
-        row_trace_events[[index]] <- new_evaluation_trace_events(
-          module,
-          trace_count_before
-        )
-      }
-      rows[[index]] <- format_factory_interpreter_batch_row(
-        result,
-        index,
-        .return_format,
-        .concurrency
-      )
-    }
-  }
-
-  attr(rows, "dsprrr_row_trace_events") <- row_trace_events
-
-  if (identical(.return_format, "structured")) {
-    structure(rows, class = c("dsprrr_batch_result", "list"))
-  } else {
-    rows
-  }
-}
-
-#' Null-coalescing operator
-#' @keywords internal
-#' @noRd
-`%||%` <- function(x, y) if (is.null(x)) y else x
 
 #' Predict with a module on new data
 #'

@@ -230,7 +230,7 @@ trace_context_program_artifact_id <- function(
       if (artifact_error) {
         return(NA_character_)
       }
-      stop(error)
+      rlang::cnd_signal(error)
     }
   )
 }
@@ -277,6 +277,36 @@ trace_context_resolve <- function(value, supplied, arg = ".trace_context") {
   } else {
     current_trace_context()
   }
+}
+
+local_trace_context <- function(
+  module,
+  value,
+  supplied,
+  arg = ".trace_context",
+  envir = parent.frame()
+) {
+  trace_context <- trace_context_resolve(value, supplied = supplied, arg = arg)
+  trace_cursor <- evaluation_trace_cursor(module)
+  previous_trace_context <- trace_context_enter(
+    trace_context,
+    program = module,
+    arg = arg,
+    inherit_program_id = !supplied
+  )
+  invocation_trace_fields <- trace_context_fields()
+  withr::defer(
+    {
+      trace_context_restore(previous_trace_context)
+      trace_context_annotate_module_traces(
+        module,
+        trace_cursor,
+        fields = invocation_trace_fields
+      )
+    },
+    envir = envir
+  )
+  invocation_trace_fields
 }
 
 trace_context_fields <- function(
@@ -477,7 +507,7 @@ chat_run_receipt <- function(llm) {
     session_id = field("session_id"),
     stop_reason = field("stop_reason")
   )
-  receipt <- Filter(Negate(is.null), receipt)
+  receipt <- purrr::compact(receipt)
   if (is.null(receipt$run_id)) NULL else receipt
 }
 

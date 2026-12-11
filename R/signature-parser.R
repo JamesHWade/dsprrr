@@ -145,34 +145,12 @@ parse_inputs <- function(inputs_str) {
     type_explicit <- FALSE
 
     # Check for type annotation (e.g., "text: string" or "choices: list[string]")
-    if (grepl(":", spec, fixed = TRUE)) {
-      # Find the first colon not inside brackets
-      chars <- strsplit(spec, "")[[1]]
-      depth <- 0
-      colon_pos <- -1
-      for (i in seq_along(chars)) {
-        if (chars[i] %in% c("[", "(")) {
-          depth <- depth + 1
-        }
-        if (chars[i] %in% c("]", ")")) {
-          depth <- depth - 1
-        }
-        if (chars[i] == ":" && depth == 0) {
-          colon_pos <- i
-          break
-        }
-      }
-
-      if (colon_pos > 0) {
-        name <- trimws(substr(spec, 1, colon_pos - 1))
-        type_str <- trimws(substr(spec, colon_pos + 1, nchar(spec)))
-        # Parse the type string to get the ellmer type
-        type <- parse_type_string(type_str)
-        type_explicit <- TRUE
-      } else {
-        name <- spec
-        type <- NULL
-      }
+    colon_pos <- find_top_level_colon(spec)
+    if (colon_pos > 0L) {
+      name <- trimws(substr(spec, 1, colon_pos - 1))
+      type_str <- trimws(substr(spec, colon_pos + 1, nchar(spec)))
+      type <- parse_type_string(type_str)
+      type_explicit <- TRUE
     } else {
       name <- spec
       type <- NULL # Will default to string
@@ -200,35 +178,16 @@ parse_output <- function(output_str) {
   }
 
   # Original logic for single output with type specification
-  if (grepl(":", output_str, fixed = TRUE)) {
-    # Find the first colon not inside brackets/parens
-    chars <- strsplit(output_str, "")[[1]]
-    depth <- 0
-    colon_pos <- -1
-    for (i in seq_along(chars)) {
-      if (chars[i] %in% c("[", "(")) {
-        depth <- depth + 1
-      }
-      if (chars[i] %in% c("]", ")")) {
-        depth <- depth - 1
-      }
-      if (chars[i] == ":" && depth == 0) {
-        colon_pos <- i
-        break
-      }
-    }
+  colon_pos <- find_top_level_colon(output_str)
+  if (colon_pos > 0L) {
+    output_name <- trimws(substr(output_str, 1, colon_pos - 1))
+    validate_parsed_field_names(output_name, "output")
+    type_str <- trimws(substr(output_str, colon_pos + 1, nchar(output_str)))
 
-    if (colon_pos > 0) {
-      # Single output with type
-      output_name <- trimws(substr(output_str, 1, colon_pos - 1))
-      validate_parsed_field_names(output_name, "output")
-      type_str <- trimws(substr(output_str, colon_pos + 1, nchar(output_str)))
-
-      # Wrap single outputs in an object type for proper field access
-      fields <- list()
-      fields[[output_name]] <- parse_type_string(type_str, output_name)
-      return(do.call(ellmer::type_object, fields))
-    }
+    # Wrap single outputs in an object type for proper field access
+    fields <- list()
+    fields[[output_name]] <- parse_type_string(type_str, output_name)
+    return(do.call(ellmer::type_object, fields))
   }
 
   # Single output case without type annotation
@@ -396,9 +355,6 @@ split_respecting_nesting <- function(str, delimiter) {
 #' Parse type string to ellmer type object
 #' @noRd
 parse_type_string <- function(type_str, field_name = NULL) {
-  # Load ellmer types
-  rlang::check_installed("ellmer", reason = "for type specifications")
-
   # Handle common type patterns
   type_str <- trimws(type_str)
 
@@ -532,38 +488,16 @@ parse_type_string <- function(type_str, field_name = NULL) {
 
   # Number with bounds
   # number[0, 100]
-  # float(0, 1)
+  # float(0, 1) - bounds syntax is accepted for DSPy compatibility;
+  # ellmer::type_number() does not carry min/max constraints.
   if (grepl("(number|float|numeric)\\s*[\\[\\(]", type_str)) {
-    bounds_match <- regmatches(
-      type_str,
-      regexpr("[\\[\\(]([^\\]\\)]+)[\\]\\)]", type_str)
-    )
-    if (length(bounds_match) > 0) {
-      bounds_str <- gsub("[\\[\\(\\]\\)]", "", bounds_match)
-      bounds <- as.numeric(strsplit(bounds_str, "\\s*,\\s*")[[1]])
-      if (length(bounds) == 2) {
-        return(ellmer::type_number(minimum = bounds[1], maximum = bounds[2]))
-      }
-    }
     return(ellmer::type_number())
   }
 
-  # String with length constraints
-  # string[50, 200]
+  # String with length constraints, e.g. string[50, 200] - accepted for
+  # DSPy compatibility; ellmer::type_string() does not carry length bounds.
   if (grepl("string\\s*\\[", type_str)) {
-    bounds_match <- regmatches(type_str, regexpr("\\[([^\\]]+)\\]", type_str))
-    if (length(bounds_match) > 0) {
-      bounds_str <- gsub("[\\[\\]]", "", bounds_match)
-      bounds <- as.numeric(strsplit(bounds_str, "\\s*,\\s*")[[1]])
-      if (length(bounds) == 1) {
-        return(ellmer::type_string(max_length = bounds[1]))
-      } else if (length(bounds) == 2) {
-        return(ellmer::type_string(
-          min_length = bounds[1],
-          max_length = bounds[2]
-        ))
-      }
-    }
+    return(ellmer::type_string())
   }
 
   # Object types (simplified for now)
@@ -680,21 +614,6 @@ validate_type_string <- function(type_str, context = "output") {
 
   # Check for common type mistakes
   type_lower <- tolower(type_str)
-
-  # Check for Python-style types
-  python_types <- list(
-    list(wrong = "str", correct = "string"),
-    list(wrong = "int", correct = "integer"),
-    list(wrong = "float", correct = "number"),
-    list(wrong = "bool", correct = "boolean")
-  )
-
-  for (pt in python_types) {
-    if (type_lower == pt$wrong) {
-      # These are actually supported, so no error needed
-      return(NULL)
-    }
-  }
 
   # Check for completely unknown types
   known_types <- c(

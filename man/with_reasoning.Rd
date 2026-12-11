@@ -27,7 +27,7 @@ instructions get " Think through your reasoning step by step before
 providing the answer." appended, and empty instructions are replaced by
 "Given \code{inputs}, think step by step and produce \code{outputs}."}
 
-\item{...}{Ignored.}
+\item{...}{Must be empty.}
 }
 \value{
 A new signature whose output is an object with the reasoning field

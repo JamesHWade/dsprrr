@@ -20,8 +20,7 @@ at the top of every prompt. For a string signature, the default is
 generated from the field names, for example "Given the fields
 \code{question}, produce the fields \code{answer}."}
 
-\item{...}{Ignored. Misspelled arguments are dropped without a warning, so
-check the spelling of \code{instructions}.}
+\item{...}{Must be empty.}
 }
 \value{
 A \code{Signature} object (S7) with properties \verb{@inputs} (a list of

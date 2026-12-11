@@ -137,7 +137,7 @@ PipelineModule <- R6::R6Class(
     initialize = function(steps, config = list(), chat = NULL) {
       # Convert modules to PipelineSteps if needed
       steps <- lapply(steps, function(s) {
-        if (inherits(s, "dsprrr::PipelineStep")) {
+        if (S7::S7_inherits(s, PipelineStep)) {
           s
         } else if (inherits(s, "Module")) {
           PipelineStep(module = s)
@@ -175,11 +175,7 @@ PipelineModule <- R6::R6Class(
     #' @return Tibble with output, chat, metadata columns
     forward = function(batch, .llm = NULL, trace = TRUE, .cache = NULL, ...) {
       # Handle both list and data frame inputs
-      if (is.data.frame(batch)) {
-        current_data <- as.list(batch[1, , drop = FALSE])
-      } else {
-        current_data <- batch
-      }
+      current_data <- normalize_forward_batch(batch)
 
       start_time <- Sys.time()
       all_metadata <- list()
@@ -198,7 +194,7 @@ PipelineModule <- R6::R6Class(
         )
 
         # Merge with static inputs (static inputs override mapped ones)
-        merged_inputs <- modifyList(mapped_inputs, step@static_inputs)
+        merged_inputs <- utils::modifyList(mapped_inputs, step@static_inputs)
         step_inputs[[i]] <- merged_inputs
 
         # Validate inputs against module signature
@@ -282,7 +278,7 @@ PipelineModule <- R6::R6Class(
         } else {
           # Simple output - wrap in list with output name from signature
           output_name <- private$get_output_name(step@module$signature)
-          current_data <- setNames(list(output), output_name)
+          current_data <- stats::setNames(list(output), output_name)
         }
       }
 
@@ -339,11 +335,7 @@ PipelineModule <- R6::R6Class(
       listeners = list(),
       on_status = NULL
     ) {
-      if (is.data.frame(batch)) {
-        current_data <- as.list(batch[1, , drop = FALSE])
-      } else {
-        current_data <- batch
-      }
+      current_data <- normalize_forward_batch(batch)
 
       n_steps <- length(self$steps)
 
@@ -354,7 +346,7 @@ PipelineModule <- R6::R6Class(
           current_data,
           step@input_map
         )
-        merged_inputs <- modifyList(mapped_inputs, step@static_inputs)
+        merged_inputs <- utils::modifyList(mapped_inputs, step@static_inputs)
 
         required_inputs <- vapply(
           caller_input_specs(step@module),
@@ -461,7 +453,7 @@ PipelineModule <- R6::R6Class(
       trace_summary <- self$trace_summary()
       if (trace_summary$n_traces > 0) {
         cli::cli_h3("Traces")
-        cli::cli_text("  {trace_summary$n_traces} trace(s) recorded")
+        cli::cli_text("  {trace_summary$n_traces} trace{?s} recorded")
         cli::cli_text("  Total tokens: {trace_summary$total_tokens}")
         if (!is.na(trace_summary$total_cost) && trace_summary$total_cost > 0) {
           cli::cli_text(
@@ -481,8 +473,6 @@ PipelineModule <- R6::R6Class(
         mod <- step@module
         new_mod <- if (is.function(mod$deepcopy)) {
           mod$deepcopy()
-        } else if (is.function(mod$reset_copy)) {
-          mod$reset_copy()
         } else {
           mod$copy(deep = TRUE)
         }
@@ -734,7 +724,7 @@ pipeline <- function(...) {
 
   # Convert to PipelineSteps
   steps <- lapply(args, function(x) {
-    if (inherits(x, "dsprrr::PipelineStep")) {
+    if (S7::S7_inherits(x, PipelineStep)) {
       x
     } else if (inherits(x, "Module")) {
       PipelineStep(module = x)

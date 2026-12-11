@@ -67,7 +67,7 @@ module <- function(
   reject_partial_argument_matches(sys.call(), sys.function())
   reject_module_arguments(...)
 
-  if (!inherits(signature, "dsprrr::Signature")) {
+  if (!S7::S7_inherits(signature, Signature)) {
     cli::cli_abort(c(
       "First argument must be a Signature object",
       "x" = "Got {.cls {class(signature)[1]}}",

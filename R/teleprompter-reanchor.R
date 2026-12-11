@@ -115,25 +115,17 @@ ReAnchor <- S7::new_class(
         NULL
       }
     ),
-    folds = S7::new_property(
-      S7::class_integer,
+    folds = prop_scalar_int(
+      "folds",
       default = 5L,
-      validator = function(value) {
-        if (length(value) != 1L || is.na(value) || value < 2L) {
-          return("folds must be a single integer of at least 2")
-        }
-        NULL
-      }
+      min = 2L,
+      message = "folds must be a single integer of at least 2"
     ),
-    max_candidates = S7::new_property(
-      S7::class_integer,
+    max_candidates = prop_scalar_int(
+      "max_candidates",
       default = 40L,
-      validator = function(value) {
-        if (length(value) != 1L || is.na(value) || value < 3L) {
-          return("max_candidates must be a single integer of at least 3")
-        }
-        NULL
-      }
+      min = 3L,
+      message = "max_candidates must be a single integer of at least 3"
     )
   )
 )
@@ -435,6 +427,19 @@ reanchor_rescore <- function(run, decisions, data, metric) {
   reanchor_score_outputs(outputs, metadata, run$events, data, metric)
 }
 
+print_reanchor <- function(x, ...) {
+  cli::cli_h3("ReAnchor Teleprompter")
+  fields_str <- if (is.null(x@fields)) {
+    "all compatible"
+  } else {
+    paste(x@fields, collapse = ", ")
+  }
+  cli::cli_text("{.field fields}: {fields_str}")
+  cli::cli_text("{.field folds}: {x@folds}")
+  cli::cli_text("{.field max_candidates}: {x@max_candidates}")
+  invisible(x)
+}
+
 #' Example indexes split into up to `k` parts, the same way on every run
 #' @noRd
 reanchor_folds <- function(n, k) {
@@ -564,7 +569,7 @@ reanchor_fit_field <- function(
   max_candidates
 ) {
   decision <- decisions[[field]]
-  evidence <- Filter(Negate(is.null), evidence)
+  evidence <- purrr::compact(evidence)
   check <- list(passed = 0L, failed = 0L)
   best_scores <- base
   candidates <- 0L
