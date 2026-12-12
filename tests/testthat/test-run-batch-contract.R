@@ -2469,22 +2469,13 @@ test_that("cache observer failures never change model results", {
 })
 
 test_that("cache observer fires exactly once for every outcome", {
-  stored <- cachem::key_missing()
-  fake_cache <- list(
-    get = function(key) stored,
-    set = function(key, value) {
-      stored <<- value
-      invisible(NULL)
-    }
-  )
+  local_reset_cache()
   testthat::local_mocked_bindings(
-    get_cache = function() fake_cache,
     cache_request_fingerprint = function(...) list(version = "test"),
     cache_key = function(...) "observer-key",
     cache_turn_snapshot = function(...) list(mode = "stateless"),
     cache_turn_delta = function(...) list(mode = "stateless", turns = list()),
     cache_replay_turn_delta = function(...) TRUE,
-    increment_cache_stats = function(...) invisible(NULL),
     .package = "dsprrr"
   )
   package_state <- getFromNamespace(".dsprrr_env", "dsprrr")
@@ -2542,7 +2533,7 @@ test_that("cache observer fires exactly once for every outcome", {
   )
   expect_identical(bypass$events(), "bypass:disabled")
 
-  stored <- cachem::key_missing()
+  clear_cache()
   failure <- observe()
   failing_chat <- new_test_chat(
     chat_structured = function(...) stop("provider failed")
