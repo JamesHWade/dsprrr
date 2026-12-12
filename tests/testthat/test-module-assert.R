@@ -568,8 +568,7 @@ test_that("AssertModule handles all attempts throwing exceptions", {
   expect_equal(error_module$call_count, 3)
 })
 
-# Test batch processing with multiple rows
-test_that("AssertModule processes first row of data frame batch", {
+test_that("AssertModule rejects multi-row data frame batches", {
   mock_mod <- create_mock_module(list(list(answer = "Good answer")))
   assertions <- list(
     assert_output(~ nchar(.x$answer) > 5, "Must have content")
@@ -583,9 +582,11 @@ test_that("AssertModule processes first row of data frame batch", {
     stringsAsFactors = FALSE
   )
 
-  result <- assert_mod$forward(batch_df)
-  expect_equal(result$output[[1]]$answer, "Good answer")
-  expect_equal(result$metadata[[1]]$n_attempts, 1)
+  expect_error(
+    assert_mod$forward(batch_df),
+    "Use.*run_dataset"
+  )
+  expect_equal(mock_mod$call_count, 0L)
 })
 
 # Test partial failure recovery (error then success)

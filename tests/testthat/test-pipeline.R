@@ -207,6 +207,37 @@ test_that("PipelineModule forward chains outputs to inputs", {
   expect_true(grepl("Answer to", output$formatted, fixed = TRUE))
 })
 
+test_that("pipeline direct calls reject batches before steps and events", {
+  calls <- 0L
+  mod <- module_fn("question -> answer", function(question) {
+    calls <<- calls + 1L
+    toupper(question)
+  })
+  p <- pipeline(mod)
+  batch <- data.frame(question = c("first", "second"))
+  events <- list()
+
+  expect_error(p$forward(batch), "Use.*run_dataset")
+  expect_error(
+    p$forward_stream(
+      batch,
+      on_status = function(event) {
+        events[[length(events) + 1L]] <<- event
+      }
+    ),
+    "Use.*run_dataset"
+  )
+  expect_identical(calls, 0L)
+  expect_length(events, 0L)
+
+  expect_equal(p$forward(batch[1, , drop = FALSE])$output[[1]]$answer, "FIRST")
+  result <- run_dataset(p, batch, .progress = FALSE)
+  expect_equal(
+    vapply(result$result, \(x) x$answer, character(1)),
+    c("FIRST", "SECOND")
+  )
+})
+
 test_that("PipelineModule aggregates metadata", {
   mod1 <- create_mock_module_structured(
     input_names = "q",

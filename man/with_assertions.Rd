@@ -44,6 +44,9 @@ feedback that lists the failed checks, up to \code{max_retries} more times.
 Soft assertions (suggestions) only give a warning.
 }
 \details{
+Direct calls to \verb{$forward()} take a named list or a one-row data frame.
+Use \code{\link[=run_dataset]{run_dataset()}} for multiple rows.
+
 On a retry, the feedback is passed to the wrapped module as an extra input
 named \code{assertion_feedback}. A prediction module appends the feedback as a
 labeled line unless its template already uses the field. If the signature

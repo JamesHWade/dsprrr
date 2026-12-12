@@ -45,6 +45,9 @@ scores every prediction with \code{reward_fn}, and returns the best one. It
 stops early as soon as a prediction scores at least \code{threshold}.
 }
 \details{
+Direct calls to \verb{$forward()} take a named list or a one-row data frame.
+Use \code{\link[=run_dataset]{run_dataset()}} for multiple rows.
+
 Each attempt uses its own partition of the response cache, so attempts
 get fresh responses even when caching is on. A failed attempt gives a
 warning and is skipped. If a reward function errors or returns \code{NA}, that

@@ -110,18 +110,7 @@ FnModule <- R6::R6Class(
     },
     .artifact_forward_fn = function() private$.forward_fn,
     forward = function(batch, .llm = NULL, trace = TRUE, ...) {
-      inputs <- if (is.data.frame(batch)) {
-        if (nrow(batch) != 1L) {
-          cli::cli_abort(c(
-            "{.cls FnModule}'s {.fn forward} expects a single row of inputs",
-            "x" = "Got {.val {nrow(batch)}} rows",
-            "i" = "Use {.fn run_dataset} or {.fn evaluate} to process multi-row data"
-          ))
-        }
-        as.list(batch[1, , drop = FALSE])
-      } else {
-        batch
-      }
+      inputs <- single_row_forward_inputs(batch, self)
 
       validate_signature_inputs(
         self$signature,

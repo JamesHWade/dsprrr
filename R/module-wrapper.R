@@ -37,7 +37,7 @@ wrapper_run_attempts <- function(
   generate_feedback = NULL,
   ...
 ) {
-  inputs <- normalize_forward_batch(batch)
+  inputs <- single_row_forward_inputs(batch, self)
 
   start_time <- Sys.time()
   attempts <- list()
@@ -333,7 +333,8 @@ BestOfNModule <- R6::R6Class(
     #' @description
     #' Execute the module N times and return best result
     #'
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs. Use
+    #'   [run_dataset()] for multiple rows.
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param rollout_id Optional id inherited from an enclosing wrapper. Taken
@@ -472,6 +473,9 @@ BestOfNModule <- R6::R6Class(
 #'   to the wrapped module's chat) or `config`.
 #'
 #' @details
+#' Direct calls to `$forward()` take a named list or a one-row data frame.
+#' Use [run_dataset()] for multiple rows.
+#'
 #' Each attempt uses its own partition of the response cache, so attempts
 #' get fresh responses even when caching is on. A failed attempt gives a
 #' warning and is skipped. If a reward function errors or returns `NA`, that
@@ -726,7 +730,8 @@ RefineModule <- R6::R6Class(
     #' @description
     #' Execute the module with iterative refinement
     #'
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs. Use
+    #'   [run_dataset()] for multiple rows.
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param rollout_id Optional id inherited from an enclosing wrapper. Taken
@@ -887,6 +892,9 @@ RefineModule <- R6::R6Class(
 #' @param feedback_field Name of the input that carries the feedback.
 #'
 #' @details
+#' Direct calls to `$forward()` take a named list or a one-row data frame.
+#' Use [run_dataset()] for multiple rows.
+#'
 #' If the signature declares `feedback_field` or the prediction template
 #' includes its placeholder, the first attempt receives "No feedback yet."
 #' Callers do not need to supply the field. On retries, a prediction module

@@ -47,6 +47,30 @@ test_that("best_of_n creates BestOfNModule", {
   expect_equal(wrapper$N, 3L)
 })
 
+test_that("BestOfN and Refine reject multi-row data frame batches", {
+  calls <- 0L
+  mock <- create_mock_module()
+  mock$forward <- function(batch, .llm = NULL, trace = TRUE, ...) {
+    calls <<- calls + 1L
+    tibble::tibble(
+      output = list(list(answer = "answer")),
+      chat = list(NULL),
+      metadata = list(list(model = "mock"))
+    )
+  }
+  batch <- data.frame(question = c("first", "second"))
+
+  expect_error(
+    best_of_n(mock, N = 2)$forward(batch),
+    "Use.*run_dataset"
+  )
+  expect_error(
+    refine(mock, N = 2)$forward(batch),
+    "Use.*run_dataset"
+  )
+  expect_identical(calls, 0L)
+})
+
 test_that("best_of_n validates module argument", {
   expect_error(
     best_of_n("not a module"),

@@ -53,6 +53,9 @@ feedback is the \code{feedback_template} filled in with the attempt's score,
 its prediction and the inputs; it says only what the template says.
 }
 \details{
+Direct calls to \verb{$forward()} take a named list or a one-row data frame.
+Use \code{\link[=run_dataset]{run_dataset()}} for multiple rows.
+
 If the signature declares \code{feedback_field} or the prediction template
 includes its placeholder, the first attempt receives "No feedback yet."
 Callers do not need to supply the field. On retries, a prediction module

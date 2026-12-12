@@ -771,6 +771,20 @@ trace_response_html <- function(trace) {
   }
 }
 
+single_row_forward_inputs <- function(batch, module, method = "forward") {
+  if (is.data.frame(batch) && nrow(batch) != 1L) {
+    cli::cli_abort(
+      c(
+        "{.cls {class(module)[1]}}'s {.fn {method}} expects a single row of inputs",
+        "x" = "Got {.val {nrow(batch)}} rows",
+        "i" = "Use {.fn run_dataset} or {.fn evaluate} to process multi-row data"
+      ),
+      call = rlang::caller_env()
+    )
+  }
+  normalize_forward_batch(batch)
+}
+
 #' Normalize a single-row data frame or named list batch into a named list
 #' @noRd
 normalize_forward_batch <- function(batch) {

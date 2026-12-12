@@ -6,6 +6,10 @@
 * `as_vitals_solver()` returns `NA_character_` for missing or empty text
   predictions and keeps the other rows in the batch (#215).
 
+* `best_of_n()`, `refine()`, `with_assertions()` and `pipeline()` reject
+  multi-row data frames passed directly to `$forward()`. Pipeline streaming
+  checks the same boundary. Use `run_dataset()` for multiple rows (#219).
+
 * `BootstrapFewShot()` keeps all labeled output fields and passes the training
   row to multi-output metrics such as `metric_field_match()` (#187).
 
