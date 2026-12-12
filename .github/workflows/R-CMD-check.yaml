@@ -15,7 +15,7 @@ permissions: read-all
 
 jobs:
   R-CMD-check:
-    runs-on: ${{ matrix.config.runner || matrix.config.os }}
+    runs-on: ${{ matrix.config.os }}
     timeout-minutes: ${{ matrix.config.timeout }}
 
     name: ${{ matrix.config.os }} (${{ matrix.config.r }})
@@ -24,10 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          # Keep the existing check name while ARM runner capacity is limited.
-          # This lane runs on Intel; local release qualification also covers ARM.
-          # Observed Intel runs take 35–44 minutes; allow bounded startup headroom.
-          - {os: macos-latest, runner: macos-26-intel, r: 'release', timeout: 60}
+          - {os: macos-latest,   r: 'release', timeout: 60}
           - {os: windows-latest, r: 'release', timeout: 30}
           - {os: ubuntu-latest,  r: 'release', timeout: 30}
           - {os: ubuntu-latest,  r: 'oldrel-1', timeout: 30}

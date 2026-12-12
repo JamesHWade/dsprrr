@@ -55,8 +55,13 @@
 #' @param metric A metric function (required). Use a field-aware metric such
 #'   as `metric_exact_match(field = "answer")`: like [evaluate()], it receives
 #'   the whole training row as `expected`, and its `field` names the column
-#'   that supplies labeled demonstrations. A metric without a `field` receives
-#'   only the bare value of the label column, which is the first column named
+#'   that supplies labeled demonstrations. When the signature declares multiple
+#'   outputs and each has a training column, labeled demonstrations keep all
+#'   those fields and the metric receives the whole row.
+#'   [metric_field_match()] also receives the whole row when only a subset
+#'   of outputs has labels.
+#'   Otherwise, a metric without a `field` receives the bare value of the
+#'   label column, which is the first column named
 #'   `output`, `label`, `answer`, `response`, `result` or `y`, or else the
 #'   first non-input column.
 #' @param metric_threshold Minimum score for a bootstrapped output to become a

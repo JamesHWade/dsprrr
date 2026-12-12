@@ -6,6 +6,26 @@
 #' @noRd
 NULL
 
+wrapper_feedback_batch <- function(batch, module, field, feedback = NULL) {
+  if (is.null(feedback)) {
+    # A placeholder needs a value even before the first retry.
+    declared <- field %in% get_input_names(module$signature)
+    custom_template <- inherits(module, "PredictModule") &&
+      nzchar(module$template)
+    if (is.null(batch[[field]]) && (declared || custom_template)) {
+      batch[[field]] <- "No feedback yet."
+    }
+    return(batch)
+  }
+
+  # Only wrapper-supplied feedback may be appended to a custom prompt.
+  # Other inputs can include evaluation labels that the model must never see.
+  batch[[field]] <- feedback
+  fields <- attr(batch, "dsprrr_retry_fields", exact = TRUE)
+  attr(batch, "dsprrr_retry_fields") <- union(fields, field)
+  batch
+}
+
 wrapper_run_attempts <- function(
   self,
   batch,
@@ -14,7 +34,6 @@ wrapper_run_attempts <- function(
   rollout_id = NULL,
   label = "BestOfN",
   with_feedback = FALSE,
-  inject_feedback = NULL,
   generate_feedback = NULL,
   ...
 ) {
@@ -36,21 +55,21 @@ wrapper_run_attempts <- function(
   previous_feedback <- NULL
 
   if (isTRUE(with_feedback)) {
-    # A wrapped module that declares the feedback field needs a value on the
-    # first attempt too, before any feedback exists.
-    wrapped_inputs <- get_input_names(self$module$signature)
-    if (
-      self$feedback_field %in%
-        wrapped_inputs &&
-        is.null(current_batch[[self$feedback_field]])
-    ) {
-      current_batch <- inject_feedback(current_batch, "No feedback yet.")
-    }
+    current_batch <- wrapper_feedback_batch(
+      batch,
+      self$module,
+      self$feedback_field
+    )
   }
 
   for (i in seq_len(self$N)) {
     if (isTRUE(with_feedback) && i > 1 && !is.null(previous_feedback)) {
-      current_batch <- inject_feedback(current_batch, previous_feedback)
+      current_batch <- wrapper_feedback_batch(
+        current_batch,
+        self$module,
+        self$feedback_field,
+        previous_feedback
+      )
     }
 
     # rollout_id partitions the cache per attempt so attempts 2..N are not
@@ -733,7 +752,6 @@ RefineModule <- R6::R6Class(
         rollout_id = rollout_id,
         label = "Refine",
         with_feedback = TRUE,
-        inject_feedback = private$inject_feedback,
         generate_feedback = private$generate_feedback,
         ...
       )
@@ -847,12 +865,6 @@ RefineModule <- R6::R6Class(
           )
         }
       )
-    },
-
-    #' Inject feedback into the batch
-    inject_feedback = function(batch, feedback) {
-      batch[[self$feedback_field]] <- feedback
-      batch
     }
   )
 )
@@ -877,12 +889,11 @@ RefineModule <- R6::R6Class(
 #' @param feedback_field Name of the input that carries the feedback.
 #'
 #' @details
-#' If the wrapped module's signature declares `feedback_field` as an input,
-#' the first attempt receives "No feedback yet." and later attempts receive
-#' the filled-in template; callers never pass it to [run()]. If the signature
-#' does not declare it, the feedback is still passed to the wrapped module: a
-#' prediction module without a custom template then adds it to the prompt as
-#' an extra `feedback:` line on retries.
+#' If the signature declares `feedback_field` or the prediction template
+#' includes its placeholder, the first attempt receives "No feedback yet."
+#' Callers do not need to supply the field. On retries, a prediction module
+#' appends the feedback as a labeled line unless the template already uses
+#' the field, for example with `{feedback}`.
 #'
 #' The returned module has `get_attempts()` and `get_feedback_history()`
 #' methods for the last run (or all runs, with `all = TRUE`).

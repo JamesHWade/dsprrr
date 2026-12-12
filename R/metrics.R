@@ -305,7 +305,7 @@ metric_field_match <- function(fields, require_all = TRUE) {
     cli::cli_abort("fields must be a non-empty character vector")
   }
 
-  function(prediction, expected) {
+  fn <- function(prediction, expected) {
     matches <- vapply(
       fields,
       function(field) {
@@ -325,6 +325,8 @@ metric_field_match <- function(fields, require_all = TRUE) {
       any(matches)
     }
   }
+  attr(fn, "match_fields") <- fields
+  fn
 }
 
 # Helper functions (internal)

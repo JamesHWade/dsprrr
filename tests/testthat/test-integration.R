@@ -252,24 +252,13 @@ test_that("finetune::tune_race_anova() workflow is compatible", {
     as.numeric(prediction == expected_row$target)
   }
 
-  mock_llm <- local({
-    self <- structure(
-      list(
-        chat_structured = function(...) "unused",
-        clone = function(...) self
-      ),
-      class = "MockChat"
-    )
-    self
-  })
-
   # Run optimization with temperature grid
   optimize_grid(
     mod,
     data = devset,
     metric = metric,
     parameters = list(temperature = c(0.1, 0.3, 0.5, 0.7, 0.9)),
-    .llm = mock_llm,
+    .llm = new_test_chat(),
     control = list(progress = FALSE, parallel = FALSE)
   )
 

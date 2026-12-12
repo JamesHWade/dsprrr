@@ -637,6 +637,50 @@ test_that("BootstrapFewShot harvests demos with field-aware metrics (dsprrr-s3b)
   expect_gt(bootstrap_test_metadata(result)$n_bootstrapped_demos, 0)
 })
 
+test_that("BootstrapFewShot scores and keeps all declared output fields", {
+  local_reset_cache()
+  program <- module(signature("issue -> kind, area"))
+  prediction <- list(kind = "bug", area = "plots")
+  chat <- new_test_chat(chat_structured = function(...) prediction)
+  trainset <- data.frame(
+    issue = c("example", "wrong area", "right area"),
+    label = "unrelated",
+    area = c("console", "console", "plots"),
+    kind = "bug"
+  )
+  tp <- BootstrapFewShot(
+    metric = metric_field_match(c("kind", "area")),
+    max_labeled_demos = 1L,
+    max_bootstrapped_demos = 2L
+  )
+
+  compiled <- compile(program, tp, trainset, .llm = chat)
+
+  expect_length(compiled$demos, 2L)
+  expect_identical(
+    compiled$demos[[1]]$output,
+    list(kind = "bug", area = "console")
+  )
+  expect_identical(compiled$demos[[2]]$inputs, list(issue = "right area"))
+  expect_identical(compiled$demos[[2]]$output, prediction)
+})
+
+test_that("BootstrapFewShot can score a labeled subset of the outputs", {
+  local_reset_cache()
+  program <- module(signature("issue -> kind, area, rationale"))
+  prediction <- list(kind = "bug", area = "plots", rationale = "Missing axis")
+  chat <- new_test_chat(chat_structured = function(...) prediction)
+  trainset <- data.frame(issue = "No axis", kind = "bug", area = "plots")
+  tp <- BootstrapFewShot(
+    metric = metric_field_match(c("kind", "area")),
+    max_labeled_demos = 0L
+  )
+
+  compiled <- compile(program, tp, trainset, .llm = chat)
+
+  expect_identical(compiled$demos[[1]]$output, prediction)
+})
+
 test_that("BootstrapFewShot supplies execution traces to trace metrics", {
   local_reset_cache()
   sig <- signature("question -> answer", instructions = "Answer")

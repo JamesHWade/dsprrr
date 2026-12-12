@@ -20,7 +20,9 @@
 #'   (`""`) lists each input as `name: value`.
 #' @param demos Worked examples placed before the input in every prompt: a
 #'   list of `list(inputs = list(...), output = list(...))`. [compile()] sets
-#'   demos for you.
+#'   demos for you. Each output is labeled with its signature field name,
+#'   so an example for `"text -> sentiment"` includes a line such as
+#'   `sentiment: positive`.
 #' @param config Model settings applied to a copy of the chat on every call:
 #'   `temperature`, `top_p`, `reasoning_effort`, `max_tokens`,
 #'   `max_output_tokens`, `frequency_penalty`, `presence_penalty` and

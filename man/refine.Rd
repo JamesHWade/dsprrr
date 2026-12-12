@@ -51,12 +51,11 @@ feedback is the \code{feedback_template} filled in with the attempt's score,
 its prediction and the inputs; it says only what the template says.
 }
 \details{
-If the wrapped module's signature declares \code{feedback_field} as an input,
-the first attempt receives "No feedback yet." and later attempts receive
-the filled-in template; callers never pass it to \code{\link[=run]{run()}}. If the signature
-does not declare it, the feedback is still passed to the wrapped module: a
-prediction module without a custom template then adds it to the prompt as
-an extra \verb{feedback:} line on retries.
+If the signature declares \code{feedback_field} or the prediction template
+includes its placeholder, the first attempt receives "No feedback yet."
+Callers do not need to supply the field. On retries, a prediction module
+appends the feedback as a labeled line unless the template already uses
+the field, for example with \code{{feedback}}.
 
 The returned module has \code{get_attempts()} and \code{get_feedback_history()}
 methods for the last run (or all runs, with \code{all = TRUE}).

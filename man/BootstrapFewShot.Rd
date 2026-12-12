@@ -20,8 +20,13 @@ BootstrapFewShot(
 \item{metric}{A metric function (required). Use a field-aware metric such
 as \code{metric_exact_match(field = "answer")}: like \code{\link[=evaluate]{evaluate()}}, it receives
 the whole training row as \code{expected}, and its \code{field} names the column
-that supplies labeled demonstrations. A metric without a \code{field} receives
-only the bare value of the label column, which is the first column named
+that supplies labeled demonstrations. When the signature declares multiple
+outputs and each has a training column, labeled demonstrations keep all
+those fields and the metric receives the whole row.
+\code{\link[=metric_field_match]{metric_field_match()}} also receives the whole row when only a subset
+of outputs has labels.
+Otherwise, a metric without a \code{field} receives the bare value of the
+label column, which is the first column named
 \code{output}, \code{label}, \code{answer}, \code{response}, \code{result} or \code{y}, or else the
 first non-input column.}
 

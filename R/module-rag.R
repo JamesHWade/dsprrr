@@ -403,7 +403,7 @@ RAGModule <- R6::R6Class(
       # Format inputs
       for (input_spec in self$signature@inputs) {
         name <- input_spec$name
-        if (name %in% names(inputs)) {
+        if (name != self$context_format && name %in% names(inputs)) {
           value <- inputs[[name]]
 
           # Add description as comment if present
@@ -437,7 +437,7 @@ RAGModule <- R6::R6Class(
         prompt_parts <- c(
           prompt_parts,
           "",
-          paste0("# Retrieved context"),
+          "# Retrieved context",
           paste0(self$context_format, ":"),
           inputs[[self$context_format]]
         )
@@ -481,7 +481,7 @@ RAGModule <- R6::R6Class(
 #' The context is added whether or not the signature declares a
 #' `context_format` input, and callers never pass it to [run()]. If the
 #' signature does declare it, as in `"question, relevant_context -> answer"`,
-#' the retrieved text is currently written into the prompt twice.
+#' the retrieved text is still rendered once under the dedicated heading.
 #'
 #' With `.return_format = "structured"`, the metadata records the `query`
 #' and the `retrieved_context`.

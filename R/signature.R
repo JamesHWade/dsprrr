@@ -284,6 +284,9 @@ format_ellmer_type <- function(type, verbose = FALSE) {
 #' | `dict[K, V]` | object with free-form keys (`K` and `V` are not enforced) |
 #' | `Optional[T]` | `T`, marked as not required |
 #'
+#' Quote enum values that contain commas. Use double quotes around values
+#' with apostrophes, as in `enum('red, blue', "don't know")`.
+#'
 #' Bounds such as `number[0, 100]` or `string[5, 10]` are accepted but
 #' dropped, leaving a plain number or string. `Union[A, B]` uses `A` and
 #' warns. An unknown type name is an error that suggests the closest known

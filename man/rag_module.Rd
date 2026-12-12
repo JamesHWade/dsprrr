@@ -54,7 +54,7 @@ under a \verb{# Retrieved context} heading and the label \code{context_format}.
 The context is added whether or not the signature declares a
 \code{context_format} input, and callers never pass it to \code{\link[=run]{run()}}. If the
 signature does declare it, as in \code{"question, relevant_context -> answer"},
-the retrieved text is currently written into the prompt twice.
+the retrieved text is still rendered once under the dedicated heading.
 
 With \code{.return_format = "structured"}, the metadata records the \code{query}
 and the \code{retrieved_context}.

@@ -576,6 +576,30 @@ test_that("format_trainset_as_demos handles multiple fields", {
   expect_null(demos[[2]]$output$extra)
 })
 
+test_that("format_trainset_as_demos preserves multi-output list-column values", {
+  trainset <- tibble::tibble(
+    text = c("hello", "world"),
+    tags = list(c("a", "b"), list("c", "d")),
+    category = "example"
+  )
+
+  demos <- format_trainset_as_demos(
+    trainset,
+    signature("text -> tags: string[], category: string"),
+    output_col = c("tags", "category")
+  )
+
+  expect_identical(
+    demos[[1]]$output,
+    list(tags = c("a", "b"), category = "example")
+  )
+  expect_identical(demos[[2]]$output$tags, list("c", "d"))
+  expect_identical(
+    as.character(format_output(demos[[1]]$output)),
+    '{"tags":["a","b"],"category":"example"}'
+  )
+})
+
 test_that("detect_output_source handles various trainset formats", {
   input_names <- "text"
 

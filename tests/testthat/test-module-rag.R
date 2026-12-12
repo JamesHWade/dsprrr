@@ -21,10 +21,29 @@ test_that("rag_module() runs through run() with a custom retriever", {
   expect_equal(result$answer, "Paris")
   expect_match(
     prompts[[1]],
-    "[1] Paris is the capital of France.",
+    "# Retrieved context\nrelevant_context:",
     fixed = TRUE
   )
   expect_equal(rag$supplied_inputs(), "relevant_context")
+
+  custom_rag <- rag_module(
+    "question -> answer",
+    context_format = "evidence",
+    retriever = retriever,
+    k = 2L
+  )
+  custom_result <- run(
+    custom_rag,
+    question = "What is the capital of France?",
+    .llm = llm,
+    .cache = FALSE
+  )
+  expect_equal(custom_result$answer, "Paris")
+  expect_match(prompts[[2]], "# Retrieved context\nevidence:", fixed = TRUE)
+
+  passage <- "[1] Paris is the capital of France."
+  matches <- gregexpr(passage, prompts, fixed = TRUE)
+  expect_equal(lengths(regmatches(prompts, matches)), c(1L, 1L))
 })
 
 test_that("wrappers inherit the inputs a RAG module supplies", {
