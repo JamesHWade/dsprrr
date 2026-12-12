@@ -825,7 +825,7 @@ test_that("resumed search skips confirmed candidates and retries missing scores"
     }
     dsprrr:::EvalResult(mean_score = score, n_evaluated = 1L)
   }
-  search <- function(max_trials, resume_state = NULL) {
+  search <- function(max_trials, resume_state = NULL, on_progress = NULL) {
     dsprrr:::run_discrete_bo(
       candidates,
       evaluate,
@@ -834,22 +834,38 @@ test_that("resumed search skips confirmed candidates and retries missing scores"
       minibatch_size = 1L,
       full_eval_every = 2L,
       seed = 1L,
-      resume_state = resume_state
+      resume_state = resume_state,
+      on_progress = on_progress
     )
   }
 
-  checkpoint <- search(2L)$resume_state
-  checkpoint$stats <- lapply(checkpoint$stats, function(stat) {
-    stat$full_evaluated <- NULL
-    stat$n_scored <- NULL
-    stat
-  })
-  resumed <- search(6L, checkpoint)
-  expect_identical(resumed$trial_history, search(6L)$trial_history)
-  expect_identical(
-    resumed$trial_history$candidate_id[c(2, 4, 6)],
-    c("a", "b", "b")
-  )
+  # Capture the checkpoint after scoring but before the history append.
+  applied <- NULL
+  capture <- function(state, ...) {
+    active <- state$active_trial
+    if (isTRUE(active$result_applied) && active$eval_type == "full") {
+      applied <<- state
+    }
+  }
+  completed <- search(2L, on_progress = capture)$resume_state
+  expect_true(applied$active_trial$result_applied)
+  expect_length(applied$trial_history, 1L)
+  uninterrupted <- search(6L)
+
+  for (checkpoint in list(applied, completed)) {
+    checkpoint$stats <- lapply(checkpoint$stats, function(stat) {
+      stat$full_evaluated <- NULL
+      stat$n_scored <- NULL
+      stat
+    })
+    resumed <- search(6L, checkpoint)
+    expect_identical(resumed$trial_history, uninterrupted$trial_history)
+    expect_identical(resumed$candidate_stats, uninterrupted$candidate_stats)
+    expect_identical(
+      resumed$trial_history$candidate_id[c(2, 4, 6)],
+      c("a", "b", "b")
+    )
+  }
 })
 
 test_that("MIPRO records the full-evaluation selection outcome", {
