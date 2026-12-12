@@ -10,9 +10,9 @@ wrapper_feedback_batch <- function(batch, module, field, feedback = NULL) {
   if (is.null(feedback)) {
     # A placeholder needs a value even before the first retry.
     declared <- field %in% get_input_names(module$signature)
-    placeholder <- inherits(module, "PredictModule") &&
-      grepl(paste0("{", field, "}"), module$template, fixed = TRUE)
-    if (is.null(batch[[field]]) && (declared || placeholder)) {
+    custom_template <- inherits(module, "PredictModule") &&
+      nzchar(module$template)
+    if (is.null(batch[[field]]) && (declared || custom_template)) {
       batch[[field]] <- "No feedback yet."
     }
     return(batch)
