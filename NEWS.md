@@ -17,6 +17,10 @@
 
 * `signature()` preserves commas and apostrophes in quoted enum values (#216).
 
+* `SIMBA()` now samples another minibatch after a step fails to improve the
+  score. It stops after three consecutive misses by default. Set
+  `patience = 1L` to restore the previous stopping rule (#222).
+
 # dsprrr 0.1.0
 
 Initial CRAN release. `dsprrr` is experimental and its API may still evolve.

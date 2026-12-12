@@ -30,10 +30,12 @@
 #' 4. Adds the hard rows as demonstrations, keeping the latest `max_demos`.
 #' 5. Scores the changed program and keeps it only if the score improves.
 #'
-#' The search stops at the first step that does not improve the score. With
-#' dsprrr's response cache on (the default), the repeated runs in step 1
-#' return the same cached output, so difficulty reduces to one minus the mean
-#' score; call `configure_cache(enable = FALSE)` to measure disagreement.
+#' The search continues for up to `patience` consecutive steps that do not
+#' improve the score, resetting the count after an improvement. With
+#' `patience = 1L`, it stops at the first non-improving step. With dsprrr's
+#' response cache on (the default), the repeated runs in step 1 return the
+#' same cached output, so difficulty reduces to one minus the mean score. Use
+#' `configure_cache(enable = FALSE)` to measure disagreement.
 #'
 #' ## Differences from DSPy's SIMBA
 #'
@@ -61,6 +63,8 @@
 #' @param seed Seed for the mini-batch samples (default `0L`), or `NULL`.
 #' @param log_dir Directory for a [TrialLog] with one trial per kept step, or
 #'   `NULL` (the default).
+#' @param patience Number of consecutive non-improving steps allowed
+#'   before stopping (default `3L`).
 #'
 #' @return A `SIMBA` object to pass to [compile()].
 #' @family teleprompters
@@ -105,7 +109,13 @@ SIMBA <- S7::new_class(
     max_demos = prop_scalar_int("max_demos", default = 4L, min = 0L),
     prompt_model = prop_optional_chat("prompt_model"),
     seed = prop_optional_seed(default = 0L),
-    log_dir = prop_optional_log_dir()
+    log_dir = prop_optional_log_dir(),
+    patience = prop_scalar_int(
+      "patience",
+      default = 3L,
+      min = 1L,
+      message = "patience must be a positive integer"
+    )
   )
 )
 
@@ -190,6 +200,7 @@ compile_simba <- function(
 
   rules <- character()
   added_demos <- list()
+  no_improvement <- 0L
 
   for (step in seq_len(teleprompter@max_steps)) {
     if (optimizer_budget_stopped(budget)) {
@@ -301,26 +312,34 @@ compile_simba <- function(
       demos_added = length(new_demos)
     )
 
-    improved <- candidate_complete &&
-      !is.na(score) &&
-      (!best_complete || is.na(best_score) || score > best_score)
-
-    if (improved) {
-      best_program <- candidate
-      best_score <- score
-      best_complete <- TRUE
-      if (!is.null(rule_text) && nzchar(rule_text)) {
-        rules <- c(rules, rule_text)
-      }
-      if (length(new_demos) > 0) {
-        added_demos <- c(added_demos, new_demos)
-      }
-    } else {
-      cli::cli_alert_info("No improvement at step {step}; stopping early")
+    if (!candidate_complete) {
       break
     }
+    improved <- !is.na(score) &&
+      (!best_complete || is.na(best_score) || score > best_score)
+    if (!improved) {
+      no_improvement <- no_improvement + 1L
+      if (no_improvement >= teleprompter@patience) {
+        cli::cli_alert_info(
+          "No improvement for {no_improvement} step{?s}. Stopping early."
+        )
+        break
+      }
+      next
+    }
 
-    if (!is.null(trial_log) && candidate_complete) {
+    no_improvement <- 0L
+    best_program <- candidate
+    best_score <- score
+    best_complete <- TRUE
+    if (!is.null(rule_text) && nzchar(rule_text)) {
+      rules <- c(rules, rule_text)
+    }
+    if (length(new_demos) > 0) {
+      added_demos <- c(added_demos, new_demos)
+    }
+
+    if (!is.null(trial_log)) {
       trial <- create_trial(
         optimizer_name = "SIMBA",
         params = list(
@@ -360,6 +379,7 @@ compile_simba <- function(
     stop_reason = optimization_stop_reason(budget_summary),
     extensions = list(
       steps = teleprompter@max_steps,
+      patience = teleprompter@patience,
       best_complete = best_complete,
       rules = rules,
       demos = added_demos
@@ -648,6 +668,7 @@ print_simba <- function(x, ...) {
   cli::cli_text("{.field num_candidates}: {x@num_candidates}")
   cli::cli_text("{.field max_steps}: {x@max_steps}")
   cli::cli_text("{.field max_demos}: {x@max_demos}")
+  cli::cli_text("{.field patience}: {x@patience}")
 
   if (!is.null(x@metric_threshold)) {
     cli::cli_text("{.field metric_threshold}: {x@metric_threshold}")

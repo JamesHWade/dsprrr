@@ -29,6 +29,7 @@ test_that("SIMBA can be created with defaults", {
   expect_null(tp@prompt_model)
   expect_equal(tp@seed, 0L)
   expect_null(tp@log_dir)
+  expect_equal(tp@patience, 3L)
   expect_null(tp@metric)
 })
 
@@ -46,7 +47,8 @@ test_that("SIMBA can be created with custom parameters", {
     max_demos = 1L,
     prompt_model = prompt_model,
     seed = 42L,
-    log_dir = tempdir()
+    log_dir = tempdir(),
+    patience = 4L
   )
 
   expect_identical(tp@metric, metric_fn)
@@ -59,6 +61,7 @@ test_that("SIMBA can be created with custom parameters", {
   expect_identical(tp@prompt_model, prompt_model)
   expect_equal(tp@seed, 42L)
   expect_equal(tp@log_dir, tempdir())
+  expect_equal(tp@patience, 4L)
 })
 
 test_that("SIMBA validates properties", {
@@ -80,6 +83,11 @@ test_that("SIMBA validates properties", {
   expect_error(
     SIMBA(max_demos = -1L),
     "non-negative"
+  )
+
+  expect_error(
+    SIMBA(patience = 0L),
+    "positive integer"
   )
 
   expect_error(
@@ -271,6 +279,70 @@ test_that("SIMBA compile applies rules and demos when improved", {
   expect_true(grepl("SIMBA_RULE", result$signature@instructions, fixed = TRUE))
   expect_true(length(result$demos) > 0)
   expect_true("SIMBA_RULE" %in% simba_test_metadata(result)$rules)
+})
+
+test_that("SIMBA recovers after a plateau and logs only improving steps", {
+  eval_calls <- 0L
+  minibatches <- list()
+
+  testthat::local_mocked_bindings(
+    eval_program = function(program, dataset, ...) {
+      eval_calls <<- eval_calls + 1L
+      if (eval_calls %in% c(2L, 4L)) {
+        minibatches[[length(minibatches) + 1L]] <<- dataset$question
+      }
+
+      score <- if (eval_calls == 5L) 1 else 0
+      n_rows <- nrow(dataset)
+      dsprrr:::EvalResult(
+        examples = data.frame(
+          row_id = seq_len(n_rows),
+          score = rep(score, n_rows),
+          error = rep(NA_character_, n_rows),
+          predicted = rep("wrong", n_rows),
+          feedback = rep(NA_character_, n_rows)
+        ),
+        mean_score = score,
+        n_evaluated = n_rows,
+        n_errors = 0L,
+        metric_calls = n_rows
+      )
+    },
+    .package = "dsprrr"
+  )
+
+  trainset <- data.frame(
+    question = paste0("q", seq_len(10L)),
+    answer = paste0("a", seq_len(10L))
+  )
+  log_dir <- local_private_storage_dir()
+  result <- dsprrr:::compile_simba(
+    SIMBA(
+      metric = function(...) 1,
+      bsize = 1L,
+      num_candidates = 1L,
+      max_steps = 6L,
+      max_demos = 0L,
+      seed = 0L,
+      patience = 2L,
+      log_dir = log_dir
+    ),
+    module(signature("question -> answer", instructions = "Baseline")),
+    trainset
+  )
+  optimization <- optimization_result(result)
+
+  expect_equal(eval_calls, 9L)
+  expect_length(minibatches, 2L)
+  expect_length(unique(unlist(minibatches)), 2L)
+  expect_equal(optimization$trials$step, 0:4)
+  expect_equal(optimization$trials$score, c(0, 0, 1, 0, 0))
+  expect_equal(optimization$best_score, 1)
+  expect_equal(optimization$extensions$simba$patience, 2L)
+  expect_match(result$signature@instructions, "SIMBA rule:")
+  trials <- dsprrr:::read_trials_jsonl(file.path(log_dir, "trials.jsonl"))
+  expect_length(trials, 1L)
+  expect_equal(trials[[1L]]@params$step, 2L)
 })
 
 test_that("SIMBA returns empty variability diagnostics when its budget stops", {
