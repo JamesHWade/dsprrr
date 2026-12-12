@@ -103,10 +103,9 @@ input), calls `retriever(query, k = k)`, numbers the passages `[1]`, `[2]`,
 and appends them to the prompt under a `relevant_context:` heading. Rename the
 heading with `context_format`.
 
-Do **not** declare `relevant_context` in the signature: `rag_module()` appends
-it automatically, and listing it as an input writes the retrieved text into the
-prompt twice. Structured results keep the `query` and `retrieved_context` in
-`metadata`.
+`rag_module()` supplies the context and includes each passage once, whether
+you declare `relevant_context` in the signature or leave it out. Structured
+results keep `query` and `retrieved_context` in `metadata`.
 
 ## Use a ragnar store
 
