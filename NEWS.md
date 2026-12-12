@@ -6,6 +6,9 @@
 * `module()` labels few-shot examples with the output names from the
   signature (#216).
 
+* `rag_module()` includes retrieved context once, even when the signature
+  declares the context field (#220).
+
 * `signature()` preserves commas and apostrophes in quoted enum values (#216).
 
 # dsprrr 0.1.0
