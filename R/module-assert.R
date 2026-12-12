@@ -117,7 +117,11 @@ AssertModule <- R6::R6Class(
     #' Inputs the wrapped module fills in itself.
     #' @return A character vector.
     supplied_inputs = function() {
-      self$module$supplied_inputs()
+      supplied <- self$module$supplied_inputs()
+      if ("assertion_feedback" %in% get_input_names(self$signature)) {
+        supplied <- union(supplied, "assertion_feedback")
+      }
+      supplied
     },
 
     #' @description
@@ -147,15 +151,21 @@ AssertModule <- R6::R6Class(
       best_metadata <- NULL
       best_chat <- NULL
       best_assertion_result <- NULL
-      current_batch <- batch
+      current_batch <- wrapper_feedback_batch(
+        batch,
+        self$module,
+        "assertion_feedback"
+      )
       previous_feedback <- NULL
 
       for (i in seq_len(self$max_retries + 1)) {
         # +1 because first attempt isn't a "retry"
         # Inject feedback from previous failed assertion (if any)
         if (i > 1 && !is.null(previous_feedback)) {
-          current_batch <- private$inject_feedback(
+          current_batch <- wrapper_feedback_batch(
             current_batch,
+            self$module,
+            "assertion_feedback",
             previous_feedback
           )
         }
@@ -456,14 +466,6 @@ AssertModule <- R6::R6Class(
         .open = "{",
         .close = "}"
       )
-    },
-
-    #' Inject feedback into the batch
-    inject_feedback = function(batch, feedback) {
-      # Add or update assertion_feedback field
-      # Works for both data frames and lists via $ assignment
-      batch$assertion_feedback <- feedback
-      batch
     }
   )
 )
@@ -492,8 +494,10 @@ AssertModule <- R6::R6Class(
 #'
 #' @details
 #' On a retry, the feedback is passed to the wrapped module as an extra input
-#' named `assertion_feedback`. A prediction module without a custom template
-#' adds it to the prompt as an `assertion_feedback:` line. A [module_fn()]
+#' named `assertion_feedback`. A prediction module appends the feedback as a
+#' labeled line unless its template already uses the field. If the signature
+#' declares the field or the template includes `{assertion_feedback}`, the
+#' first attempt receives "No feedback yet." A [module_fn()]
 #' function must accept `assertion_feedback` (or `...`) to be retried. Each
 #' attempt uses its own partition of the response cache, so retries get
 #' fresh responses, and each retry is another model call.

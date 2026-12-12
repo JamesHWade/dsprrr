@@ -1894,14 +1894,27 @@ build_prompt <- function(module, inputs) {
         class = "dsprrr_template_syntax_error"
       )
     }
+    retry_fields <- attr(inputs, "dsprrr_retry_fields", exact = TRUE)
+    transform <- glue::identity_transformer
+    if (length(retry_fields) > 0L) {
+      # Respect glue expressions such as {toupper(feedback)} as well as
+      # simple placeholders. Evaluate each expression only once.
+      transform <- function(text, envir) {
+        value <- glue::identity_transformer(text, envir)
+        retry_fields <<- setdiff(retry_fields, all.vars(parse(text = text)))
+        value
+      }
+    }
     filled_template <- glue::glue_data(
       .x = inputs,
       module$template,
-      .open = "{",
-      .close = "}",
+      .transformer = transform,
       .envir = parent.frame()
     )
     prompt_parts <- c(prompt_parts, filled_template)
+    for (field in retry_fields) {
+      prompt_parts <- c(prompt_parts, paste0(field, ": ", inputs[[field]]))
+    }
   } else {
     # Auto-generate template from inputs
     input_text <- format_inputs(inputs, module$signature@inputs)

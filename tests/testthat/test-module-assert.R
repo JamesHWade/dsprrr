@@ -402,6 +402,34 @@ test_that("AssertModule uses custom feedback template", {
   ))
 })
 
+test_that("with_assertions appends assertion feedback to custom templates", {
+  local_reset_cache()
+  prompts <- character()
+  llm <- new_test_chat(
+    chat_structured = function(prompt, ...) {
+      prompts <<- c(prompts, prompt)
+      list(answer = if (length(prompts) == 1L) "x" else "Good answer")
+    }
+  )
+  template <- "Question: {question}"
+  checked <- with_assertions(
+    module(signature("question -> answer"), template = template),
+    assertions = list(
+      assert_output(~ nchar(.x$answer) > 5, "Must be longer")
+    ),
+    max_retries = 1L
+  )
+
+  result <- run(checked, question = "test", .llm = llm)
+
+  expect_equal(result$answer, "Good answer")
+  expect_length(prompts, 2L)
+  expect_match(prompts[[1]], "Question: test$")
+  expect_match(prompts[[2]], "assertion_feedback:", fixed = TRUE)
+  expect_match(prompts[[2]], "Must be longer", fixed = TRUE)
+  expect_identical(checked$module$template, template)
+})
+
 # Test edge cases
 test_that("AssertModule handles empty assertions list with warning", {
   mock_mod <- create_mock_module(list(list(answer = "test")))
