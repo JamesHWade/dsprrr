@@ -795,3 +795,56 @@ test_that("refine() adds feedback to the prompt when the signature omits it", {
   expect_equal(result$answer, "one")
   expect_match(prompts[[2]], "feedback:", fixed = TRUE)
 })
+
+test_that("custom templates receive only omitted retry feedback", {
+  local_reset_cache()
+  prompts <- character()
+  chat <- new_test_chat(
+    chat_structured = function(prompt, ...) {
+      prompts <<- c(prompts, prompt)
+      list(answer = "no")
+    }
+  )
+  program <- module(signature("question -> answer"), template = "Q: {question}")
+  refined <- refine(
+    program,
+    N = 2L,
+    reward_fn = function(prediction, inputs) 0,
+    feedback_field = "critique",
+    feedback_template = "Try again."
+  )
+
+  batch <- data.frame(question = "Ready?", expected = "private label")
+  refined$forward(batch, .llm = chat, .cache = FALSE)
+
+  expect_match(prompts[[1]], "Q: Ready\\?$")
+  expect_match(prompts[[2]], "Q: Ready?\ncritique: Try again.", fixed = TRUE)
+  expect_identical(grep("private label", prompts), integer())
+  expect_identical(program$template, "Q: {question}")
+})
+
+test_that("custom templates can render retry feedback themselves", {
+  local_reset_cache()
+  prompts <- character()
+  chat <- new_test_chat(
+    chat_structured = function(prompt, ...) {
+      prompts <<- c(prompts, prompt)
+      list(answer = "no")
+    }
+  )
+  program <- module(
+    signature("question -> answer"),
+    template = "{question} {toupper(feedback)}"
+  )
+  refined <- refine(
+    program,
+    N = 2L,
+    reward_fn = function(prediction, inputs) 0,
+    feedback_template = "Try again."
+  )
+
+  run(refined, question = "Ready?", .llm = chat)
+
+  expect_match(prompts[[1]], "NO FEEDBACK YET[.]$")
+  expect_match(prompts[[2]], "TRY AGAIN[.]$")
+})

@@ -45,8 +45,10 @@ Soft assertions (suggestions) only give a warning.
 }
 \details{
 On a retry, the feedback is passed to the wrapped module as an extra input
-named \code{assertion_feedback}. A prediction module without a custom template
-adds it to the prompt as an \verb{assertion_feedback:} line. A \code{\link[=module_fn]{module_fn()}}
+named \code{assertion_feedback}. A prediction module appends the feedback as a
+labeled line unless its template already uses the field. If the signature
+declares the field or the template includes \code{{assertion_feedback}}, the
+first attempt receives "No feedback yet." A \code{\link[=module_fn]{module_fn()}}
 function must accept \code{assertion_feedback} (or \code{...}) to be retried. Each
 attempt uses its own partition of the response cache, so retries get
 fresh responses, and each retry is another model call.
