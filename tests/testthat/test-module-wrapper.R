@@ -833,7 +833,7 @@ test_that("custom templates can render retry feedback themselves", {
     }
   )
   program <- module(
-    signature("question, feedback -> answer"),
+    signature("question -> answer"),
     template = "{question} {toupper(feedback)}"
   )
   refined <- refine(
