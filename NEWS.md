@@ -6,6 +6,10 @@
 * `COPRO()` and `SIMBA()` now reject pipelines and other composite modules
   before spending model calls on edits that leave the children unchanged (#214).
 
+* `GridSearchTeleprompter()` accepts a `seed` for its validation split.
+  Seeded draws in `LabeledFewShot()` and seeded validation splits leave the
+  caller's random number stream unchanged (#210).
+
 * `module()` labels few-shot examples with the output names from the
   signature (#216).
 

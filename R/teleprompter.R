@@ -295,8 +295,8 @@ compile_default <- function(teleprompter, program, trainset, ...) {
 #'   set has fewer rows, all of them are used.
 #' @param sample If `TRUE` (the default), draw `k` rows at random. If `FALSE`,
 #'   take the first `k` rows.
-#' @param seed Integer seed for the random draw (default `123L`). It is passed
-#'   to [base::set.seed()], which also resets the session's random number stream.
+#' @param seed Integer seed for the random draw (default `123L`). The seeded
+#'   draw is scoped and leaves the caller's random number stream unchanged.
 #'
 #' @return A `LabeledFewShot` object to pass to [compile()].
 #' @family teleprompters
@@ -354,6 +354,9 @@ print_grid_search_teleprompter <- function(x, ...) {
   cli::cli_text("{.field variants}: {nrow(x@variants)} row{?s}")
   cli::cli_text("{.field k}: {x@k}")
   cli::cli_text("{.field eval_sample_size}: {x@eval_sample_size}")
+  if (!is.null(x@seed)) {
+    cli::cli_text("{.field seed}: {x@seed}")
+  }
   cli::cli_text("{.field verbose}: {x@verbose}")
   invisible(x)
 }
@@ -399,11 +402,11 @@ compile_labeled <- function(teleprompter, program, trainset, .llm = NULL, ...) {
 
   # Select demos
   if (teleprompter@sample && nrow(trainset) > n_demos) {
-    # Set seed for reproducibility if provided
-    if (!is.null(teleprompter@seed) && !is.na(teleprompter@seed)) {
-      set.seed(teleprompter@seed)
-    }
-    selected_rows <- sample(nrow(trainset), n_demos)
+    selected_rows <- sample_training_indices(
+      trainset,
+      n_demos,
+      teleprompter@seed
+    )
     demos_data <- trainset[selected_rows, , drop = FALSE]
   } else {
     selected_rows <- seq_len(n_demos)
@@ -460,8 +463,10 @@ compile_labeled <- function(teleprompter, program, trainset, .llm = NULL, ...) {
 #' `min(eval_sample_size, ceiling(0.2 * nrow(trainset)))` random rows of
 #' `trainset` are held out for scoring and the demonstrations come from the
 #' remaining rows. The drawn demonstrations replace any the module already had.
-#' The split and the draw use R's random number generator without a fixed
-#' seed, so call [base::set.seed()] first for reproducible results.
+#' By default, the split and the draw use R's current random number stream.
+#' Set `seed` to repeat the validation split without advancing the random
+#' number stream. The separate demonstration draw still uses the caller's
+#' stream.
 #'
 #' The search runs [optimize_grid()] on a copy of the module, so the scores of
 #' all variants are available from [optimization_result()] and [top_trials()].
@@ -478,6 +483,8 @@ compile_labeled <- function(teleprompter, program, trainset, .llm = NULL, ...) {
 #' @param eval_sample_size Integer cap on the number of held-out scoring rows
 #'   when no `valset` is given (default `50L`).
 #' @param verbose Whether to show a progress bar (default `TRUE`).
+#' @param seed Optional whole-number seed for the validation split (default
+#'   `NULL`). A `NULL` seed preserves unseeded behavior.
 #'
 #' @return A `GridSearchTeleprompter` object to pass to [compile()].
 #' @family teleprompters
@@ -521,7 +528,8 @@ compile_labeled <- function(teleprompter, program, trainset, .llm = NULL, ...) {
 #'     template = NA_character_),
 #'   k = 2L,
 #'   eval_sample_size = 50L,
-#'   verbose = TRUE
+#'   verbose = TRUE,
+#'   seed = NULL
 #' )}
 #' @export
 GridSearchTeleprompter <- S7::new_class(
@@ -569,7 +577,12 @@ GridSearchTeleprompter <- S7::new_class(
       min = 1L,
       message = "eval_sample_size must be positive"
     ),
-    verbose = prop_scalar_bool("verbose", default = TRUE)
+    verbose = prop_scalar_bool("verbose", default = TRUE),
+    seed = prop_optional_seed(
+      default = NULL,
+      whole_number = TRUE,
+      message = "seed must be a whole number or NULL"
+    )
   )
 )
 
@@ -605,7 +618,7 @@ compile_gridsearch <- function(
   # Use validation set if provided, otherwise use a portion of trainset
   if (is.null(valset)) {
     n_val <- min(teleprompter@eval_sample_size, ceiling(nrow(trainset) * 0.2))
-    val_indices <- sample(nrow(trainset), n_val)
+    val_indices <- sample_training_indices(trainset, n_val, teleprompter@seed)
     valset <- trainset[val_indices, , drop = FALSE]
     train_indices <- setdiff(seq_len(nrow(trainset)), val_indices)
     trainset_for_demos <- trainset[train_indices, , drop = FALSE]
@@ -696,6 +709,13 @@ compile_gridsearch <- function(
 }
 
 # Helper functions
+
+sample_training_indices <- function(trainset, size, seed) {
+  if (!is.null(seed) && !is.na(seed)) {
+    withr::local_seed(as.integer(seed))
+  }
+  sample.int(nrow(trainset), size)
+}
 
 #' Copy a module (deep copy)
 #' @noRd
