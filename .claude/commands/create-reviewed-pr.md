@@ -23,7 +23,9 @@ If any pre-flight check fails, stop and report the issue.
 
 Automatically detect and run project-specific quality gates:
 
-**For R packages:**
+**For dsprrr**, run the [package checks](../../AGENTS.md#checks) from the repository root.
+
+**For other R packages:**
 ```bash
 # Format code
 air format .
