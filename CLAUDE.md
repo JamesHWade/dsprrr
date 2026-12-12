@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+@AGENTS.md
 
 ## ⚠️ CRITICAL: Feature Branch Workflow
 
@@ -31,15 +31,7 @@ The package uses:
 
 ## Development Commands
 
-### Package Development
-```r
-devtools::load_all()           # Load package for development
-devtools::test()               # Run all tests
-testthat::test_file("tests/testthat/test-<name>.R")  # Run specific test
-devtools::document()           # Rebuild documentation
-devtools::check()              # Full R CMD check
-devtools::install()            # Install package locally
-```
+For R style, tests, documentation and pre-PR checks, follow [AGENTS.md](AGENTS.md).
 
 ### Building README and Vignettes
 ```r
@@ -52,25 +44,6 @@ pkgdown::build_site()          # Build pkgdown site
 GitHub Actions runs R CMD check across multiple R versions and OS platforms, with test coverage reporting to Codecov.
 
 ### PR Workflow
-
-**Before creating a pull request**, run quality gates and automated review:
-
-```bash
-# 1. Format ALL code with air (entire project)
-air format .
-
-# 2. Check R source and tests with Jarl >= 0.6.0 (non-mutating)
-# Jarl 0.5.0 cannot parse this repository's per-file ignore configuration.
-jarl check R tests/testthat
-
-# 3. Run R CMD check (catches codoc mismatches, missing docs, etc.)
-Rscript -e "devtools::check()"
-
-# 4. Build pkgdown site (checks _pkgdown.yml coverage)
-Rscript -e "pkgdown::build_site(preview = FALSE)"
-```
-
-**Important**: The CI runs `air format --check` on both `R/` and `tests/` directories. Always format test files too!
 
 #### Ellmer compatibility
 
@@ -133,11 +106,7 @@ Use the custom `/create-reviewed-pr` command (in `.claude/commands/`) that autom
 
 This command will:
 1. Check you're on a feature branch with all changes committed
-2. Auto-detect R package project and run appropriate quality gates:
-   - `air format .` (formatting)
-   - `jarl check R tests/testthat` (non-mutating lint check)
-   - `devtools::check()` (R CMD check)
-   - `pkgdown::build_site()` (documentation)
+2. Run the [package checks](AGENTS.md#checks)
 3. Run comprehensive automated PR review via pr-review-toolkit
 4. Stop if critical issues found, warn if important issues found
 5. Create PR only when safe to proceed
@@ -540,12 +509,6 @@ test_that("mock returns different values", {
 
 ## Coding Conventions
 
-### General
-- Use tidyverse style (snake_case, pipe-friendly APIs)
-- Prefer editing existing files over creating new ones
-- Avoid `-old`, `-new`, `-improved` file name suffixes
-- Keep changes focused; avoid over-engineering
-
 ### R6 Classes
 - Mark internal classes with `@keywords internal` and `@noRd`
 - Use `public` for user-facing methods, `private` for implementation details
@@ -620,24 +583,9 @@ git checkout -b feature/<short-description>
 # Make changes and commit logically on your feature branch...
 ```
 
-### 3. Run Quality Gates
+### 3. Run quality gates
 
-```bash
-# Format ALL code with air (R/ and tests/)
-air format R/ tests/testthat/
-
-# Lint R source and tests with jarl
-jarl check R tests/testthat
-
-# Run tests
-Rscript -e "devtools::test()"
-
-# Run R CMD check
-Rscript -e "devtools::check()"
-
-# Build pkgdown site
-Rscript -e "devtools::document(); pkgdown::build_site(preview = FALSE)"
-```
+Follow the [package checks](AGENTS.md#checks) and inspect the resulting diff.
 
 ### 4. Create PR
 
@@ -683,10 +631,7 @@ gh issue create -R JamesHWade/dsprrr \
   --body "What remains and why it is separate." \
   --label upkeep
 
-# 3. Run quality gates (if code changed)
-air format R/ tests/testthat/
-jarl check R tests/testthat
-Rscript -e "devtools::check()"
+# 3. Run the checks in AGENTS.md for package changes
 
 # 4. Commit specific files and push
 git add <specific-files>

@@ -17,6 +17,7 @@
 ^doc$
 ^Meta$
 ^tests/testthat/_vcr$
+^AGENTS\.md$
 ^CLAUDE\.md$
 ^PLAN\.md$
 ^VITALS_INTEGRATION\.md$
