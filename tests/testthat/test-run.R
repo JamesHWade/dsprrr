@@ -151,6 +151,26 @@ test_that("format_demos creates proper demo text", {
   expect_true(grepl("output1", demo_text, fixed = TRUE))
 })
 
+test_that("demonstrations use signature order and preserve nested outputs", {
+  sig <- signature("text -> answer, metadata: object")
+  output <- list(metadata = list(source = "calculator"), answer = "42")
+  demo <- list(inputs = list(text = "6 * 7"), output = output)
+
+  expect_identical(
+    format_demos(list(demo), sig),
+    'Example 1:\ntext: 6 * 7\nanswer: 42\nmetadata: {"source":"calculator"}\n'
+  )
+})
+
+test_that("demonstrations label scalar and positional outputs when unambiguous", {
+  expect_identical(format_demo_output("good", "sentiment"), "sentiment: good")
+  expect_identical(
+    format_demo_output(list(c("a", "b"), 2), c("tags", "count")),
+    c("tags: a, b", "count: 2")
+  )
+  expect_identical(format_demo_output("yes", c("x", "y")), "Output: yes")
+})
+
 test_that("format_inputs handles missing template", {
   sig_inputs <- list(
     input(

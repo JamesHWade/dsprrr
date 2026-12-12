@@ -57,6 +57,9 @@ from \code{"text -> sentiment"} returns \code{list(sentiment = ...)}.\tabular{ll
 }
 
 
+Quote enum values that contain commas. Use double quotes around values
+with apostrophes, as in \code{enum('red, blue', "don't know")}.
+
 Bounds such as \code{number[0, 100]} or \code{string[5, 10]} are accepted but
 dropped, leaving a plain number or string. \code{Union[A, B]} uses \code{A} and
 warns. An unknown type name is an error that suggests the closest known
