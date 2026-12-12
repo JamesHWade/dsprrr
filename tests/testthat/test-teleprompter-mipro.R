@@ -726,6 +726,132 @@ test_that("run_discrete_bo UCB explores untried candidates first", {
   expect_true(all(c("a", "b", "c") %in% visited[1:3]))
 })
 
+test_that("scheduled full evaluations validate the strongest minibatch result", {
+  candidates <- list(
+    list(id = "a"),
+    list(id = "b"),
+    list(id = "c")
+  )
+  minibatch_scores <- c(a = 0.9, b = 0.8, c = 0.1)
+  full_scores <- c(a = 0.95, b = 0.8, c = 0.1)
+  eval_fn <- function(candidate, eval_type, trial_idx) {
+    score <- if (eval_type == "full") {
+      full_scores[[candidate$id]]
+    } else {
+      minibatch_scores[[candidate$id]]
+    }
+    dsprrr:::EvalResult(mean_score = score, n_evaluated = 1L)
+  }
+
+  result <- dsprrr:::run_discrete_bo(
+    candidates = candidates,
+    eval_fn = eval_fn,
+    control = dsprrr:::optimizer_control(),
+    max_trials = 6L,
+    minibatch_size = 1L,
+    full_eval_every = 3L,
+    seed = 1L
+  )
+
+  history <- result$trial_history
+  expect_identical(
+    history$candidate_id[history$eval_type == "full"],
+    c("a", "b")
+  )
+  expect_identical(result$best_candidate$id, "a")
+  expect_equal(result$best_score, 0.95)
+})
+
+test_that("full-only schedules continue exploring untried candidates", {
+  candidates <- lapply(c("a", "b", "c"), function(id) list(id = id))
+  visited <- character()
+  result <- dsprrr:::run_discrete_bo(
+    candidates = candidates,
+    eval_fn = function(candidate, eval_type, trial_idx) {
+      visited <<- c(visited, candidate$id)
+      dsprrr:::EvalResult(mean_score = 1, n_evaluated = 1L)
+    },
+    control = dsprrr:::optimizer_control(),
+    max_trials = 3L,
+    minibatch_size = 1L,
+    full_eval_every = 1L,
+    seed = 1L
+  )
+
+  expect_length(unique(visited), 3L)
+  expect_true(all(result$trial_history$eval_type == "full"))
+})
+
+test_that("failed full evaluations remain eligible for retry", {
+  candidates <- list(list(id = "a"), list(id = "b"))
+  full_attempts <- integer()
+  result <- expect_test_warnings(
+    dsprrr:::run_discrete_bo(
+      candidates = candidates,
+      eval_fn = function(candidate, eval_type, trial_idx) {
+        if (eval_type == "full") {
+          full_attempts <<- c(full_attempts, trial_idx)
+          if (trial_idx == 2L) {
+            stop("transient full-evaluation failure")
+          }
+        }
+        dsprrr:::EvalResult(
+          mean_score = if (candidate$id == "a") 0.9 else 0.1,
+          n_evaluated = 1L
+        )
+      },
+      control = dsprrr:::optimizer_control(),
+      max_trials = 4L,
+      minibatch_size = 1L,
+      full_eval_every = 2L,
+      seed = 1L
+    ),
+    "Evaluation failed for trial"
+  )
+
+  expect_identical(full_attempts, c(2L, 4L))
+  expect_true(result$candidate_stats[[1L]]$full_evaluated)
+})
+
+test_that("resumed search skips confirmed candidates and retries missing scores", {
+  candidates <- list(list(id = "a"), list(id = "b"))
+  evaluate <- function(candidate, eval_type, trial_idx) {
+    score <- if (trial_idx == 4L) {
+      NA_real_
+    } else if (candidate$id == "a") {
+      1
+    } else {
+      0.5
+    }
+    dsprrr:::EvalResult(mean_score = score, n_evaluated = 1L)
+  }
+  search <- function(max_trials, resume_state = NULL) {
+    dsprrr:::run_discrete_bo(
+      candidates,
+      evaluate,
+      dsprrr:::optimizer_control(),
+      max_trials = max_trials,
+      minibatch_size = 1L,
+      full_eval_every = 2L,
+      seed = 1L,
+      resume_state = resume_state
+    )
+  }
+
+  checkpoint <- search(2L)$resume_state
+  checkpoint$stats <- lapply(checkpoint$stats, function(stat) {
+    stat$full_evaluated <- NULL
+    stat$n_scored <- NULL
+    stat
+  })
+  resumed <- search(6L, checkpoint)
+  expect_identical(resumed$trial_history, search(6L)$trial_history)
+  expect_identical(
+    resumed$trial_history$candidate_id[c(2, 4, 6)],
+    c("a", "b", "b")
+  )
+})
+
 test_that("MIPRO records the full-evaluation selection outcome", {
   candidates <- list(list(
     id = "candidate",

@@ -15,8 +15,10 @@ discrete_bo_initial_stats <- function(candidates) {
     list(
       id = candidate$id %||% NA_character_,
       count = 0L,
+      n_scored = 0L,
       mean_score = NA_real_,
-      last_score = NA_real_
+      last_score = NA_real_,
+      full_evaluated = FALSE
     )
   })
 }
@@ -150,6 +152,25 @@ discrete_bo_restore_state <- function(state, candidates) {
     )
   }
   state$next_trial <- as.integer(state$next_trial)
+  # Older checkpoints kept evaluation types only in the trial history.
+  if (is.null(state$stats[[1L]]$full_evaluated)) {
+    full_ids <- vapply(
+      state$trial_history,
+      function(trial) {
+        if (identical(trial$eval_type, "full") && !is.na(trial$mean_score)) {
+          trial$candidate_id
+        } else {
+          NA_character_
+        }
+      },
+      character(1)
+    )
+    state$stats <- lapply(state$stats, function(stat) {
+      stat$full_evaluated <- !is.na(stat$id) && stat$id %in% full_ids
+      stat$n_scored <- if (is.na(stat$mean_score)) 0L else stat$count
+      stat
+    })
+  }
   state
 }
 
@@ -283,7 +304,23 @@ run_discrete_bo <- function(
     invisible(NULL)
   }
 
-  select_candidate <- function(trial_idx) {
+  select_candidate <- function(trial_idx, eval_type) {
+    if (identical(eval_type, "full")) {
+      # Before a first successful full evaluation, only minibatches
+      # contribute to the candidate's mean.
+      scores <- vapply(
+        stats,
+        \(stat) if (stat$full_evaluated) NA_real_ else stat$mean_score,
+        numeric(1)
+      )
+      best <- which.max(scores)
+      if (length(best) > 0L) {
+        return(best)
+      }
+    }
+
+    # Preserve the original exploration and UCB policy when no candidate has
+    # a minibatch result awaiting full validation (including full-only runs).
     untried <- which(vapply(stats, function(s) s$count == 0L, logical(1)))
     if (length(untried) > 0L) {
       if (length(untried) == 1L) {
@@ -362,7 +399,7 @@ run_discrete_bo <- function(
       ) {
         break
       }
-      candidate_idx <- select_candidate(trial_idx)
+      candidate_idx <- select_candidate(trial_idx, eval_type)
       active_trial <- list(
         trial_index = as.integer(trial_idx),
         candidate_index = as.integer(candidate_idx),
@@ -485,13 +522,19 @@ run_discrete_bo <- function(
       n_errors <- eval_result@n_errors
       stats[[candidate_idx]]$count <- stats[[candidate_idx]]$count + 1L
       stats[[candidate_idx]]$last_score <- score
-      if (is.na(stats[[candidate_idx]]$mean_score)) {
-        stats[[candidate_idx]]$mean_score <- score
-      } else {
+      if (!is.na(score)) {
+        # Keep UCB visit counts separate from the number of usable scores.
+        n <- stats[[candidate_idx]]$n_scored + 1L
         previous <- stats[[candidate_idx]]$mean_score
-        count <- stats[[candidate_idx]]$count
-        stats[[candidate_idx]]$mean_score <- previous +
-          (score - previous) / count
+        stats[[candidate_idx]]$n_scored <- n
+        stats[[candidate_idx]]$mean_score <- if (n == 1L) {
+          score
+        } else {
+          previous + (score - previous) / n
+        }
+        if (eval_type == "full") {
+          stats[[candidate_idx]]$full_evaluated <- TRUE
+        }
       }
       if (!is.na(score) && score > best_any$score) {
         best_any <- list(
