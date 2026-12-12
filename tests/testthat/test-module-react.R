@@ -226,6 +226,7 @@ test_that("ReactModule sends image and PDF content through public run", {
     image = image,
     report = pdf,
     .llm = mock$llm,
+    .cache = FALSE,
     .return_format = "structured"
   )
 

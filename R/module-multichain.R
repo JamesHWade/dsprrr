@@ -115,6 +115,8 @@ MultiChainComparisonModule <- R6::R6Class(
     #' @param batch Named list or data frame of inputs
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
+    #' @param .cache Logical or NULL for cache control
+    #' @param rollout_id Optional id inherited from an enclosing wrapper
     #' @param ... Additional arguments
     #' @return Tibble with output, chat, metadata columns
     forward = function(
@@ -152,7 +154,7 @@ MultiChainComparisonModule <- R6::R6Class(
               .llm = iter_llm,
               trace = FALSE,
               .cache = .cache,
-              rollout_id = rollout_id,
+              rollout_id = compose_rollout_id(rollout_id, i),
               ...
             )
           },
@@ -539,14 +541,17 @@ MultiChainComparisonModule <- R6::R6Class(
 #' @param ... Must be empty.
 #'
 #' @details
-#' Each [run()] makes `M + 1` model calls. A failed attempt gives a warning
+#' Without caching, [run()] makes `M` attempts and a comparison call.
+#' A failed attempt gives a warning
 #' and is left out; the module fails only if every attempt fails. The final
 #' output has a `reasoning` field followed by the signature's output fields.
 #' The returned module's `get_attempts()` method lists the attempts of the
 #' last run.
 #'
-#' With the response cache on, identical attempts are served from the cache,
-#' so pass `.cache = FALSE` to [run()] to get `M` independent attempts.
+#' With the response cache on, each attempt gets its own cache partition, so
+#' repeated calls can reuse each attempt while still allowing the `M` attempts
+#' in one call to differ. Pass `.cache = FALSE` to [run()] to bypass the cache
+#' for both the attempts and the comparison step.
 #'
 #' @return A module (an R6 object of class `MultiChainComparisonModule`).
 #'

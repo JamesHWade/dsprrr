@@ -67,6 +67,9 @@ mirai process, but rejects a caller-owned \code{runner}. Token streaming with
 \code{\link[=stream_async]{stream_async()}} or the module's \verb{$stream()} method is unavailable, because
 it would bypass code execution. \code{\link[=run_stream]{run_stream()}} runs the module as one
 non-streaming call and rejects requests for token streaming.
+
+CodeAct always runs its tool and code-execution loop, even when you pass
+\code{.cache = TRUE} to \code{\link[=run]{run()}}.
 }
 \examples{
 \dontshow{if (rlang::is_installed("callr")) withAutoprint(\{ # examplesIf}

@@ -61,6 +61,10 @@ the call fails.
 result into the output fields; otherwise the result itself is returned.
 }
 
+Structured code-generation and repair requests use the shared response
+cache when enabled. The runner always executes for each invocation, and the
+plain-text answer extraction call is never cached.
+
 Code runs only through the runtime you supply, as either \code{runner} or
 \code{interpreter_factory}; see \code{\link[=r_code_runner]{r_code_runner()}} for how each is owned and shut
 down. \code{\link[=r_code_runner]{r_code_runner()}} runs code in a separate process with your

@@ -26,6 +26,10 @@
 * `module()` labels few-shot examples with the output names from the
   signature (#216).
 
+* `multi_chain_comparison()` gives each attempt a separate cache entry.
+  `program_of_thought()` can cache code generation and repair while running
+  the code on every call. ReAct and CodeAct always run their tool loops (#212).
+
 * `rag_module()` includes retrieved context once, even when the signature
   declares the context field (#220).
 

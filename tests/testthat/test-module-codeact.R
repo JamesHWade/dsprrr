@@ -395,7 +395,8 @@ test_that("CodeActModule forward returns tibble", {
 
   result <- agent$forward(
     list(question = "What is the answer?"),
-    .llm = mock_llm
+    .llm = mock_llm,
+    .cache = FALSE
   )
 
   expect_s3_class(result, "tbl_df")

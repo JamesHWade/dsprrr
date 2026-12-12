@@ -28,6 +28,10 @@ NULL
 #' 4. With `extract_answer = TRUE`, a second model call turns the execution
 #'    result into the output fields; otherwise the result itself is returned.
 #'
+#' Structured code-generation and repair requests use the shared response
+#' cache when enabled. The runner always executes for each invocation, and the
+#' plain-text answer extraction call is never cached.
+#'
 #' Code runs only through the runtime you supply, as either `runner` or
 #' `interpreter_factory`; see [r_code_runner()] for how each is owned and shut
 #' down. [r_code_runner()] runs code in a separate process with your
@@ -195,9 +199,20 @@ ProgramOfThoughtModule <- R6::R6Class(
     #' @param batch Named list or data frame of inputs
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
+    #' @param .cache Logical or NULL for cache control of structured
+    #'   generation and repair calls
+    #' @param rollout_id Optional id inherited from an enclosing wrapper
     #' @param ... Additional arguments
     #' @return Tibble with output, chat, metadata columns
-    forward = function(batch, .llm = NULL, trace = TRUE, ...) {
+    forward = function(
+      batch,
+      .llm = NULL,
+      trace = TRUE,
+      .cache = NULL,
+      rollout_id = NULL,
+      ...
+    ) {
+      validate_cache_arg(.cache)
       inputs <- normalize_forward_batch(batch)
 
       # Get LLM - need to clone for fresh conversation
@@ -223,7 +238,12 @@ ProgramOfThoughtModule <- R6::R6Class(
           for (iter in seq_len(self$max_iters)) {
             # Generate or repair code
             if (iter == 1) {
-              code_result <- private$generate_code(input_context, llm)
+              code_result <- private$generate_code(
+                input_context,
+                llm,
+                .cache = .cache,
+                rollout_id = compose_rollout_id(rollout_id, iter)
+              )
             } else {
               # Repair with error context
               last_iter <- iterations[[iter - 1]]
@@ -231,7 +251,9 @@ ProgramOfThoughtModule <- R6::R6Class(
                 input_context,
                 last_iter$code,
                 last_iter$execution,
-                llm
+                llm,
+                .cache = .cache,
+                rollout_id = compose_rollout_id(rollout_id, iter)
               )
             }
 
@@ -431,7 +453,12 @@ ProgramOfThoughtModule <- R6::R6Class(
     },
 
     #' Generate initial code
-    generate_code = function(input_context, llm) {
+    generate_code = function(
+      input_context,
+      llm,
+      .cache = NULL,
+      rollout_id = NULL
+    ) {
       prompt <- glue::glue(
         "
 You are an expert R programmer. Generate R code to solve the following problem.
@@ -463,7 +490,13 @@ Return your response as JSON with two fields:
       )
 
       result <- tryCatch(
-        llm$chat_structured(prompt, type = output_type),
+        cached_chat_structured(
+          llm = llm,
+          prompt = prompt,
+          output_type = output_type,
+          .cache = .cache,
+          rollout_id = rollout_id
+        ),
         error = function(e) {
           cli::cli_abort(c(
             "Failed to generate code from LLM",
@@ -488,7 +521,14 @@ Return your response as JSON with two fields:
     },
 
     #' Repair code after execution error
-    repair_code = function(input_context, previous_code, execution, llm) {
+    repair_code = function(
+      input_context,
+      previous_code,
+      execution,
+      llm,
+      .cache = NULL,
+      rollout_id = NULL
+    ) {
       error_context <- paste0(
         "Error: ",
         execution$error,
@@ -542,7 +582,13 @@ Return your response as JSON with two fields:
       )
 
       result <- tryCatch(
-        llm$chat_structured(prompt, type = output_type),
+        cached_chat_structured(
+          llm = llm,
+          prompt = prompt,
+          output_type = output_type,
+          .cache = .cache,
+          rollout_id = rollout_id
+        ),
         error = function(e) {
           cli::cli_abort(c(
             "Failed to repair code via LLM",
