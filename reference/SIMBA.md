@@ -19,7 +19,8 @@ SIMBA(
   max_demos = 4L,
   prompt_model = NULL,
   seed = 0L,
-  log_dir = NULL
+  log_dir = NULL,
+  patience = 3L
 )
 ```
 
@@ -77,12 +78,23 @@ SIMBA(
   [TrialLog](https://jameshwade.github.io/dsprrr/reference/TrialLog.md)
   with one trial per kept step, or `NULL` (the default).
 
+- patience:
+
+  Number of consecutive non-improving steps allowed before stopping
+  (default `3L`).
+
 ## Value
 
 A `SIMBA` object to pass to
 [`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md).
 
 ## Details
+
+Use this optimizer on a single module without child modules. To optimize
+a pipeline, use
+[`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md),
+[`MIPROv2()`](https://jameshwade.github.io/dsprrr/reference/MIPROv2.md)
+or [`GEPA()`](https://jameshwade.github.io/dsprrr/reference/GEPA.md).
 
 The program is first scored on `valset` (or `trainset`). Each of up to
 `max_steps` steps then:
@@ -103,11 +115,12 @@ The program is first scored on `valset` (or `trainset`). Each of up to
 
 5.  Scores the changed program and keeps it only if the score improves.
 
-The search stops at the first step that does not improve the score. With
-dsprrr's response cache on (the default), the repeated runs in step 1
-return the same cached output, so difficulty reduces to one minus the
-mean score; call `configure_cache(enable = FALSE)` to measure
-disagreement.
+The search continues for up to `patience` consecutive steps that do not
+improve the score, resetting the count after an improvement. With
+`patience = 1L`, it stops at the first non-improving step. With dsprrr's
+response cache on (the default), the repeated runs in step 1 return the
+same cached output, so difficulty reduces to one minus the mean score.
+Use `configure_cache(enable = FALSE)` to measure disagreement.
 
 ### Differences from DSPy's SIMBA
 
@@ -152,6 +165,7 @@ tp
 #> num_candidates: 4
 #> max_steps: 4
 #> max_demos: 2
+#> patience: 3
 #> seed: 0
 
 if (FALSE) { # \dontrun{

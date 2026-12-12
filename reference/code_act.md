@@ -98,6 +98,10 @@ bypass code execution.
 runs the module as one non-streaming call and rejects requests for token
 streaming.
 
+CodeAct always runs its tool and code-execution loop, even when you pass
+`.cache = TRUE` to
+[`run()`](https://jameshwade.github.io/dsprrr/reference/run.md).
+
 ## See also
 
 Other program constructors:

@@ -50,6 +50,11 @@ rename them (`map`), to pass on only some of them (`select`) or to give
 a step fixed inputs. A step whose inputs are not all available fails
 with an error that lists what was available.
 
+Direct calls to `$forward()` and `$forward_stream()` take a named list
+or a one-row data frame. Use
+[`run_dataset()`](https://jameshwade.github.io/dsprrr/reference/run_dataset.md)
+for multiple rows.
+
 The pipeline returns the last step's output. With
 `.return_format = "structured"`, its metadata adds up tokens, cost and
 latency over the steps and keeps each step's metadata in

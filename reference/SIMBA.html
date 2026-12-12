@@ -115,7 +115,8 @@ where the name (stochastic introspective mini-batch ascent) comes from.</p>
 <span>  max_demos <span class="op">=</span> <span class="fl">4L</span>,</span>
 <span>  prompt_model <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  seed <span class="op">=</span> <span class="fl">0L</span>,</span>
-<span>  log_dir <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  log_dir <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  patience <span class="op">=</span> <span class="fl">3L</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -171,6 +172,11 @@ the run. <code>NULL</code> (the default) uses the fixed rule described in Detail
 <dd><p>Directory for a <a href="TrialLog.html">TrialLog</a> with one trial per kept step, or
 <code>NULL</code> (the default).</p></dd>
 
+
+<dt id="arg-patience">patience<a class="anchor" aria-label="anchor" href="#arg-patience"></a></dt>
+<dd><p>Number of consecutive non-improving steps allowed
+before stopping (default <code>3L</code>).</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -178,7 +184,9 @@ the run. <code>NULL</code> (the default) uses the fixed rule described in Detail
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>The program is first scored on <code>valset</code> (or <code>trainset</code>). Each of up to
+    <p>Use this optimizer on a single module without child modules. To optimize
+a pipeline, use <code><a href="BootstrapFewShot.html">BootstrapFewShot()</a></code>, <code><a href="MIPROv2.html">MIPROv2()</a></code> or <code><a href="GEPA.html">GEPA()</a></code>.</p>
+<p>The program is first scored on <code>valset</code> (or <code>trainset</code>). Each of up to
 <code>max_steps</code> steps then:</p><ol><li><p>Samples <code>bsize</code> rows of <code>trainset</code> and runs the current program on them
 <code>num_candidates</code> times.</p></li>
 <li><p>Rates each row's difficulty as one minus its mean score plus the share
@@ -189,10 +197,12 @@ instructions. Without <code>prompt_model</code>, the rule is the first hard row
 written out, as in <code>SIMBA rule: question: ..., expected: ...</code>.</p></li>
 <li><p>Adds the hard rows as demonstrations, keeping the latest <code>max_demos</code>.</p></li>
 <li><p>Scores the changed program and keeps it only if the score improves.</p></li>
-</ol><p>The search stops at the first step that does not improve the score. With
-dsprrr's response cache on (the default), the repeated runs in step 1
-return the same cached output, so difficulty reduces to one minus the mean
-score; call <code>configure_cache(enable = FALSE)</code> to measure disagreement.</p><div class="section">
+</ol><p>The search continues for up to <code>patience</code> consecutive steps that do not
+improve the score, resetting the count after an improvement. With
+<code>patience = 1L</code>, it stops at the first non-improving step. With dsprrr's
+response cache on (the default), the repeated runs in step 1 return the
+same cached output, so difficulty reduces to one minus the mean score. Use
+<code>configure_cache(enable = FALSE)</code> to measure disagreement.</p><div class="section">
 <h3 id="differences-from-dspy-s-simba">Differences from DSPy's SIMBA<a class="anchor" aria-label="anchor" href="#differences-from-dspy-s-simba"></a></h3>
 
 
@@ -239,6 +249,7 @@ programs. Expect similar behavior, not identical results.</p>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">num_candidates</span>: 4</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">max_steps</span>: 4</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">max_demos</span>: 2</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">patience</span>: 3</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">seed</span>: 0</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>

@@ -17,7 +17,8 @@ GridSearchTeleprompter(
     template = NA_character_),
   k = 2L,
   eval_sample_size = 50L,
-  verbose = TRUE
+  verbose = TRUE,
+  seed = NULL
 )
 ```
 
@@ -54,6 +55,11 @@ GridSearchTeleprompter(
 
   Whether to show a progress bar (default `TRUE`).
 
+- seed:
+
+  Optional whole-number seed for the validation split (default `NULL`).
+  A `NULL` seed preserves unseeded behavior.
+
 ## Value
 
 A `GridSearchTeleprompter` object to pass to
@@ -85,10 +91,10 @@ variants are scored on it and the demonstrations are drawn from all of
 `min(eval_sample_size, ceiling(0.2 * nrow(trainset)))` random rows of
 `trainset` are held out for scoring and the demonstrations come from the
 remaining rows. The drawn demonstrations replace any the module already
-had. The split and the draw use R's random number generator without a
-fixed seed, so call
-[`base::set.seed()`](https://rdrr.io/r/base/Random.html) first for
-reproducible results.
+had. By default, the split and the draw use R's current random number
+stream. Set `seed` to repeat the validation split without advancing the
+random number stream. The separate demonstration draw still uses the
+caller's stream.
 
 The search runs
 [`optimize_grid()`](https://jameshwade.github.io/dsprrr/reference/optimize_grid.md)

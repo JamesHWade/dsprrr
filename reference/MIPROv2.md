@@ -139,7 +139,11 @@ random minibatch of `trainset`; at a fixed interval (see Presets) a
 trial scores the whole `valset` instead, or `trainset` when no `valset`
 is given. The winner is the candidate with the best full evaluation, or,
 with a warning, the best minibatch score when no full evaluation
-finished.
+finished. A scheduled full evaluation prioritizes the highest
+mean-scoring candidate that has not yet completed a successful full
+evaluation, even when untried candidates remain. Full-only schedules
+retain the initial untried-candidate exploration, and failed or `NA`
+full evaluations remain eligible for retry.
 
 ### Presets
 

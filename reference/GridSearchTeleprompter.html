@@ -116,7 +116,8 @@ the training set.</p>
 <span>    template <span class="op">=</span> <span class="cn">NA_character_</span><span class="op">)</span>,</span>
 <span>  k <span class="op">=</span> <span class="fl">2L</span>,</span>
 <span>  eval_sample_size <span class="op">=</span> <span class="fl">50L</span>,</span>
-<span>  verbose <span class="op">=</span> <span class="cn">TRUE</span></span>
+<span>  verbose <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  seed <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -153,6 +154,11 @@ when no <code>valset</code> is given (default <code>50L</code>).</p></dd>
 <dt id="arg-verbose">verbose<a class="anchor" aria-label="anchor" href="#arg-verbose"></a></dt>
 <dd><p>Whether to show a progress bar (default <code>TRUE</code>).</p></dd>
 
+
+<dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
+<dd><p>Optional whole-number seed for the validation split (default
+<code>NULL</code>). A <code>NULL</code> seed preserves unseeded behavior.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -172,8 +178,10 @@ demonstrations are drawn from all of <code>trainset</code>. Without <code>valset
 <code>min(eval_sample_size, ceiling(0.2 * nrow(trainset)))</code> random rows of
 <code>trainset</code> are held out for scoring and the demonstrations come from the
 remaining rows. The drawn demonstrations replace any the module already had.
-The split and the draw use R's random number generator without a fixed
-seed, so call <code><a href="https://rdrr.io/r/base/Random.html" class="external-link">base::set.seed()</a></code> first for reproducible results.</p>
+By default, the split and the draw use R's current random number stream.
+Set <code>seed</code> to repeat the validation split without advancing the random
+number stream. The separate demonstration draw still uses the caller's
+stream.</p>
 <p>The search runs <code><a href="optimize_grid.html">optimize_grid()</a></code> on a copy of the module, so the scores of
 all variants are available from <code><a href="optimization_result.html">optimization_result()</a></code> and <code><a href="top_trials.html">top_trials()</a></code>.</p>
     </div>

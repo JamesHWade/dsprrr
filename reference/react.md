@@ -76,8 +76,11 @@ for the final answer in the signature's output format. With
 tool to finish within the same loop. The submission is validated against
 the signature, and no additional provider request is made after it.
 Submit finalization requires an ellmer Chat with public request-end
-callbacks and tool-registry methods. ReAct calls do not use the response
-cache.
+callbacks and tool-registry methods.
+
+ReAct always runs its tool loop and bypasses the response cache, even
+when you pass `.cache = TRUE` to
+[`run()`](https://jameshwade.github.io/dsprrr/reference/run.md).
 
 [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md) accepts
 one input at a time for this module; use

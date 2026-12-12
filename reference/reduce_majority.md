@@ -32,7 +32,9 @@ argument of
 
 Values are compared as strings. If the ensemble has `weights`, each vote
 counts with its module's weight. The reducer returns the whole output of
-the first module that gave the winning value.
+the first module that gave the winning value. Missing or `NA` votes are
+dropped with a warning. An ensemble with no remaining votes errors. Ties
+use the selected `tie_breaker` after missing votes are removed.
 
 ## See also
 

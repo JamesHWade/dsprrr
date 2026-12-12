@@ -36,7 +36,10 @@ refine(
 
   A function called as `reward_fn(prediction, inputs)`, returning a
   score, usually between 0 and 1. The default gives 1 to every
-  prediction, so pass a real reward function.
+  prediction, so pass a real reward function. For a
+  [`metric_with_feedback()`](https://jameshwade.github.io/dsprrr/reference/metric_with_feedback.md)
+  result, the score determines selection and `feedback_template` still
+  supplies the retry message.
 
 - threshold:
 
@@ -70,6 +73,11 @@ A module (an R6 object of class `RefineModule`) with the same signature
 as `module`.
 
 ## Details
+
+Direct calls to `$forward()` take a named list or a one-row data frame.
+Use
+[`run_dataset()`](https://jameshwade.github.io/dsprrr/reference/run_dataset.md)
+for multiple rows.
 
 If the signature declares `feedback_field` or the prediction template
 includes its placeholder, the first attempt receives "No feedback yet."

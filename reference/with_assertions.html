@@ -157,7 +157,9 @@ signature as <code>module</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>On a retry, the feedback is passed to the wrapped module as an extra input
+    <p>Direct calls to <code>$forward()</code> take a named list or a one-row data frame.
+Use <code><a href="run_dataset.html">run_dataset()</a></code> for multiple rows.</p>
+<p>On a retry, the feedback is passed to the wrapped module as an extra input
 named <code>assertion_feedback</code>. A prediction module appends the feedback as a
 labeled line unless its template already uses the field. If the signature
 declares the field or the template includes <code>{assertion_feedback}</code>, the

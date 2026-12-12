@@ -124,7 +124,9 @@ argument of <code><a href="ensemble.html">ensemble()</a></code>.</p>
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>Values are compared as strings. If the ensemble has <code>weights</code>, each vote
 counts with its module's weight. The reducer returns the whole output of
-the first module that gave the winning value.</p>
+the first module that gave the winning value. Missing or <code>NA</code> votes are
+dropped with a warning. An ensemble with no remaining votes errors. Ties
+use the selected <code>tie_breaker</code> after missing votes are removed.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

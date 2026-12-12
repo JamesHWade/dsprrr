@@ -179,7 +179,9 @@ rewrite, or <code>NULL</code> (the default).</p></dd>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Before the search, COPRO scores up to 20 random training rows and keeps the
+    <p>Use this optimizer on a single module without child modules. To optimize
+a pipeline, use <code><a href="BootstrapFewShot.html">BootstrapFewShot()</a></code>, <code><a href="MIPROv2.html">MIPROv2()</a></code> or <code><a href="GEPA.html">GEPA()</a></code>.</p>
+<p>Before the search, COPRO scores up to 20 random training rows and keeps the
 rows scoring below 0.5 as failures; up to three of them are shown in every
 rewrite request. Then, for each of <code>depth</code> rounds:</p><ol><li><p><code>breadth</code> rewrites of the current best instructions are requested from
 <code>prompt_model</code> (or from <code>.llm</code> when <code>prompt_model</code> is <code>NULL</code>), and

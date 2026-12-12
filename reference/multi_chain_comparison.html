@@ -158,13 +158,16 @@ default shows the attempts but not the original inputs.</p></dd>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Each <code><a href="run.html">run()</a></code> makes <code>M + 1</code> model calls. A failed attempt gives a warning
+    <p>Without caching, <code><a href="run.html">run()</a></code> makes <code>M</code> attempts and a comparison call.
+A failed attempt gives a warning
 and is left out; the module fails only if every attempt fails. The final
 output has a <code>reasoning</code> field followed by the signature's output fields.
 The returned module's <code>get_attempts()</code> method lists the attempts of the
 last run.</p>
-<p>With the response cache on, identical attempts are served from the cache,
-so pass <code>.cache = FALSE</code> to <code><a href="run.html">run()</a></code> to get <code>M</code> independent attempts.</p>
+<p>With the response cache on, each attempt gets its own cache partition, so
+repeated calls can reuse each attempt while still allowing the <code>M</code> attempts
+in one call to differ. Pass <code>.cache = FALSE</code> to <code><a href="run.html">run()</a></code> to bypass the cache
+for both the attempts and the comparison step.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

@@ -112,7 +112,8 @@ with the promises package, for example <code><a href="https://rstudio.github.io/
 <span>  .return_format <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"simple"</span>, <span class="st">"structured"</span><span class="op">)</span>,</span>
 <span>  .trace_context <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  .history <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  .control <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  .control <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  .cache <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -158,6 +159,12 @@ execution; use synchronous <code><a href="run.html">run()</a></code> for scalar 
 <dd><p>An optional <code><a href="react_async_control.html">react_async_control()</a></code> for cooperative
 cancellation and progress reporting. Supported only for <code><a href="react.html">react()</a></code> modules.</p></dd>
 
+
+<dt id="arg--cache">.cache<a class="anchor" aria-label="anchor" href="#arg--cache"></a></dt>
+<dd><p>For prediction modules, <code>NULL</code> follows <code><a href="configure_cache.html">configure_cache()</a></code>,
+<code>FALSE</code> skips caching and <code>TRUE</code> uses the cache when globally enabled.
+ReAct and interpreter workflows bypass this response cache.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -168,9 +175,12 @@ failures reject the promise.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Prediction modules call ellmer's <code>chat_structured_async()</code> directly. These
-calls bypass the response cache and record one trace on either success or
-failure. Structured results include canonical usage, decisions, and any
+    <p>Prediction modules share the response cache with <code><a href="run.html">run()</a></code>. A hit replays
+the Chat turns and resolves the promise without a provider request. Each
+invocation records one trace, including its cache status (<code>"hit"</code>, <code>"miss"</code>
+or <code>"bypass"</code>). Cache hits report zero <code>provider_calls</code> in the trace and
+structured result. Only successful calls populate the cache.
+Structured results include canonical usage, decisions, and any
 provider-supplied native reasoning blocks recorded for the current call;
 unavailable usage remains <code>NA</code> and absent native reasoning remains <code>NULL</code>.
 ReAct failures and cancellations preserve the partial native Chat history,

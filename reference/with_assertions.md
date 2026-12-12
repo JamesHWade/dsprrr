@@ -61,6 +61,11 @@ as `module`.
 
 ## Details
 
+Direct calls to `$forward()` take a named list or a one-row data frame.
+Use
+[`run_dataset()`](https://jameshwade.github.io/dsprrr/reference/run_dataset.md)
+for multiple rows.
+
 On a retry, the feedback is passed to the wrapped module as an extra
 input named `assertion_feedback`. A prediction module appends the
 feedback as a labeled line unless its template already uses the field.

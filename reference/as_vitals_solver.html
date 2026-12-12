@@ -144,7 +144,8 @@ after the signature inputs; <code><a href="as_vitals_task.html">as_vitals_task()
 a flat data set.</p>
 <p>String and enum outputs, including a single string or enum field, are
 returned as plain text, which string scorers such as
-<code><a href="https://vitals.tidyverse.org/reference/scorer_detect.html" class="external-link">vitals::detect_match()</a></code> can compare. Other outputs are returned as JSON,
+<code><a href="https://vitals.tidyverse.org/reference/scorer_detect.html" class="external-link">vitals::detect_match()</a></code> can compare. A missing or zero-length prediction
+for a text field gives <code>NA_character_</code> for that row. Other outputs use JSON,
 together with per-row metadata. Rows run one after another unless
 <code>.concurrency</code> asks for more.</p>
     </div>

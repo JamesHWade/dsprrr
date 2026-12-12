@@ -176,7 +176,10 @@ Steps 2 and 3 repeat up to <code>max_iters</code> times; if no attempt succeeds,
 the call fails.</p></li>
 <li><p>With <code>extract_answer = TRUE</code>, a second model call turns the execution
 result into the output fields; otherwise the result itself is returned.</p></li>
-</ol><p>Code runs only through the runtime you supply, as either <code>runner</code> or
+</ol><p>Structured code-generation and repair requests use the shared response
+cache when enabled. The runner always executes for each invocation, and the
+plain-text answer extraction call is never cached.</p>
+<p>Code runs only through the runtime you supply, as either <code>runner</code> or
 <code>interpreter_factory</code>; see <code><a href="r_code_runner.html">r_code_runner()</a></code> for how each is owned and shut
 down. <code><a href="r_code_runner.html">r_code_runner()</a></code> runs code in a separate process with your
 permissions and is not a sandbox. For untrusted input, use a sandboxed

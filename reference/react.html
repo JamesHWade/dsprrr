@@ -165,8 +165,9 @@ answer in the signature's output format. With <code>finalization = "submit"</cod
 the model calls the schema-derived <code>submit</code> tool to finish within the same
 loop. The submission is validated against the signature, and no additional
 provider request is made after it. Submit finalization requires an ellmer
-Chat with public request-end callbacks and tool-registry methods. ReAct calls
-do not use the response cache.</p>
+Chat with public request-end callbacks and tool-registry methods.</p>
+<p>ReAct always runs its tool loop and bypasses the response cache, even when
+you pass <code>.cache = TRUE</code> to <code><a href="run.html">run()</a></code>.</p>
 <p><code><a href="run.html">run()</a></code> accepts one input at a time for this module; use <code><a href="run_dataset.html">run_dataset()</a></code>
 for several. With <code>.return_format = "structured"</code>, the metadata records
 <code>iterations</code>, <code>tool_calls</code> and <code>tools_used</code>.</p>

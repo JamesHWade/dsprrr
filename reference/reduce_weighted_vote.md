@@ -26,8 +26,9 @@ argument of
 ## Details
 
 Values are compared as strings. Ties go to the value that sorts first
-alphabetically. The reducer returns the whole output of the first module
-that gave the winning value.
+alphabetically. Missing or `NA` votes are dropped with a warning. An
+ensemble with no remaining votes errors. The reducer returns the whole
+output of the first module that gave the winning value.
 
 ## See also
 

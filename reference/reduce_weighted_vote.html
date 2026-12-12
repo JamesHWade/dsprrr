@@ -121,8 +121,9 @@ argument of <code><a href="ensemble.html">ensemble()</a></code>.</p>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>Values are compared as strings. Ties go to the value that sorts first
-alphabetically. The reducer returns the whole output of the first module
-that gave the winning value.</p>
+alphabetically. Missing or <code>NA</code> votes are dropped with a warning. An
+ensemble with no remaining votes errors. The reducer returns the whole
+output of the first module that gave the winning value.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

@@ -53,7 +53,10 @@ chat return identical cached responses when caching is on, so the
 members should differ (demos, instructions, model or temperature) for
 the vote to mean something. The returned module's
 `get_individual_outputs()` method lists each member's output from the
-last run.
+last run. A
+[`reduce_best_by_metric()`](https://jameshwade.github.io/dsprrr/reference/reduce_best_by_metric.md)
+reducer can read a labelled input field (and removes that field before
+calling members), so labels are not included in member prompts.
 
 ## See also
 

@@ -184,6 +184,8 @@ mirai process, but rejects a caller-owned <code>runner</code>. Token streaming w
 <code><a href="stream_async.html">stream_async()</a></code> or the module's <code>$stream()</code> method is unavailable, because
 it would bypass code execution. <code><a href="run_stream.html">run_stream()</a></code> runs the module as one
 non-streaming call and rejects requests for token streaming.</p>
+<p>CodeAct always runs its tool and code-execution loop, even when you pass
+<code>.cache = TRUE</code> to <code><a href="run.html">run()</a></code>.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

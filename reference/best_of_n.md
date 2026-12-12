@@ -35,10 +35,12 @@ best_of_n(
   `prediction` is the attempt's output (a named list) and `inputs` are
   the inputs given to
   [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md). It
-  returns a score, usually between 0 and 1; logical values become 0
-  or 1. The default gives 1 to every prediction, so with the default
-  `threshold` the first attempt that succeeds is returned and `N` only
-  limits retries after errors.
+  returns a score, usually between 0 and 1. Logical values become 0
+  or 1. For a
+  [`metric_with_feedback()`](https://jameshwade.github.io/dsprrr/reference/metric_with_feedback.md)
+  result, the wrapper uses its score. The default gives 1 to every
+  prediction, so with the default `threshold` the first attempt that
+  succeeds is returned and `N` only limits retries after errors.
   [`as_reward_fn()`](https://jameshwade.github.io/dsprrr/reference/as_reward_fn.md)
   turns a metric into a reward function.
 
@@ -62,6 +64,11 @@ A module (an R6 object of class `BestOfNModule`) with the same signature
 as `module`.
 
 ## Details
+
+Direct calls to `$forward()` take a named list or a one-row data frame.
+Use
+[`run_dataset()`](https://jameshwade.github.io/dsprrr/reference/run_dataset.md)
+for multiple rows.
 
 Each attempt uses its own partition of the response cache, so attempts
 get fresh responses even when caching is on. A failed attempt gives a

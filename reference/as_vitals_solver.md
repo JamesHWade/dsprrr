@@ -55,9 +55,10 @@ creates that structure from a flat data set.
 String and enum outputs, including a single string or enum field, are
 returned as plain text, which string scorers such as
 [`vitals::detect_match()`](https://vitals.tidyverse.org/reference/scorer_detect.html)
-can compare. Other outputs are returned as JSON, together with per-row
-metadata. Rows run one after another unless `.concurrency` asks for
-more.
+can compare. A missing or zero-length prediction for a text field gives
+`NA_character_` for that row. Other outputs use JSON, together with
+per-row metadata. Rows run one after another unless `.concurrency` asks
+for more.
 
 ## See also
 

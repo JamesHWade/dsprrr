@@ -64,17 +64,19 @@ A module (an R6 object of class `MultiChainComparisonModule`).
 
 ## Details
 
-Each [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md)
-makes `M + 1` model calls. A failed attempt gives a warning and is left
-out; the module fails only if every attempt fails. The final output has
-a `reasoning` field followed by the signature's output fields. The
-returned module's `get_attempts()` method lists the attempts of the last
-run.
+Without caching,
+[`run()`](https://jameshwade.github.io/dsprrr/reference/run.md) makes
+`M` attempts and a comparison call. A failed attempt gives a warning and
+is left out; the module fails only if every attempt fails. The final
+output has a `reasoning` field followed by the signature's output
+fields. The returned module's `get_attempts()` method lists the attempts
+of the last run.
 
-With the response cache on, identical attempts are served from the
-cache, so pass `.cache = FALSE` to
-[`run()`](https://jameshwade.github.io/dsprrr/reference/run.md) to get
-`M` independent attempts.
+With the response cache on, each attempt gets its own cache partition,
+so repeated calls can reuse each attempt while still allowing the `M`
+attempts in one call to differ. Pass `.cache = FALSE` to
+[`run()`](https://jameshwade.github.io/dsprrr/reference/run.md) to
+bypass the cache for both the attempts and the comparison step.
 
 ## See also
 

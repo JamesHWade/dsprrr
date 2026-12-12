@@ -21,7 +21,9 @@ as_reward_fn(metric, expected_field = "expected", prediction_field = NULL)
   A metric, such as
   [`metric_exact_match()`](https://jameshwade.github.io/dsprrr/reference/metric_exact_match.md).
   The metric receives `prediction_field` of the prediction and the bare
-  expected value, so do not give it a `field` of its own.
+  expected value, so do not give it a `field` of its own. For a
+  [`metric_with_feedback()`](https://jameshwade.github.io/dsprrr/reference/metric_with_feedback.md)
+  result, the reward is its score.
 
 - expected_field:
 

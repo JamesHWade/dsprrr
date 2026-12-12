@@ -2,15 +2,71 @@
 
 ## dsprrr (development version)
 
+- [`reduce_best_by_metric()`](https://jameshwade.github.io/dsprrr/reference/reduce_best_by_metric.md)
+  can select ensemble outputs using each row’s label without passing it
+  to members. Majority and weighted voting warn when they drop missing
+  votes and fail if no votes remain
+  ([\#218](https://github.com/JamesHWade/dsprrr/issues/218)).
+
+- [`as_reward_fn()`](https://jameshwade.github.io/dsprrr/reference/as_reward_fn.md),
+  [`best_of_n()`](https://jameshwade.github.io/dsprrr/reference/best_of_n.md),
+  [`refine()`](https://jameshwade.github.io/dsprrr/reference/refine.md)
+  and
+  [`reduce_best_by_metric()`](https://jameshwade.github.io/dsprrr/reference/reduce_best_by_metric.md)
+  use the score returned by feedback metrics
+  ([\#215](https://github.com/JamesHWade/dsprrr/issues/215)).
+
+- [`as_vitals_solver()`](https://jameshwade.github.io/dsprrr/reference/as_vitals_solver.md)
+  returns `NA_character_` for missing or empty text predictions and
+  keeps the other rows in the batch
+  ([\#215](https://github.com/JamesHWade/dsprrr/issues/215)).
+
+- [`best_of_n()`](https://jameshwade.github.io/dsprrr/reference/best_of_n.md),
+  [`refine()`](https://jameshwade.github.io/dsprrr/reference/refine.md),
+  [`with_assertions()`](https://jameshwade.github.io/dsprrr/reference/with_assertions.md)
+  and
+  [`pipeline()`](https://jameshwade.github.io/dsprrr/reference/pipeline.md)
+  reject multi-row data frames passed directly to `$forward()`. Pipeline
+  streaming checks the same boundary. Use
+  [`run_dataset()`](https://jameshwade.github.io/dsprrr/reference/run_dataset.md)
+  for multiple rows
+  ([\#219](https://github.com/JamesHWade/dsprrr/issues/219)).
+
 - [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md)
   keeps all labeled output fields and passes the training row to
   multi-output metrics such as
   [`metric_field_match()`](https://jameshwade.github.io/dsprrr/reference/metric_field_match.md)
   ([\#187](https://github.com/JamesHWade/dsprrr/issues/187)).
 
+- [`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md)
+  and
+  [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md)
+  now reject pipelines and other composite modules before spending model
+  calls on edits that leave the children unchanged
+  ([\#214](https://github.com/JamesHWade/dsprrr/issues/214)).
+
+- [`GridSearchTeleprompter()`](https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.md)
+  accepts a `seed` for its validation split. Seeded draws in
+  [`LabeledFewShot()`](https://jameshwade.github.io/dsprrr/reference/LabeledFewShot.md)
+  and seeded validation splits leave the caller’s random number stream
+  unchanged ([\#210](https://github.com/JamesHWade/dsprrr/issues/210)).
+
+- [`MIPROv2()`](https://jameshwade.github.io/dsprrr/reference/MIPROv2.md)
+  uses scheduled full evaluations to check the strongest minibatch
+  candidates that still need a full score. Resuming an older checkpoint
+  preserves valid scores even after missing evaluations
+  ([\#223](https://github.com/JamesHWade/dsprrr/issues/223)).
+
 - [`module()`](https://jameshwade.github.io/dsprrr/reference/module.md)
   labels few-shot examples with the output names from the signature
   ([\#216](https://github.com/JamesHWade/dsprrr/issues/216)).
+
+- [`multi_chain_comparison()`](https://jameshwade.github.io/dsprrr/reference/multi_chain_comparison.md)
+  gives each attempt a separate cache entry.
+  [`program_of_thought()`](https://jameshwade.github.io/dsprrr/reference/program_of_thought.md)
+  can cache code generation and repair while running the code on every
+  call. ReAct and CodeAct always run their tool loops
+  ([\#212](https://github.com/JamesHWade/dsprrr/issues/212)).
 
 - [`rag_module()`](https://jameshwade.github.io/dsprrr/reference/rag_module.md)
   includes retrieved context once, even when the signature declares the
@@ -24,9 +80,22 @@
   feedback field
   ([\#217](https://github.com/JamesHWade/dsprrr/issues/217)).
 
+- [`run_async()`](https://jameshwade.github.io/dsprrr/reference/run_async.md)
+  shares the response cache with
+  [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md) for
+  prediction modules. Async cache hits report zero provider calls. Pass
+  `.cache = FALSE` to skip the cache for a call
+  ([\#210](https://github.com/JamesHWade/dsprrr/issues/210)).
+
 - [`signature()`](https://jameshwade.github.io/dsprrr/reference/signature.md)
   preserves commas and apostrophes in quoted enum values
   ([\#216](https://github.com/JamesHWade/dsprrr/issues/216)).
+
+- [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md)
+  now samples another minibatch after a step fails to improve the score.
+  It stops after three consecutive misses by default. Set
+  `patience = 1L` to restore the previous stopping rule
+  ([\#222](https://github.com/JamesHWade/dsprrr/issues/222)).
 
 ## dsprrr 0.1.0
 

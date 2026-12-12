@@ -3,16 +3,15 @@
 `reduce_best_by_metric()` makes a reducer for
 [`ensemble()`](https://jameshwade.github.io/dsprrr/reference/ensemble.md)
 that scores every output with `metric` against an expected value and
-returns the best one. The expected value is not part of the inputs: set
-it with `attr(reducer, "set_expected")(value)` before each
-[`run()`](https://jameshwade.github.io/dsprrr/reference/run.md), which
-makes this reducer useful when you know the answer, for example while
-studying how ensemble members differ on labelled data.
+returns the best one. When used in an ensemble, the expected value is
+read from `expected_field` on each input row and is not passed to member
+modules. The `attr(reducer, "set_expected")(value)` setter remains
+available for direct reducer calls or inputs without that field.
 
 ## Usage
 
 ``` r
-reduce_best_by_metric(metric, maximize = TRUE)
+reduce_best_by_metric(metric, maximize = TRUE, expected_field = "expected")
 ```
 
 ## Arguments
@@ -28,19 +27,38 @@ reduce_best_by_metric(metric, maximize = TRUE)
   If `TRUE` (the default), return the highest-scoring output; if
   `FALSE`, the lowest.
 
+- expected_field:
+
+  Name of the input field containing the expected value. Defaults to
+  `"expected"`. Choose a name distinct from the member inputs and
+  runtime arguments (`module` and names starting with a dot). Set to
+  `NULL` to use only the setter fallback.
+
 ## Value
 
-A function `function(outputs, weights = NULL)` for the `reduce_fn`
-argument of
+A function `function(outputs, weights = NULL, expected = ...)` for the
+`reduce_fn` argument of
 [`ensemble()`](https://jameshwade.github.io/dsprrr/reference/ensemble.md),
-with a `"set_expected"` attribute that stores the expected value for
-later calls.
+with `"expected_field"` and `"set_expected"` attributes. The former lets
+[`ensemble()`](https://jameshwade.github.io/dsprrr/reference/ensemble.md)
+supply the expected value for each input row. The latter stores a
+fallback value for direct calls.
 
 ## Details
 
+Use this reducer to study member outputs on labeled data. It selects the
+winner using the known answer, so its score overstates how well the
+ensemble would predict an unknown answer. In
+[`run_dataset()`](https://jameshwade.github.io/dsprrr/reference/run_dataset.md),
+supply the expected values as a column, using a list column for
+structured values. In
+[`run()`](https://jameshwade.github.io/dsprrr/reference/run.md), a
+single set of member inputs always takes one label, even if that label
+contains several acceptable answers.
+
 Calling the reducer on more than one output before an expected value is
 set is an error. A metric error gives a warning and leaves that output
-out; if no output can be scored, the reducer errors.
+out. If no output can be scored, the reducer errors.
 
 ## See also
 
@@ -60,6 +78,18 @@ Other composition:
 ## Examples
 
 ``` r
+candidates <- list(
+  module_fn("question -> answer", function(question) "Paris"),
+  module_fn("question -> answer", function(question) "London")
+)
+model <- ensemble(candidates, reduce_fn = reduce_best_by_metric(
+  metric_exact_match(field = "answer")
+))
+run(model, question = "Capital of England?", expected = list(answer = "London"))
+#> $answer
+#> [1] "London"
+#> 
+
 pick <- reduce_best_by_metric(metric_f1(field = "answer"))
 attr(pick, "set_expected")(list(answer = "the capital is Paris"))
 pick(list(
