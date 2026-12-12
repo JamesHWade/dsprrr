@@ -158,8 +158,10 @@ signature as <code>module</code>.</p>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>On a retry, the feedback is passed to the wrapped module as an extra input
-named <code>assertion_feedback</code>. A prediction module without a custom template
-adds it to the prompt as an <code>assertion_feedback:</code> line. A <code><a href="module_fn.html">module_fn()</a></code>
+named <code>assertion_feedback</code>. A prediction module appends the feedback as a
+labeled line unless its template already uses the field. If the signature
+declares the field or the template includes <code>{assertion_feedback}</code>, the
+first attempt receives "No feedback yet." A <code><a href="module_fn.html">module_fn()</a></code>
 function must accept <code>assertion_feedback</code> (or <code>...</code>) to be retried. Each
 attempt uses its own partition of the response cache, so retries get
 fresh responses, and each retry is another model call.</p>

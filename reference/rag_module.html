@@ -168,7 +168,7 @@ under a <code># Retrieved context</code> heading and the label <code>context_for
 <p>The context is added whether or not the signature declares a
 <code>context_format</code> input, and callers never pass it to <code><a href="run.html">run()</a></code>. If the
 signature does declare it, as in <code>"question, relevant_context -&gt; answer"</code>,
-the retrieved text is currently written into the prompt twice.</p>
+the retrieved text is still rendered once under the dedicated heading.</p>
 <p>With <code>.return_format = "structured"</code>, the metadata records the <code>query</code>
 and the <code>retrieved_context</code>.</p>
     </div>

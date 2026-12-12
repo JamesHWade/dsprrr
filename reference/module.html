@@ -150,7 +150,9 @@ input fields in single braces, as in <code>"Review: {text}"</code>. The default
 <dt id="arg-demos">demos<a class="anchor" aria-label="anchor" href="#arg-demos"></a></dt>
 <dd><p>Worked examples placed before the input in every prompt: a
 list of <code>list(inputs = list(...), output = list(...))</code>. <code><a href="compile.html">compile()</a></code> sets
-demos for you.</p></dd>
+demos for you. Each output is labeled with its signature field name,
+so an example for <code>"text -&gt; sentiment"</code> includes a line such as
+<code>sentiment: positive</code>.</p></dd>
 
 
 <dt id="arg-config">config<a class="anchor" aria-label="anchor" href="#arg-config"></a></dt>

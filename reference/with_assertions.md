@@ -62,8 +62,10 @@ as `module`.
 ## Details
 
 On a retry, the feedback is passed to the wrapped module as an extra
-input named `assertion_feedback`. A prediction module without a custom
-template adds it to the prompt as an `assertion_feedback:` line. A
+input named `assertion_feedback`. A prediction module appends the
+feedback as a labeled line unless its template already uses the field.
+If the signature declares the field or the template includes
+`{assertion_feedback}`, the first attempt receives "No feedback yet." A
 [`module_fn()`](https://jameshwade.github.io/dsprrr/reference/module_fn.md)
 function must accept `assertion_feedback` (or `...`) to be retried. Each
 attempt uses its own partition of the response cache, so retries get

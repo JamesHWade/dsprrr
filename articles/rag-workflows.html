@@ -233,11 +233,10 @@ the first string input), calls <code>retriever(query, k = k)</code>,
 numbers the passages <code>[1]</code>, <code>[2]</code>, and appends
 them to the prompt under a <code>relevant_context:</code> heading.
 Rename the heading with <code>context_format</code>.</p>
-<p>Do <strong>not</strong> declare <code>relevant_context</code> in the
-signature: <code><a href="../reference/rag_module.html">rag_module()</a></code> appends it automatically, and
-listing it as an input writes the retrieved text into the prompt twice.
-Structured results keep the <code>query</code> and
-<code>retrieved_context</code> in <code>metadata</code>.</p>
+<p><code><a href="../reference/rag_module.html">rag_module()</a></code> supplies the context and includes each
+passage once, whether you declare <code>relevant_context</code> in the
+signature or leave it out. Structured results keep <code>query</code>
+and <code>retrieved_context</code> in <code>metadata</code>.</p>
 </div>
 <div class="section level2">
 <h2 id="use-a-ragnar-store">Use a ragnar store<a class="anchor" aria-label="anchor" href="#use-a-ragnar-store"></a>

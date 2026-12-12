@@ -2,6 +2,32 @@
 
 ## dsprrr (development version)
 
+- [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md)
+  keeps all labeled output fields and passes the training row to
+  multi-output metrics such as
+  [`metric_field_match()`](https://jameshwade.github.io/dsprrr/reference/metric_field_match.md)
+  ([\#187](https://github.com/JamesHWade/dsprrr/issues/187)).
+
+- [`module()`](https://jameshwade.github.io/dsprrr/reference/module.md)
+  labels few-shot examples with the output names from the signature
+  ([\#216](https://github.com/JamesHWade/dsprrr/issues/216)).
+
+- [`rag_module()`](https://jameshwade.github.io/dsprrr/reference/rag_module.md)
+  includes retrieved context once, even when the signature declares the
+  context field
+  ([\#220](https://github.com/JamesHWade/dsprrr/issues/220)).
+
+- [`refine()`](https://jameshwade.github.io/dsprrr/reference/refine.md)
+  and
+  [`with_assertions()`](https://jameshwade.github.io/dsprrr/reference/with_assertions.md)
+  include retry feedback in custom prediction templates that omit the
+  feedback field
+  ([\#217](https://github.com/JamesHWade/dsprrr/issues/217)).
+
+- [`signature()`](https://jameshwade.github.io/dsprrr/reference/signature.md)
+  preserves commas and apostrophes in quoted enum values
+  ([\#216](https://github.com/JamesHWade/dsprrr/issues/216)).
+
 ## dsprrr 0.1.0
 
 Initial CRAN release. `dsprrr` is experimental and its API may still

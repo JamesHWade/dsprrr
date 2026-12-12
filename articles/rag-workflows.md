@@ -90,11 +90,10 @@ takes the query from the first input named `query`, `question`, `text`,
 appends them to the prompt under a `relevant_context:` heading. Rename
 the heading with `context_format`.
 
-Do **not** declare `relevant_context` in the signature:
 [`rag_module()`](https://jameshwade.github.io/dsprrr/reference/rag_module.md)
-appends it automatically, and listing it as an input writes the
-retrieved text into the prompt twice. Structured results keep the
-`query` and `retrieved_context` in `metadata`.
+supplies the context and includes each passage once, whether you declare
+`relevant_context` in the signature or leave it out. Structured results
+keep `query` and `retrieved_context` in `metadata`.
 
 ## Use a ragnar store
 

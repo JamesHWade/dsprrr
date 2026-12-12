@@ -64,7 +64,9 @@ module(
   Worked examples placed before the input in every prompt: a list of
   `list(inputs = list(...), output = list(...))`.
   [`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md)
-  sets demos for you.
+  sets demos for you. Each output is labeled with its signature field
+  name, so an example for `"text -> sentiment"` includes a line such as
+  `sentiment: positive`.
 
 - config:
 

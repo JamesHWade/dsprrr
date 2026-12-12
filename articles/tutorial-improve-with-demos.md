@@ -152,15 +152,15 @@ cat(get_last_prompt()$prompt)
 #> 
 #> Example 1:
 #> ticket: I was charged twice for the same item
-#> Output: {"category":"billing"}
+#> category: billing
 #> 
 #> Example 2:
 #> ticket: The app crashes on startup
-#> Output: {"category":"technical"}
+#> category: technical
 #> 
 #> Example 3:
 #> ticket: My package is late
-#> Output: {"category":"shipping"}
+#> category: shipping
 #> 
 #> 
 #> # Input: ticket

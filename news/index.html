@@ -91,7 +91,12 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="dsprrr-development-version">dsprrr (development version)<a class="anchor" aria-label="anchor" href="#dsprrr-development-version"></a></h2>
-</div>
+<ul><li><p><code><a href="../reference/BootstrapFewShot.html">BootstrapFewShot()</a></code> keeps all labeled output fields and passes the training row to multi-output metrics such as <code><a href="../reference/metric_field_match.html">metric_field_match()</a></code> (<a href="https://github.com/JamesHWade/dsprrr/issues/187" class="external-link">#187</a>).</p></li>
+<li><p><code><a href="../reference/module.html">module()</a></code> labels few-shot examples with the output names from the signature (<a href="https://github.com/JamesHWade/dsprrr/issues/216" class="external-link">#216</a>).</p></li>
+<li><p><code><a href="../reference/rag_module.html">rag_module()</a></code> includes retrieved context once, even when the signature declares the context field (<a href="https://github.com/JamesHWade/dsprrr/issues/220" class="external-link">#220</a>).</p></li>
+<li><p><code><a href="../reference/refine.html">refine()</a></code> and <code><a href="../reference/with_assertions.html">with_assertions()</a></code> include retry feedback in custom prediction templates that omit the feedback field (<a href="https://github.com/JamesHWade/dsprrr/issues/217" class="external-link">#217</a>).</p></li>
+<li><p><code><a href="../reference/signature.html">signature()</a></code> preserves commas and apostrophes in quoted enum values (<a href="https://github.com/JamesHWade/dsprrr/issues/216" class="external-link">#216</a>).</p></li>
+</ul></div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.1.0" id="dsprrr-010">dsprrr 0.1.0<a class="anchor" aria-label="anchor" href="#dsprrr-010"></a></h2>
 <p>Initial CRAN release. <code>dsprrr</code> is experimental and its API may still evolve.</p>

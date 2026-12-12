@@ -168,12 +168,11 @@ signature as <code>module</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>If the wrapped module's signature declares <code>feedback_field</code> as an input,
-the first attempt receives "No feedback yet." and later attempts receive
-the filled-in template; callers never pass it to <code><a href="run.html">run()</a></code>. If the signature
-does not declare it, the feedback is still passed to the wrapped module: a
-prediction module without a custom template then adds it to the prompt as
-an extra <code>feedback:</code> line on retries.</p>
+    <p>If the signature declares <code>feedback_field</code> or the prediction template
+includes its placeholder, the first attempt receives "No feedback yet."
+Callers do not need to supply the field. On retries, a prediction module
+appends the feedback as a labeled line unless the template already uses
+the field, for example with <code>{feedback}</code>.</p>
 <p>The returned module has <code>get_attempts()</code> and <code>get_feedback_history()</code>
 methods for the last run (or all runs, with <code>all = TRUE</code>).</p>
     </div>

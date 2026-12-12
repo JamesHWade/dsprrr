@@ -74,8 +74,8 @@ The context is added whether or not the signature declares a
 `context_format` input, and callers never pass it to
 [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md). If the
 signature does declare it, as in
-`"question, relevant_context -> answer"`, the retrieved text is
-currently written into the prompt twice.
+`"question, relevant_context -> answer"`, the retrieved text is still
+rendered once under the dedicated heading.
 
 With `.return_format = "structured"`, the metadata records the `query`
 and the `retrieved_context`.

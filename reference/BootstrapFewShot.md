@@ -33,10 +33,16 @@ BootstrapFewShot(
   `metric_exact_match(field = "answer")`: like
   [`evaluate()`](https://jameshwade.github.io/dsprrr/reference/evaluate.md),
   it receives the whole training row as `expected`, and its `field`
-  names the column that supplies labeled demonstrations. A metric
-  without a `field` receives only the bare value of the label column,
-  which is the first column named `output`, `label`, `answer`,
-  `response`, `result` or `y`, or else the first non-input column.
+  names the column that supplies labeled demonstrations. When the
+  signature declares multiple outputs and each has a training column,
+  labeled demonstrations keep all those fields and the metric receives
+  the whole row.
+  [`metric_field_match()`](https://jameshwade.github.io/dsprrr/reference/metric_field_match.md)
+  also receives the whole row when only a subset of outputs has labels.
+  Otherwise, a metric without a `field` receives the bare value of the
+  label column, which is the first column named `output`, `label`,
+  `answer`, `response`, `result` or `y`, or else the first non-input
+  column.
 
 - metric_threshold:
 

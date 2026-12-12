@@ -71,13 +71,11 @@ as `module`.
 
 ## Details
 
-If the wrapped module's signature declares `feedback_field` as an input,
-the first attempt receives "No feedback yet." and later attempts receive
-the filled-in template; callers never pass it to
-[`run()`](https://jameshwade.github.io/dsprrr/reference/run.md). If the
-signature does not declare it, the feedback is still passed to the
-wrapped module: a prediction module without a custom template then adds
-it to the prompt as an extra `feedback:` line on retries.
+If the signature declares `feedback_field` or the prediction template
+includes its placeholder, the first attempt receives "No feedback yet."
+Callers do not need to supply the field. On retries, a prediction module
+appends the feedback as a labeled line unless the template already uses
+the field, for example with `{feedback}`.
 
 The returned module has `get_attempts()` and `get_feedback_history()`
 methods for the last run (or all runs, with `all = TRUE`).
