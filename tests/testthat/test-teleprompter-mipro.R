@@ -868,6 +868,48 @@ test_that("resumed search skips confirmed candidates and retries missing scores"
   }
 })
 
+test_that("legacy score history counts only usable scores", {
+  scores <- c(1, NA_real_, 0.6, 0.2)
+  applied <- NULL
+  search <- function(max_trials, resume_state = NULL) {
+    dsprrr:::run_discrete_bo(
+      candidates = list(list(id = "a")),
+      eval_fn = function(candidate, eval_type, trial_idx) {
+        dsprrr:::EvalResult(mean_score = scores[[trial_idx]], n_evaluated = 1L)
+      },
+      control = dsprrr:::optimizer_control(),
+      max_trials = max_trials,
+      minibatch_size = 1L,
+      full_eval_every = 2L,
+      track_stats = FALSE,
+      resume_state = resume_state,
+      on_progress = function(state, ...) {
+        active <- state$active_trial
+        if (isTRUE(active$result_applied) && active$trial_index == 3L) {
+          applied <<- state
+        }
+      }
+    )
+  }
+
+  expect_warning(first <- search(3L), class = "dsprrr_mipro_fallback_warning")
+  completed <- first$resume_state
+  expect_true(applied$active_trial$result_applied)
+  for (checkpoint in list(completed, applied)) {
+    # In the old format, the NA erased the running mean after trial two.
+    checkpoint$stats[[1L]] <- list(
+      id = "a",
+      count = 3L,
+      mean_score = 0.6,
+      last_score = 0.6
+    )
+    stat <- search(4L, checkpoint)$candidate_stats[[1L]]
+    expect_equal(stat$mean_score, 0.6)
+    expect_identical(stat$n_scored, 3L)
+    expect_identical(stat$count, 4L)
+  }
+})
+
 test_that("MIPRO records the full-evaluation selection outcome", {
   candidates <- list(list(
     id = "candidate",

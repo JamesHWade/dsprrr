@@ -23,6 +23,63 @@ discrete_bo_initial_stats <- function(candidates) {
   })
 }
 
+# UCB counts visits separately from the number of usable scores.
+discrete_bo_add_score <- function(stat, score, eval_type) {
+  if (is.na(score)) {
+    return(stat)
+  }
+  stat$n_scored <- stat$n_scored + 1L
+  stat$mean_score <- if (stat$n_scored == 1L) {
+    score
+  } else {
+    stat$mean_score + (score - stat$mean_score) / stat$n_scored
+  }
+  if (eval_type == "full") {
+    stat$full_evaluated <- TRUE
+  }
+  stat
+}
+
+# Legacy running means could lose earlier scores after an NA. Replay the
+# scores in order, preserving each candidate's visit count and last score.
+discrete_bo_restore_legacy_stats <- function(state) {
+  stats <- lapply(state$stats, function(stat) {
+    stat$mean_score <- NA_real_
+    stat$full_evaluated <- FALSE
+    stat$n_scored <- 0L
+    stat
+  })
+  ids <- vapply(stats, `[[`, character(1), "id")
+  for (trial in state$trial_history) {
+    i <- match(trial$candidate_id, ids)
+    if (length(i) != 1L || is.na(i)) {
+      cli::cli_abort(
+        "Discrete BO history refers to an unknown candidate",
+        class = "dsprrr_optimizer_checkpoint_malformed"
+      )
+    }
+    stats[[i]] <- discrete_bo_add_score(
+      stats[[i]],
+      trial$mean_score,
+      trial$eval_type
+    )
+  }
+
+  # Statistics can be committed before the trial reaches the history.
+  active <- state$active_trial
+  if (is.list(active) && isTRUE(active$result_applied)) {
+    stat <- discrete_bo_candidate(stats, active)
+    if (!is.null(stat)) {
+      stats[[active$candidate_index]] <- discrete_bo_add_score(
+        stat,
+        stat$last_score,
+        active$eval_type
+      )
+    }
+  }
+  stats
+}
+
 discrete_bo_best_state <- function() {
   list(
     score = -Inf,
@@ -152,36 +209,8 @@ discrete_bo_restore_state <- function(state, candidates) {
     )
   }
   state$next_trial <- as.integer(state$next_trial)
-  # Older checkpoints kept evaluation types only in the trial history.
   if (is.null(state$stats[[1L]]$full_evaluated)) {
-    full_ids <- vapply(
-      state$trial_history,
-      function(trial) {
-        if (identical(trial$eval_type, "full") && !is.na(trial$mean_score)) {
-          trial$candidate_id
-        } else {
-          NA_character_
-        }
-      },
-      character(1)
-    )
-    # Statistics can be committed before the trial reaches the history.
-    active_trial <- state$active_trial
-    if (
-      is.list(active_trial) &&
-        identical(active_trial$eval_type, "full") &&
-        isTRUE(active_trial$result_applied)
-    ) {
-      active_stat <- discrete_bo_candidate(state$stats, active_trial)
-      if (!is.null(active_stat) && !is.na(active_stat$last_score)) {
-        full_ids <- c(full_ids, active_stat$id)
-      }
-    }
-    state$stats <- lapply(state$stats, function(stat) {
-      stat$full_evaluated <- !is.na(stat$id) && stat$id %in% full_ids
-      stat$n_scored <- if (is.na(stat$mean_score)) 0L else stat$count
-      stat
-    })
+    state$stats <- discrete_bo_restore_legacy_stats(state)
   }
   state
 }
@@ -534,20 +563,11 @@ run_discrete_bo <- function(
       n_errors <- eval_result@n_errors
       stats[[candidate_idx]]$count <- stats[[candidate_idx]]$count + 1L
       stats[[candidate_idx]]$last_score <- score
-      if (!is.na(score)) {
-        # Keep UCB visit counts separate from the number of usable scores.
-        n <- stats[[candidate_idx]]$n_scored + 1L
-        previous <- stats[[candidate_idx]]$mean_score
-        stats[[candidate_idx]]$n_scored <- n
-        stats[[candidate_idx]]$mean_score <- if (n == 1L) {
-          score
-        } else {
-          previous + (score - previous) / n
-        }
-        if (eval_type == "full") {
-          stats[[candidate_idx]]$full_evaluated <- TRUE
-        }
-      }
+      stats[[candidate_idx]] <- discrete_bo_add_score(
+        stats[[candidate_idx]],
+        score,
+        eval_type
+      )
       if (!is.na(score) && score > best_any$score) {
         best_any <- list(
           score = score,

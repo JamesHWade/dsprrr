@@ -25,7 +25,8 @@
   caller's random number stream unchanged (#210).
 
 * `MIPROv2()` uses scheduled full evaluations to check the strongest
-  minibatch candidates that still need a full score (#223).
+  minibatch candidates that still need a full score. Resuming an older
+  checkpoint preserves valid scores even after missing evaluations (#223).
 
 * `module()` labels few-shot examples with the output names from the
   signature (#216).
