@@ -220,7 +220,7 @@ module_input_contract <- function(module, inputs) {
     ))
   }
 
-  batch_input_contract(inputs)
+  batch_input_contract(ensemble_batch_inputs(module, inputs))
 }
 
 
@@ -409,7 +409,7 @@ run.Module <- function(
       )
     }
     inputs <- lapply(
-      inputs,
+      ensemble_batch_inputs(module, inputs),
       function(value) {
         module_batch_recycle_input(module, value, input_contract$size)
       }
@@ -2207,7 +2207,11 @@ run_dataset.Module <- function(
   }
 
   # Extract input columns as list
-  provided_input_names <- intersect(declared_names, names(data))
+  expected_field <- ensemble_expected_field(module)
+  provided_input_names <- intersect(
+    c(declared_names, expected_field),
+    names(data)
+  )
   if (length(provided_input_names) > 0) {
     input_args <- as.list(data[provided_input_names])
   } else {
@@ -2224,6 +2228,7 @@ run_dataset.Module <- function(
   factory_interpreter_adapter <- inherits(module, "RLMModule") &&
     factory_interpreter_module(module)
   scalar_row_adapter <- (specialized_predict ||
+    !is.null(expected_field) ||
     inherits(module, "RLMModule") ||
     length(input_args) == 0L) &&
     !factory_interpreter_adapter

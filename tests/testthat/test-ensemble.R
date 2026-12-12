@@ -186,6 +186,107 @@ test_that("EnsembleModule forward returns correct structure", {
   expect_length(result$metadata, 1)
 })
 
+test_that("metric reducer reads labels without passing them to members", {
+  seen_inputs <- list()
+  mods <- lapply(c("a", "b"), function(answer) {
+    mod <- create_mock_module(answer)
+    original_forward <- mod$forward
+    mod$forward <- function(batch, .llm = NULL, trace = TRUE, ...) {
+      seen_inputs <<- append(seen_inputs, list(batch))
+      original_forward(batch, .llm, trace, ...)
+    }
+    mod
+  })
+  metric <- function(output, expected) as.numeric(identical(output, expected))
+  reducer <- reduce_best_by_metric(metric, expected_field = "label")
+  ens <- ensemble(mods, reduce_fn = reducer)
+
+  result <- ens$forward(
+    list(question = "test", label = list(answer = "b"))
+  )
+
+  expect_equal(result$output[[1]]$answer, "b")
+  expect_length(seen_inputs, 2L)
+  for (inputs in seen_inputs) {
+    expect_named(inputs, "question")
+  }
+})
+
+test_that("run and run_dataset keep each metric label separate", {
+  members <- list(
+    module_fn("question -> answer", function(question) "a"),
+    module_fn("question -> answer", function(question) "b")
+  )
+  reducer <- reduce_best_by_metric(metric_exact_match(field = "answer"))
+  ens <- ensemble(members, reduce_fn = reducer, chat = new_test_chat())
+  data <- tibble::tibble(
+    question = c("first", "second"),
+    expected = list(list(answer = "b"), list(answer = "a"))
+  )
+
+  expect_no_warning(
+    result <- run(ens, question = "test", expected = list(answer = "b"))
+  )
+  expect_equal(result$answer, "b")
+  label <- list(answer = "b", source = "reference")
+  expect_equal(run(ens, question = "test", expected = label)$answer, "b")
+  batch <- run(ens, question = data$question, expected = label)
+  expect_equal(batch, rep(list(list(answer = "b")), 2L), ignore_attr = TRUE)
+  expect_no_warning(rows <- run_dataset(ens, data))
+  expect_equal(rows$result, data$expected)
+  expect_equal(run_dataset(ens, data[1, ])$result, data$expected[1])
+  expect_error(ens$forward(data), "single row")
+  expect_equal(ens$forward(data[1, ])$output, data$expected[1])
+})
+
+test_that("metric labels cannot overwrite member inputs or runtime arguments", {
+  metric <- metric_exact_match(field = "answer")
+  for (field in list("", NA_character_, c("a", "b"), ".cache", "module")) {
+    expect_error(
+      reduce_best_by_metric(metric, expected_field = field),
+      "expected_field"
+    )
+  }
+  expect_error(
+    ensemble(
+      list(create_mock_module()),
+      reduce_fn = reduce_best_by_metric(
+        metric,
+        expected_field = "question"
+      )
+    ),
+    "conflicts with member input"
+  )
+})
+
+test_that("metric reducer setter remains a direct-forward fallback", {
+  reducer <- reduce_best_by_metric(metric_exact_match(field = "answer"))
+  attr(reducer, "set_expected")(list(answer = "b"))
+  ens <- ensemble(
+    list(create_mock_module("a"), create_mock_module("b")),
+    reduce_fn = reducer
+  )
+
+  result <- ens$forward(list(question = "test"))
+
+  expect_equal(result$output[[1]]$answer, "b")
+})
+
+test_that("metric reducer does not reuse a row label", {
+  reducer <- reduce_best_by_metric(metric_exact_match(field = "answer"))
+  ens <- ensemble(
+    list(create_mock_module("a"), create_mock_module("b")),
+    reduce_fn = reducer
+  )
+
+  ens$forward(list(question = "first", expected = list(answer = "a")))
+
+  expect_error(
+    ens$forward(list(question = "second")),
+    "No expected value set"
+  )
+})
+
 test_that("EnsembleModule runs all modules", {
   call_counts <- c(0, 0, 0)
   mods <- lapply(1:3, function(i) {
@@ -578,6 +679,42 @@ test_that("reduce_majority handles single output", {
 test_that("reduce_majority errors on empty list", {
   reducer <- reduce_majority()
   expect_error(reducer(list()), "empty list")
+})
+
+test_that("voting reducers drop missing values with aligned weights", {
+  outputs <- list(
+    list(answer = NA_character_),
+    list(answer = "a"),
+    list(answer = "b")
+  )
+
+  expect_warning(
+    majority <- reduce_majority()(outputs, weights = c(100, 1, 2)),
+    "missing"
+  )
+  expect_equal(majority$answer, "b")
+
+  expect_warning(
+    weighted <- reduce_weighted_vote()(outputs, weights = c(100, 1, 2)),
+    "missing"
+  )
+  expect_equal(weighted$answer, "b")
+})
+
+test_that("voting reducers error when every vote is missing", {
+  outputs <- list(
+    list(answer = NA_character_),
+    list(other = "not a vote")
+  )
+
+  expect_error(
+    suppressWarnings(reduce_majority(field = "answer")(outputs)),
+    "All ensemble votes are missing"
+  )
+  expect_error(
+    suppressWarnings(reduce_weighted_vote(field = "answer")(outputs)),
+    "All ensemble votes are missing"
+  )
 })
 
 test_that("reduce_weighted_vote uses weights", {

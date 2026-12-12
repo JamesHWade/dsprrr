@@ -4,7 +4,7 @@
 \alias{reduce_best_by_metric}
 \title{Pick the ensemble output that scores best against a known answer}
 \usage{
-reduce_best_by_metric(metric, maximize = TRUE)
+reduce_best_by_metric(metric, maximize = TRUE, expected_field = "expected")
 }
 \arguments{
 \item{metric}{A metric called as \code{metric(output, expected)}, such as
@@ -13,26 +13,47 @@ the expected value as a list containing that field.}
 
 \item{maximize}{If \code{TRUE} (the default), return the highest-scoring output;
 if \code{FALSE}, the lowest.}
+
+\item{expected_field}{Name of the input field containing the expected value.
+Defaults to \code{"expected"}. Choose a name distinct from the member inputs
+and runtime arguments (\code{module} and names starting with a dot). Set to
+\code{NULL} to use only the setter fallback.}
 }
 \value{
-A function \verb{function(outputs, weights = NULL)} for the \code{reduce_fn}
-argument of \code{\link[=ensemble]{ensemble()}}, with a \code{"set_expected"} attribute that stores
-the expected value for later calls.
+A function \verb{function(outputs, weights = NULL, expected = ...)} for
+the \code{reduce_fn} argument of \code{\link[=ensemble]{ensemble()}}, with \code{"expected_field"} and
+\code{"set_expected"} attributes. The former lets \code{\link[=ensemble]{ensemble()}} supply the
+expected value for each input row. The latter stores a fallback value for
+direct calls.
 }
 \description{
 \code{reduce_best_by_metric()} makes a reducer for \code{\link[=ensemble]{ensemble()}} that scores
 every output with \code{metric} against an expected value and returns the best
-one. The expected value is not part of the inputs: set it with
-\code{attr(reducer, "set_expected")(value)} before each \code{\link[=run]{run()}}, which makes
-this reducer useful when you know the answer, for example while studying
-how ensemble members differ on labelled data.
+one. When used in an ensemble, the expected value is read from
+\code{expected_field} on each input row and is not passed to member modules. The
+\code{attr(reducer, "set_expected")(value)} setter remains available for direct
+reducer calls or inputs without that field.
 }
 \details{
+Use this reducer to study member outputs on labeled data. It selects the
+winner using the known answer, so its score overstates how well the ensemble
+would predict an unknown answer. In \code{\link[=run_dataset]{run_dataset()}}, supply the expected
+values as a column, using a list column for structured values.
+
 Calling the reducer on more than one output before an expected value is
 set is an error. A metric error gives a warning and leaves that output
-out; if no output can be scored, the reducer errors.
+out. If no output can be scored, the reducer errors.
 }
 \examples{
+candidates <- list(
+  module_fn("question -> answer", function(question) "Paris"),
+  module_fn("question -> answer", function(question) "London")
+)
+model <- ensemble(candidates, reduce_fn = reduce_best_by_metric(
+  metric_exact_match(field = "answer")
+))
+run(model, question = "Capital of England?", expected = list(answer = "London"))
+
 pick <- reduce_best_by_metric(metric_f1(field = "answer"))
 attr(pick, "set_expected")(list(answer = "the capital is Paris"))
 pick(list(

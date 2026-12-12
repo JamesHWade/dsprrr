@@ -1,5 +1,9 @@
 # dsprrr (development version)
 
+* `reduce_best_by_metric()` can select ensemble outputs using each row's
+  label without passing it to members. Majority and weighted voting warn
+  when they drop missing votes and fail if no votes remain (#218).
+
 * `as_reward_fn()`, `best_of_n()`, `refine()` and `reduce_best_by_metric()`
   use the score returned by feedback metrics (#215).
 

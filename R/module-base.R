@@ -166,10 +166,15 @@ Module <- R6::R6Class(
       .return_format <- match.arg(.return_format, c("simple", "structured"))
       inputs <- list(...)
 
-      # Validate inputs against signature
+      # A metric label is consumed by the ensemble, outside the signature.
+      signature_inputs <- inputs
+      expected_field <- ensemble_expected_field(self)
+      if (!is.null(expected_field)) {
+        signature_inputs[[expected_field]] <- NULL
+      }
       validate_signature_inputs(
         self$signature,
-        inputs,
+        signature_inputs,
         missing = if (inherits(self, "FlexModule")) "ignore" else "error",
         extra = if (inherits(self, "FlexModule")) "error" else "warn",
         type = if (inherits(self, "FlexModule")) "error" else "warn",
