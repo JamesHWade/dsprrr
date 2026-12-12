@@ -26,7 +26,9 @@ input fields in single braces, as in \code{"Review: {text}"}. The default
 
 \item{demos}{Worked examples placed before the input in every prompt: a
 list of \code{list(inputs = list(...), output = list(...))}. \code{\link[=compile]{compile()}} sets
-demos for you.}
+demos for you. Each output is labeled with its signature field name,
+so an example for \code{"text -> sentiment"} includes a line such as
+\code{sentiment: positive}.}
 
 \item{config}{Model settings applied to a copy of the chat on every call:
 \code{temperature}, \code{top_p}, \code{reasoning_effort}, \code{max_tokens},
