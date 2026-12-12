@@ -159,8 +159,8 @@ module_parameters(qa, model = "claude-sonnet-4-5", include = knobs)
 #> Collection of 2 parameters for tuning
 #> 
 #>   identifier        type    object
-#>  temperature temperature dparam[+]
-#>        top_p       top_p dparam[+]
+#>  temperature temperature nparam[+]
+#>        top_p       top_p nparam[+]
 #> 
 module_parameters(qa, model = "gpt-6-luna", include = knobs)
 #> Collection of 1 parameters for tuning

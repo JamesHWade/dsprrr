@@ -96,7 +96,7 @@ extensions$gepa or extensions$better_together)."><meta property="og:image" conte
 <div class="row">
   <main id="main" class="col-md-9"><div class="page-header">
       <img src="../logo.svg" class="logo" alt=""><h1>Inspect what an optimizer did</h1>
-      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/v0.1.0/R/optimization-result.R" class="external-link"><code>R/optimization-result.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/main/R/optimization-result.R" class="external-link"><code>R/optimization-result.R</code></a></small>
       <div class="d-none name"><code>optimization_result.Rd</code></div>
     </div>
 
@@ -174,11 +174,12 @@ short summary and returns <code>x</code> invisibly.</p>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">result</span> <span class="op">&lt;-</span> <span class="fu">optimization_result</span><span class="op">(</span><span class="va">compiled</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">result</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;dsprrr_optimization_result&gt;</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Optimizer: LabeledFewShot</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Status: completed</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Trials: 0</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Stopped: completed</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> ── Optimization Result </span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">Optimizer</span>: LabeledFewShot</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">Status</span>: completed</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">Trials</span>: 0</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">Stopped</span>: completed</span>
 <span class="r-in"><span><span class="va">result</span><span class="op">$</span><span class="va">best_params</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $k</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 2</span>

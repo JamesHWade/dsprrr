@@ -131,7 +131,7 @@
       <img src="../logo.svg" class="logo" alt=""><h1>Flex: optimize a whole program</h1>
             
       
-      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/v0.1.0/vignettes/articles/flex-optimization.Rmd" class="external-link"><code>vignettes/articles/flex-optimization.Rmd</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/main/vignettes/articles/flex-optimization.Rmd" class="external-link"><code>vignettes/articles/flex-optimization.Rmd</code></a></small>
       <div class="d-none name"><code>flex-optimization.Rmd</code></div>
     </div>
 
@@ -390,12 +390,13 @@ source<a class="anchor" aria-label="anchor" href="#compile-with-gepa-and-inspect
 <span></span>
 <span><span class="va">compile_result</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/optimization_result.html">optimization_result</a></span><span class="op">(</span><span class="va">optimized</span><span class="op">)</span></span>
 <span><span class="va">compile_result</span></span>
-<span><span class="co">#&gt; &lt;dsprrr_optimization_result&gt;</span></span>
-<span><span class="co">#&gt; Optimizer: GEPA</span></span>
-<span><span class="co">#&gt; Status: completed</span></span>
-<span><span class="co">#&gt; Best score: 0.75</span></span>
-<span><span class="co">#&gt; Trials: 2</span></span>
-<span><span class="co">#&gt; Stopped: completed</span></span></code></pre></div>
+<span><span class="co">#&gt; </span></span>
+<span><span class="co">#&gt; ── Optimization Result</span></span>
+<span><span class="co">#&gt; <span style="color: #00BB00;">Optimizer</span>: GEPA</span></span>
+<span><span class="co">#&gt; <span style="color: #00BB00;">Status</span>: completed</span></span>
+<span><span class="co">#&gt; <span style="color: #00BB00;">Best score</span>: 0.75</span></span>
+<span><span class="co">#&gt; <span style="color: #00BB00;">Trials</span>: 2</span></span>
+<span><span class="co">#&gt; <span style="color: #00BB00;">Stopped</span>: completed</span></span></code></pre></div>
 <p>The source GEPA selected is stored directly on the compiled
 module—always inspect it before deploying:</p>
 <div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">

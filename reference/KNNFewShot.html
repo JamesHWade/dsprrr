@@ -92,7 +92,7 @@ nearest rows. LabeledFewShot(), by contrast, attaches one fixed set."><meta prop
 <div class="row">
   <main id="main" class="col-md-9"><div class="page-header">
       <img src="../logo.svg" class="logo" alt=""><h1>KNN few-shot: choose demonstrations by similarity at run time</h1>
-      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/v0.1.0/R/teleprompter-knn.R" class="external-link"><code>R/teleprompter-knn.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/main/R/teleprompter-knn.R" class="external-link"><code>R/teleprompter-knn.R</code></a></small>
       <div class="d-none name"><code>KNNFewShot.Rd</code></div>
     </div>
 
@@ -205,15 +205,11 @@ an automatically detected label column, as in <code><a href="LabeledFewShot.html
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">tp</span> <span class="op">&lt;-</span> <span class="fu">KNNFewShot</span><span class="op">(</span>k <span class="op">=</span> <span class="fl">2L</span>, vectorizer <span class="op">=</span> <span class="va">letter_counts</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">tp</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;dsprrr::KNNFewShot&gt;</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  @ metric          : NULL</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  @ metric_threshold: NULL</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  @ max_errors      : int 5</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  @ k               : int 2</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  @ vectorizer      : function (texts)  </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  @ input_text      : NULL</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  @ cache_embeddings: logi TRUE</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  @ merge_demos     : logi FALSE</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> ── KNNFewShot Teleprompter </span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">k</span>: 2</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">cache_embeddings</span>: TRUE</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">merge_demos</span>: FALSE</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">qa</span> <span class="op">&lt;-</span> <span class="fu"><a href="module.html">module</a></span><span class="op">(</span><span class="fu"><a href="signature.html">signature</a></span><span class="op">(</span><span class="st">"question -&gt; answer"</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">trainset</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span></span>

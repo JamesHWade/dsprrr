@@ -9,8 +9,15 @@ when tuning a reasoning model.
 ## Usage
 
 ``` r
-reasoning_effort()
+reasoning_effort(values = c("low", "medium", "high"))
 ```
+
+## Arguments
+
+- values:
+
+  Character vector of allowed effort levels (default
+  `c("low", "medium", "high")`).
 
 ## Value
 

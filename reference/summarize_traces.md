@@ -56,7 +56,7 @@ summarize_traces(shout)
 #> • 1 request
 #> • 0 total tokens
 #> • Input/Output ratio: NA
-#> • Total cost: $NA
+#> • Total cost: unknown
 #> 
 #> ── Performance 
 #> • Average latency: 0ms

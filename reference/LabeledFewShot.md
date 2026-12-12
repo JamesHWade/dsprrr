@@ -101,13 +101,11 @@ trainset <- data.frame(
 
 tp <- LabeledFewShot(k = 2L)
 tp
-#> <dsprrr::LabeledFewShot>
-#>  @ metric          : NULL
-#>  @ metric_threshold: NULL
-#>  @ max_errors      : int 5
-#>  @ k               : int 2
-#>  @ sample          : logi TRUE
-#>  @ seed            : int 123
+#> 
+#> ── LabeledFewShot Teleprompter 
+#> k: 2
+#> sample: TRUE
+#> seed: 123
 
 # Compiling makes no model calls and leaves `classifier` unchanged
 compiled <- compile(classifier, tp, trainset)

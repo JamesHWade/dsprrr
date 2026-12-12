@@ -54,10 +54,9 @@ and
 [`react()`](https://jameshwade.github.io/dsprrr/reference/react.md),
 [`rlm_module()`](https://jameshwade.github.io/dsprrr/reference/rlm_module.md)
 and [`flex()`](https://jameshwade.github.io/dsprrr/reference/flex.md)
-modules add their calls to it; calls made inside wrappers and pipelines,
-and by
-[`run_async()`](https://jameshwade.github.io/dsprrr/reference/run_async.md)
-or
+modules (including via
+[`run_async()`](https://jameshwade.github.io/dsprrr/reference/run_async.md))
+add their calls to it; calls made inside wrappers and pipelines, and by
 [`run_stream()`](https://jameshwade.github.io/dsprrr/reference/run_stream.md),
 are not recorded.
 [`clear_prompt_history()`](https://jameshwade.github.io/dsprrr/reference/clear_prompt_history.md)

@@ -113,15 +113,11 @@ letter_counts <- function(texts) {
 
 tp <- KNNFewShot(k = 2L, vectorizer = letter_counts)
 tp
-#> <dsprrr::KNNFewShot>
-#>  @ metric          : NULL
-#>  @ metric_threshold: NULL
-#>  @ max_errors      : int 5
-#>  @ k               : int 2
-#>  @ vectorizer      : function (texts)  
-#>  @ input_text      : NULL
-#>  @ cache_embeddings: logi TRUE
-#>  @ merge_demos     : logi FALSE
+#> 
+#> ── KNNFewShot Teleprompter 
+#> k: 2
+#> cache_embeddings: TRUE
+#> merge_demos: FALSE
 
 qa <- module(signature("question -> answer"))
 trainset <- data.frame(

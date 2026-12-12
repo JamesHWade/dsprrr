@@ -45,7 +45,7 @@ with_reasoning(
 
 - ...:
 
-  Ignored.
+  Must be empty.
 
 ## Value
 

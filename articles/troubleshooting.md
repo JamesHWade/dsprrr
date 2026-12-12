@@ -210,20 +210,23 @@ The types are `str`, `int`, `float`, `bool`, `enum(...)` or
 reference](https://jameshwade.github.io/dsprrr/articles/cheatsheet.html#define-signatures)
 has the full grammar.
 
-### Instructions or bounds are ignored
+### Misspelled arguments or dropped bounds
 
 ``` r
 
-sig <- signature("question -> answer", instrctions = "Answer in one word.")
-sig@instructions
-#> [1] "Given the fields `question`, produce the fields `answer`."
+try(signature("question -> answer", instrctions = "Answer in one word."))
+#> Error in signature("question -> answer", instrctions = "Answer in one word.") : 
+#>   `...` must be empty.
+#> ✖ Problematic argument:
+#> • instrctions = "Answer in one word."
 ```
 
 [`signature()`](https://jameshwade.github.io/dsprrr/reference/signature.md)
-silently drops arguments it does not recognize, so the misspelled
-`instrctions` never reaches the prompt and the default instruction is
-used. Bounds are dropped the same way: `score: number[0, 100]` is an
-unbounded number, so check ranges in R or with
+rejects unrecognized arguments in `...` so misspelled parameter names
+like `instrctions` fail immediately instead of falling back to the
+default instruction. Numeric and string bounds are still dropped when
+parsing string notation (`score: number[0, 100]` becomes an unbounded
+number), so enforce ranges in R or with
 [`with_assertions()`](https://jameshwade.github.io/dsprrr/reference/with_assertions.md).
 
 ## Module errors
@@ -609,10 +612,10 @@ dir.create(shared_dir)
 Sys.chmod(shared_dir, mode = "0755") # readable by other accounts
 configure_cache(disk_path = shared_dir)
 try(run(qa, question = "What is the capital of France?", .llm = chat))
-#> Warning: ! Disk caching is unavailable at /tmp/Rtmpetbmve/shared-cache-b005684fbfa6
+#> Warning: ! Disk caching is unavailable at /tmp/RtmpCpItTm/shared-cache-b1816b8ce2e0
 #> ✖ an existing private cache directory must have mode exactly 0700, but it is
 #>   755; restrict it yourself, then retry: chmod 700
-#>   '/tmp/Rtmpetbmve/shared-cache-b005684fbfa6'
+#>   '/tmp/RtmpCpItTm/shared-cache-b1816b8ce2e0'
 #> ℹ Falling back to memory-only caching for this session.
 #> This warning is displayed once per session.
 #> Error in openai_key() : Can't find env var `OPENAI_API_KEY`.

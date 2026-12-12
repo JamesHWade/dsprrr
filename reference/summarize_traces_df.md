@@ -65,6 +65,8 @@ summary <- summarize_traces_df(traces)
 summary$total_tokens
 #> [1] 120
 summary$model_usage
-#>        model n_requests
+#> # A tibble: 1 × 2
+#>   model      n_requests
+#>   <chr>           <int>
 #> 1 gpt-6-luna          2
 ```

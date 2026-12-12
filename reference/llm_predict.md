@@ -101,4 +101,5 @@ llm_predict(signature = "text -> sentiment", temperature = parsnip::tune())
 #> 
 #> ── LLM Predict Model Specification 
 #> Mode: classification
+#> Tuned: temperature
 ```

@@ -45,8 +45,7 @@ signature(x = NULL, inputs = NULL, output_type = NULL, instructions = "", ...)
 
 - ...:
 
-  Ignored. Misspelled arguments are dropped without a warning, so check
-  the spelling of `instructions`.
+  Must be empty.
 
 ## Value
 

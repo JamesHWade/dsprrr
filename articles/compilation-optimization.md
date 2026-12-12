@@ -260,7 +260,8 @@ returns a uniform contract across every optimizer, including `status`,
 
 res <- optimization_result(optimized_grid)
 res
-#> <dsprrr_optimization_result>
+#> 
+#> ── Optimization Result
 #> Optimizer: GridSearchTeleprompter
 #> Status: completed
 #> Best score: 1
@@ -329,7 +330,7 @@ restored
 #> Classify customer emails by category and priority.
 #> 
 #> ── Demos
-#> 3 demonstration(s) loaded
+#> 3 demonstrations loaded
 #> 
 #> ── Compilation Status
 #> ✔ Compiled

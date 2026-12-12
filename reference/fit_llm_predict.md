@@ -79,13 +79,10 @@ fit_llm_predict(
 #> ── Signature ──
 #> 
 #> ── Inputs 
-#> • text: "string" - Input: text
+#> • text: "string"
 #> 
 #> ── Output 
-#> Type: "object(output: enum(positive, negative))"
-#> 
-#> ── Instructions 
-#> Given the fields `text`, produce the fields `output`.
+#> Type: "object(output: enum(negative, positive))"
 
 if (FALSE) { # \dontrun{
 set_default_chat(ellmer::chat_openai(model = "gpt-6-luna"))

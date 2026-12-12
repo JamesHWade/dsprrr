@@ -1,13 +1,12 @@
-# Per-trial rows from a grid search
+# Per-trial metrics from a grid search
 
 `module_metrics()` returns one row per grid-search trial recorded on a
 module by
 [`optimize_grid()`](https://jameshwade.github.io/dsprrr/reference/optimize_grid.md)
 (or
-[`GridSearchTeleprompter()`](https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.md)).
-Like
-[`module_trials()`](https://jameshwade.github.io/dsprrr/reference/module_trials.md),
-it reads only `module$state$trials`.
+[`GridSearchTeleprompter()`](https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.md)),
+summarizing per-example scores and optionally computing yardstick
+metrics on each trial's predictions.
 
 ## Usage
 
@@ -23,13 +22,17 @@ module_metrics(module, metrics = NULL, truth = NULL, estimate = NULL, ...)
 
 - metrics:
 
-  Optional yardstick metric or metric set. Currently never computed; see
-  Details.
+  Optional yardstick metric function, list of yardstick metric
+  functions, or
+  [`yardstick::metric_set()`](https://yardstick.tidymodels.org/reference/metric_set.html).
 
 - truth, estimate:
 
-  Column names for the yardstick metrics. Required when `metrics` is
-  supplied.
+  Column names (as strings or bare symbols) for the yardstick metrics.
+  Required when `metrics` is supplied. If `estimate` is not a column in
+  the evaluation data frame, predictions are extracted from
+  `evaluation$predictions` (looking up a matching output field name when
+  predictions are named lists).
 
 - ...:
 
@@ -44,14 +47,12 @@ parameters), `scores` and `yardstick`.
 
 ## Details
 
-The per-example evaluation results are not kept with the trials, so
-`median_score`, `std_dev`, `n_evaluated` and `n_errors` are `NA`,
-`scores` is empty, and the yardstick metrics requested with `metrics`
-are not computed: the `yardstick` column is always `NULL`. Use
-[`module_trials()`](https://jameshwade.github.io/dsprrr/reference/module_trials.md)
-or
-[`top_trials()`](https://jameshwade.github.io/dsprrr/reference/top_trials.md)
-for trial scores.
+In-session grid-search runs store per-example evaluation results in
+`module$state$optimization_history`, allowing `module_metrics()` to
+compute `median_score`, `std_dev`, `n_evaluated`, `n_errors`, `scores`,
+and `yardstick` metrics for each trial. Programs restored from disk
+artifacts do not retain per-example evaluation objects, so those columns
+fall back to `NA`, empty numeric vectors, or `NULL`.
 
 ## See also
 

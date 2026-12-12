@@ -82,7 +82,7 @@ run(shout, text = "hello")
 #> [1] "HELLO"
 #> 
 pin_trace(board, "shout-traces", shout, include_outputs = TRUE)
-#> Creating new version '20261211T235451Z-2dc2e'
+#> Creating new version '20261212T000438Z-a074d'
 #> Writing to pin 'shout-traces'
 #> ✔ Pinned 1 trace: "shout-traces"
 #> ℹ Total tokens: 0
@@ -94,7 +94,7 @@ pins::pin_read(board, "shout-traces")$summary
 #> • 1 request
 #> • 0 total tokens
 #> • Input/Output ratio: NA
-#> • Total cost: $NA
+#> • Total cost: unknown
 #> 
 #> ── Performance 
 #> • Average latency: 0ms

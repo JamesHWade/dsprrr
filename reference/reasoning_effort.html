@@ -92,7 +92,7 @@ model."><meta property="og:image" content="https://jameshwade.github.io/dsprrr/l
 <div class="row">
   <main id="main" class="col-md-9"><div class="page-header">
       <img src="../logo.svg" class="logo" alt=""><h1>Reasoning effort parameter for dials</h1>
-      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/v0.1.0/R/parsnip.R" class="external-link"><code>R/parsnip.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/main/R/parsnip.R" class="external-link"><code>R/parsnip.R</code></a></small>
       <div class="d-none name"><code>reasoning_effort.Rd</code></div>
     </div>
 
@@ -105,9 +105,18 @@ model.</p>
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">reasoning_effort</span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">reasoning_effort</span><span class="op">(</span>values <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"low"</span>, <span class="st">"medium"</span>, <span class="st">"high"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
     </div>
 
+    <div class="section level2">
+    <h2 id="arguments">Arguments<a class="anchor" aria-label="anchor" href="#arguments"></a></h2>
+
+
+<dl><dt id="arg-values">values<a class="anchor" aria-label="anchor" href="#arg-values"></a></dt>
+<dd><p>Character vector of allowed effort levels (default
+<code>c("low", "medium", "high")</code>).</p></dd>
+
+</dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A dials qualitative parameter.</p>

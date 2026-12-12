@@ -30,8 +30,8 @@ as_vitals_cost(x, source = "solver", ...)
     or an
     [`evaluate()`](https://jameshwade.github.io/dsprrr/reference/evaluate.md)
     result (a single row with the total price, and model and token
-    counts unknown). This currently fails when the total cost is
-    unknown, for example for a model without price data.
+    counts unknown). When the total cost is `NA`, `price` is formatted
+    as `"$0.00"`.
 
 - source:
 

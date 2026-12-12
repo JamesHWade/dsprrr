@@ -93,7 +93,7 @@ module_parameters(mod, include = c("temperature", "top_p"))
 #> 
 #>   identifier        type    object
 #>  temperature temperature nparam[+]
-#>        top_p       top_p dparam[+]
+#>        top_p       top_p nparam[+]
 #> 
 
 # Reasoning models tune reasoning_effort instead of temperature

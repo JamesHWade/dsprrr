@@ -89,7 +89,8 @@ compiled <- compile(classifier, LabeledFewShot(k = 2L), trainset)
 
 result <- optimization_result(compiled)
 result
-#> <dsprrr_optimization_result>
+#> 
+#> ── Optimization Result 
 #> Optimizer: LabeledFewShot
 #> Status: completed
 #> Trials: 0

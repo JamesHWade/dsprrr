@@ -140,7 +140,7 @@ classifier
 #> {text}
 #> 
 #> ── Demos 
-#> 1 demonstration(s) loaded
+#> 1 demonstration loaded
 
 if (FALSE) { # \dontrun{
 run(

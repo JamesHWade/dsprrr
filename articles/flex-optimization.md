@@ -249,7 +249,8 @@ optimized <- compile(
 
 compile_result <- optimization_result(optimized)
 compile_result
-#> <dsprrr_optimization_result>
+#> 
+#> ── Optimization Result
 #> Optimizer: GEPA
 #> Status: completed
 #> Best score: 0.75

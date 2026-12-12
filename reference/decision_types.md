@@ -94,11 +94,14 @@ Other decisions:
 
 ``` r
 decision_bool(threshold = 0.7, criteria = c(true = "Service blocked"))
-#> <dsprrr_decision_spec> bool decision
+#> 
+#> ── Decision Specification (bool) 
 #> threshold: 0.7
 decision_score(criteria = c("Cosmetic", "Degraded", "Outage"))
-#> <dsprrr_decision_spec> score decision
+#> 
+#> ── Decision Specification (score) 
 decision_choice(weights = c(other = 0.5))
-#> <dsprrr_decision_spec> choice decision
+#> 
+#> ── Decision Specification (choice) 
 #> weights: other = 0.5
 ```

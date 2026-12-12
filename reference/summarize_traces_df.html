@@ -92,7 +92,7 @@ vitals with as_dsprrr_traces()."><meta property="og:image" content="https://jame
 <div class="row">
   <main id="main" class="col-md-9"><div class="page-header">
       <img src="../logo.svg" class="logo" alt=""><h1>Summarize a traces data frame</h1>
-      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/v0.1.0/R/vitals.R" class="external-link"><code>R/vitals.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/JamesHWade/dsprrr/blob/main/R/vitals.R" class="external-link"><code>R/vitals.R</code></a></small>
       <div class="d-none name"><code>summarize_traces_df.Rd</code></div>
     </div>
 
@@ -161,8 +161,10 @@ data frame of requests per model).</p>
 <span class="r-in"><span><span class="va">summary</span><span class="op">$</span><span class="va">total_tokens</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 120</span>
 <span class="r-in"><span><span class="va">summary</span><span class="op">$</span><span class="va">model_usage</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>        model n_requests</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 1 gpt-6-luna          2</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 1 × 2</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   model      n_requests</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>           <span style="color: #949494; font-style: italic;">&lt;int&gt;</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> gpt-6-luna          2</span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

@@ -134,14 +134,11 @@ Other decisions:
 
 ``` r
 ReAnchor(metric = metric_exact_match(field = "match"), folds = 3L)
-#> <dsprrr::ReAnchor>
-#>  @ metric          : function (prediction, expected)  
-#>  .. - attr(*, "field")= chr "match"
-#>  @ metric_threshold: NULL
-#>  @ max_errors      : int 5
-#>  @ fields          : NULL
-#>  @ folds           : int 3
-#>  @ max_candidates  : int 40
+#> 
+#> ── ReAnchor Teleprompter 
+#> fields: all compatible
+#> folds: 3
+#> max_candidates: 40
 
 if (FALSE) { # \dontrun{
 sig <- signature(
