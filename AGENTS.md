@@ -1,8 +1,11 @@
 ## This package
 
 dsprrr is an R package. Use a feature branch, preserve existing edits, and
-keep each PR focused on one change. For a stack, target the preceding branch
-and review the diff against that branch. Leave merging to the maintainer.
+keep each PR focused on one change. Leave merging to the maintainer.
+
+Use GitHub Stacks for dependent PRs. Run `gh stack submit` for a new stack or
+`gh stack link` with existing PR numbers from bottom to top. Verify the order
+with `gh stack view` in a stack checkout and review each diff against its base.
 
 ### R style and tests
 
