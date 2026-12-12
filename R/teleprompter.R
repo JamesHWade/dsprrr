@@ -883,7 +883,9 @@ format_trainset_as_demos <- function(trainset, signature, output_col = NULL) {
         # Unwrap tibble list column if needed
         unwrap_list_column(val)
       },
-      "columns" = lapply(row[output_source$fields], unwrap_list_column),
+      "columns" = lapply(row[output_source$fields], function(column) {
+        if (is.list(column) && !is.data.frame(column)) column[[1L]] else column
+      }),
       "nested" = {
         col_value <- row[[output_source$column]]
         val <- unwrap_list_column(col_value)
