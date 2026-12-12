@@ -150,9 +150,16 @@ configure_cache <- function(
   )
 
   # Reset cache objects and degraded state to force re-creation with new config
+  invalidate_pending_cache_writes()
   reset_cache_env_state(reset_stats = FALSE)
 
   invisible(old_config)
+}
+
+# A targeted clear may reattach exactly the same cachem handle.
+invalidate_pending_cache_writes <- function() {
+  .dsprrr_env$cache_generation <- (.dsprrr_env$cache_generation %||% 0) + 1
+  invisible(NULL)
 }
 
 reset_cache_env_state <- function(reset_stats = FALSE) {
@@ -231,6 +238,7 @@ cache_recompose_active_tiers <- function() {
 #' }
 clear_cache <- function(which = c("all", "memory", "disk")) {
   which <- match.arg(which)
+  invalidate_pending_cache_writes()
 
   memory_cache <- .dsprrr_env$cache_memory
   disk_cache <- .dsprrr_env$cache_disk
@@ -652,6 +660,7 @@ cache_structured_lookup <- function(
     return(bypass("unavailable"))
   }
   disk_guard <- .dsprrr_env$cache_disk_guard
+  generation <- .dsprrr_env$cache_generation
   rollout_id <- scoped_rollout_id(rollout_id)
 
   fingerprint <- tryCatch(
@@ -747,6 +756,7 @@ cache_structured_lookup <- function(
     status = "miss",
     reason = "cache_miss",
     cache = cache,
+    generation = generation,
     disk_guard = disk_guard,
     key = key,
     before = before
@@ -755,7 +765,11 @@ cache_structured_lookup <- function(
 
 cache_structured_store <- function(lookup, llm, result) {
   # A pending request must not repopulate a cleared or reconfigured cache.
-  if (is.null(lookup$before) || !identical(lookup$cache, .dsprrr_env$cache)) {
+  if (
+    is.null(lookup$before) ||
+      !identical(lookup$generation, .dsprrr_env$cache_generation) ||
+      !identical(lookup$cache, .dsprrr_env$cache)
+  ) {
     return(result)
   }
   disk_guard <- lookup$disk_guard

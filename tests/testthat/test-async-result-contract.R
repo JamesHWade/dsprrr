@@ -325,11 +325,15 @@ test_that("pending async requests respect cache resets", {
     run_async(solver, image = "a sketch", .llm = backend$chat())
   }
 
-  pending <- predict_async()
-  clear_cache()
-  expect_null(async_contract_settle(pending)$error)
-  expect_null(async_contract_settle(predict_async())$error)
-  expect_length(backend$requests, 2L)
+  for (tier in c("all", "memory")) {
+    clear_cache()
+    n <- length(backend$requests)
+    pending <- predict_async()
+    clear_cache(tier)
+    expect_null(async_contract_settle(pending)$error)
+    expect_null(async_contract_settle(predict_async())$error)
+    expect_length(backend$requests, n + 2L)
+  }
 })
 
 test_that("failed async completion does not populate the response cache", {
