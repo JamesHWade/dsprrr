@@ -595,13 +595,15 @@ ensemble_expected_field <- function(module) {
   }
 }
 
-# A named list represents a single structured label, including when it
-# needs to be recycled across multiple questions in run().
+# A row can have several acceptable answers. Only member inputs can start
+# a batch. A named list is one structured label even within a batch.
 ensemble_batch_inputs <- function(module, inputs) {
   field <- ensemble_expected_field(module)
-  if (!is.null(field)) {
+  if (!is.null(field) && field %in% names(inputs)) {
     label <- inputs[[field]]
-    if (is.list(label) && !is.null(names(label))) {
+    member_inputs <- inputs[names(inputs) != field]
+    sizes <- vapply(member_inputs, batch_input_length, integer(1))
+    if (all(sizes == 1L) || (is.list(label) && !is.null(names(label)))) {
       inputs[[field]] <- list(label)
     }
   }
@@ -834,7 +836,9 @@ reduce_first <- function() {
 #' Use this reducer to study member outputs on labeled data. It selects the
 #' winner using the known answer, so its score overstates how well the ensemble
 #' would predict an unknown answer. In [run_dataset()], supply the expected
-#' values as a column, using a list column for structured values.
+#' values as a column, using a list column for structured values. In [run()],
+#' a single set of member inputs always takes one label, even if that label
+#' contains several acceptable answers.
 #'
 #' Calling the reducer on more than one output before an expected value is
 #' set is an error. A metric error gives a warning and leaves that output

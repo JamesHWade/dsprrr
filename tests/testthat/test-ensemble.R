@@ -239,6 +239,27 @@ test_that("run and run_dataset keep each metric label separate", {
   expect_equal(ens$forward(data[1, ])$output, data$expected[1])
 })
 
+test_that("an ensemble label cannot turn a single row into a batch", {
+  calls <- 0L
+  members <- lapply(c("a", "b"), function(answer) {
+    force(answer)
+    module_fn("question -> answer", function(question) {
+      calls <<- calls + 1L
+      answer
+    })
+  })
+  reducer <- reduce_best_by_metric(function(output, expected) {
+    as.numeric(output$answer %in% expected)
+  })
+  ens <- ensemble(members, reduce_fn = reducer, chat = new_test_chat())
+  for (label in list(c("b", "c"), list("b", "c"))) {
+    calls <- 0L
+    data <- tibble::tibble(question = "first", expected = list(label))
+    expect_equal(run_dataset(ens, data)$result, list(list(answer = "b")))
+    expect_equal(calls, 2L)
+  }
+})
+
 test_that("metric labels cannot overwrite member inputs or runtime arguments", {
   metric <- metric_exact_match(field = "answer")
   for (field in list("", NA_character_, c("a", "b"), ".cache", "module")) {

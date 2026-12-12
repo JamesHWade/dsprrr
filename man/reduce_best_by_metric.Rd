@@ -38,7 +38,9 @@ reducer calls or inputs without that field.
 Use this reducer to study member outputs on labeled data. It selects the
 winner using the known answer, so its score overstates how well the ensemble
 would predict an unknown answer. In \code{\link[=run_dataset]{run_dataset()}}, supply the expected
-values as a column, using a list column for structured values.
+values as a column, using a list column for structured values. In \code{\link[=run]{run()}},
+a single set of member inputs always takes one label, even if that label
+contains several acceptable answers.
 
 Calling the reducer on more than one output before an expected value is
 set is an error. A metric error gives a warning and leaves that output
