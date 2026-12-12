@@ -36,7 +36,8 @@ a flat data set.
 
 String and enum outputs, including a single string or enum field, are
 returned as plain text, which string scorers such as
-\code{vitals::detect_match()} can compare. Other outputs are returned as JSON,
+\code{vitals::detect_match()} can compare. A missing or zero-length prediction
+for a text field gives \code{NA_character_} for that row. Other outputs use JSON,
 together with per-row metadata. Rows run one after another unless
 \code{.concurrency} asks for more.
 }

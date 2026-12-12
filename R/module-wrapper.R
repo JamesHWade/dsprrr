@@ -37,7 +37,7 @@ wrapper_run_attempts <- function(
   generate_feedback = NULL,
   ...
 ) {
-  inputs <- normalize_forward_batch(batch)
+  inputs <- single_row_forward_inputs(batch, self)
 
   start_time <- Sys.time()
   attempts <- list()
@@ -121,8 +121,9 @@ wrapper_run_attempts <- function(
 
     score <- tryCatch(
       {
-        s <- self$reward_fn(prediction, inputs)
-        if (is.logical(s)) as.numeric(s) else s
+        normalize_metric_result(
+          self$reward_fn(prediction, inputs)
+        )$score
       },
       error = function(e) {
         cli::cli_warn(c(
@@ -332,7 +333,8 @@ BestOfNModule <- R6::R6Class(
     #' @description
     #' Execute the module N times and return best result
     #'
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs. Use
+    #'   [run_dataset()] for multiple rows.
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param rollout_id Optional id inherited from an enclosing wrapper. Taken
@@ -459,7 +461,8 @@ BestOfNModule <- R6::R6Class(
 #' @param reward_fn A function called as `reward_fn(prediction, inputs)`,
 #'   where `prediction` is the attempt's output (a named list) and `inputs`
 #'   are the inputs given to [run()]. It returns a score, usually between 0
-#'   and 1; logical values become 0 or 1. The default gives 1 to every
+#'   and 1. Logical values become 0 or 1. For a [metric_with_feedback()]
+#'   result, the wrapper uses its score. The default gives 1 to every
 #'   prediction, so with the default `threshold` the first attempt that
 #'   succeeds is returned and `N` only limits retries after errors.
 #'   [as_reward_fn()] turns a metric into a reward function.
@@ -470,6 +473,9 @@ BestOfNModule <- R6::R6Class(
 #'   to the wrapped module's chat) or `config`.
 #'
 #' @details
+#' Direct calls to `$forward()` take a named list or a one-row data frame.
+#' Use [run_dataset()] for multiple rows.
+#'
 #' Each attempt uses its own partition of the response cache, so attempts
 #' get fresh responses even when caching is on. A failed attempt gives a
 #' warning and is skipped. If a reward function errors or returns `NA`, that
@@ -539,7 +545,8 @@ best_of_n <- function(
 #'
 #' @param metric A metric, such as `metric_exact_match()`. The metric
 #'   receives `prediction_field` of the prediction and the bare expected
-#'   value, so do not give it a `field` of its own.
+#'   value, so do not give it a `field` of its own. For a
+#'   [metric_with_feedback()] result, the reward is its score.
 #' @param expected_field Name of the input that holds the expected value.
 #' @param prediction_field Name of the prediction field to compare. With
 #'   `NULL`, the whole prediction is passed to the metric.
@@ -609,14 +616,7 @@ as_reward_fn <- function(
     }
 
     # Call metric
-    score <- metric(pred_value, expected)
-
-    # Convert logical to numeric
-    if (is.logical(score)) {
-      as.numeric(score)
-    } else {
-      score
-    }
+    normalize_metric_result(metric(pred_value, expected))$score
   }
 }
 
@@ -730,7 +730,8 @@ RefineModule <- R6::R6Class(
     #' @description
     #' Execute the module with iterative refinement
     #'
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs. Use
+    #'   [run_dataset()] for multiple rows.
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param rollout_id Optional id inherited from an enclosing wrapper. Taken
@@ -880,7 +881,9 @@ RefineModule <- R6::R6Class(
 #' @inheritParams best_of_n
 #' @param reward_fn A function called as `reward_fn(prediction, inputs)`,
 #'   returning a score, usually between 0 and 1. The default gives 1 to every
-#'   prediction, so pass a real reward function.
+#'   prediction, so pass a real reward function. For a [metric_with_feedback()]
+#'   result, the score determines selection and `feedback_template` still
+#'   supplies the retry message.
 #' @param feedback_template A glue template for the feedback. It can use
 #'   `{score}` (rounded to 3 digits), `{prediction}` (the output fields
 #'   written as `field: value`, separated by `; `) and any input field. The
@@ -889,6 +892,9 @@ RefineModule <- R6::R6Class(
 #' @param feedback_field Name of the input that carries the feedback.
 #'
 #' @details
+#' Direct calls to `$forward()` take a named list or a one-row data frame.
+#' Use [run_dataset()] for multiple rows.
+#'
 #' If the signature declares `feedback_field` or the prediction template
 #' includes its placeholder, the first attempt receives "No feedback yet."
 #' Callers do not need to supply the field. On retries, a prediction module

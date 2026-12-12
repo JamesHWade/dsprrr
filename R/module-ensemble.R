@@ -170,6 +170,14 @@ EnsembleModule <- R6::R6Class(
       self$modules <- modules
       self$reduce_fn <- reduce_fn %||% reduce_majority()
 
+      field <- ensemble_expected_field(self)
+      if (!is.null(field) && field %in% get_signature_input_names(sig)) {
+        cli::cli_abort(c(
+          "{.arg expected_field} conflicts with member input {.field {field}}",
+          "i" = "Choose a separate label column or set {.code expected_field = NULL}."
+        ))
+      }
+
       # Validate and store weights
       if (!is.null(weights)) {
         if (length(weights) != length(modules)) {
@@ -203,7 +211,19 @@ EnsembleModule <- R6::R6Class(
     #' @param ... Additional arguments passed to wrapped modules
     #' @return Tibble with output, chat, metadata columns
     forward = function(batch, .llm = NULL, trace = TRUE, ...) {
-      inputs <- normalize_forward_batch(batch)
+      field <- ensemble_expected_field(self)
+      has_expected <- !is.null(field) && field %in% names(batch)
+      member_inputs <- batch
+      if (has_expected) {
+        inputs <- single_row_forward_inputs(batch, self)
+        expected <- inputs[[field]]
+        if (is.data.frame(batch) && is.list(expected)) {
+          expected <- expected[[1L]]
+        }
+        member_inputs[[field]] <- NULL
+      } else {
+        inputs <- normalize_forward_batch(batch)
+      }
 
       start_time <- Sys.time()
       outputs <- list()
@@ -216,7 +236,12 @@ EnsembleModule <- R6::R6Class(
       for (i in seq_along(self$modules)) {
         result <- tryCatch(
           {
-            self$modules[[i]]$forward(batch, .llm = .llm, trace = FALSE, ...)
+            self$modules[[i]]$forward(
+              member_inputs,
+              .llm = .llm,
+              trace = FALSE,
+              ...
+            )
           },
           error = function(e) {
             n_errors <<- n_errors + 1
@@ -252,7 +277,15 @@ EnsembleModule <- R6::R6Class(
       # Apply reduce function
       combined_output <- tryCatch(
         {
-          self$reduce_fn(outputs, weights = successful_weights)
+          if (has_expected) {
+            self$reduce_fn(
+              outputs,
+              weights = successful_weights,
+              expected = expected
+            )
+          } else {
+            self$reduce_fn(outputs, weights = successful_weights)
+          }
         },
         error = function(e) {
           cli::cli_abort(c(
@@ -434,7 +467,10 @@ EnsembleModule <- R6::R6Class(
 #' chat return identical cached responses when caching is on, so the members
 #' should differ (demos, instructions, model or temperature) for the vote to
 #' mean something. The returned module's `get_individual_outputs()` method
-#' lists each member's output from the last run.
+#' lists each member's output from the last run. A
+#' [reduce_best_by_metric()] reducer can read a labelled input field (and
+#' removes that field before calling members), so labels are not included in
+#' member prompts.
 #'
 #' @return A module (an R6 object of class `EnsembleModule`).
 #'
@@ -549,9 +585,83 @@ get_signature_input_names <- function(sig) {
   )
 }
 
+# A label belongs to the reducer and is never part of a member signature.
+ensemble_expected_field <- function(module) {
+  if (
+    inherits(module, "EnsembleModule") &&
+      inherits(module$reduce_fn, "metric_reducer")
+  ) {
+    attr(module$reduce_fn, "expected_field", exact = TRUE)
+  }
+}
+
+# A row can have several acceptable answers. Only member inputs can start
+# a batch. A named list is one structured label even within a batch.
+ensemble_batch_inputs <- function(module, inputs) {
+  field <- ensemble_expected_field(module)
+  if (!is.null(field) && field %in% names(inputs)) {
+    label <- inputs[[field]]
+    member_inputs <- inputs[names(inputs) != field]
+    sizes <- vapply(member_inputs, batch_input_length, integer(1))
+    if (all(sizes == 1L) || (is.list(label) && !is.null(names(label)))) {
+      inputs[[field]] <- list(label)
+    }
+  }
+  inputs
+}
+
 # ============================================================================
 # Reducer Functions
 # ============================================================================
+
+#' Extract and validate values used by a voting reducer
+#' @noRd
+prepare_ensemble_votes <- function(outputs, field, weights) {
+  values <- vapply(
+    outputs,
+    function(output) {
+      value <- if (is.list(output)) {
+        if (is.null(field) && length(output) > 0L) {
+          output[[1L]]
+        } else if (!is.null(field)) {
+          output[[field]]
+        }
+      } else {
+        output
+      }
+
+      if (is.null(value) || length(value) != 1L || is.na(value)) {
+        return(NA_character_)
+      }
+      as.character(value)
+    },
+    character(1)
+  )
+
+  indices <- which(!is.na(values))
+  if (length(indices) < length(values)) {
+    n_missing <- length(values) - length(indices)
+    cli::cli_warn(
+      "Ignoring {n_missing} ensemble vote{?s} with an NA or missing value"
+    )
+  }
+  if (length(indices) == 0L) {
+    cli::cli_abort("All ensemble votes are missing")
+  }
+
+  if (!is.null(weights)) {
+    if (length(weights) != length(outputs)) {
+      cli::cli_abort("weights must have one value for each output")
+    }
+    weights <- as.numeric(weights)[indices]
+  }
+
+  list(
+    values = values[indices],
+    outputs = outputs[indices],
+    weights = weights
+  )
+}
 
 #' Pick the most common ensemble output
 #'
@@ -566,7 +676,9 @@ get_signature_input_names <- function(sig) {
 #' @details
 #' Values are compared as strings. If the ensemble has `weights`, each vote
 #' counts with its module's weight. The reducer returns the whole output of
-#' the first module that gave the winning value.
+#' the first module that gave the winning value. Missing or `NA` votes are
+#' dropped with a warning. An ensemble with no remaining votes errors. Ties
+#' use the selected `tie_breaker` after missing votes are removed.
 #'
 #' @return A function `function(outputs, weights = NULL)` for the `reduce_fn`
 #'   argument of [ensemble()].
@@ -588,32 +700,11 @@ reduce_majority <- function(field = NULL, tie_breaker = "first") {
       cli::cli_abort("Cannot reduce empty list of outputs")
     }
 
-    if (length(outputs) == 1) {
-      return(outputs[[1]])
-    }
+    votes <- prepare_ensemble_votes(outputs, field, weights)
+    values <- votes$values
+    weights <- votes$weights
 
-    # Extract values to vote on
-    values <- vapply(
-      outputs,
-      function(o) {
-        if (is.list(o) && !is.null(names(o))) {
-          # Structured output - use specified field or first field
-          if (!is.null(field)) {
-            as.character(o[[field]] %||% NA_character_)
-          } else {
-            as.character(o[[1]] %||% NA_character_)
-          }
-        } else {
-          as.character(o)
-        }
-      },
-      character(1)
-    )
-
-    # Apply weights if provided (round to get vote counts)
     if (!is.null(weights)) {
-      # Repeat values according to weights (normalized to sum to n)
-      weights <- weights / sum(weights) * length(weights)
       vote_counts <- tapply(weights, values, sum)
     } else {
       vote_counts <- table(values)
@@ -637,7 +728,7 @@ reduce_majority <- function(field = NULL, tie_breaker = "first") {
 
     # Return the full output that has this winning value
     winner_idx <- which(values == winner)[1]
-    outputs[[winner_idx]]
+    votes$outputs[[winner_idx]]
   }
 }
 
@@ -652,8 +743,9 @@ reduce_majority <- function(field = NULL, tie_breaker = "first") {
 #'
 #' @details
 #' Values are compared as strings. Ties go to the value that sorts first
-#' alphabetically. The reducer returns the whole output of the first module
-#' that gave the winning value.
+#' alphabetically. Missing or `NA` votes are dropped with a warning. An
+#' ensemble with no remaining votes errors. The reducer returns the whole
+#' output of the first module that gave the winning value.
 #'
 #' @inherit reduce_majority return
 #'
@@ -680,26 +772,9 @@ reduce_weighted_vote <- function(field = NULL) {
       weights <- rep(1, length(outputs))
     }
 
-    if (length(outputs) == 1) {
-      return(outputs[[1]])
-    }
-
-    # Extract values to vote on
-    values <- vapply(
-      outputs,
-      function(o) {
-        if (is.list(o) && !is.null(names(o))) {
-          if (!is.null(field)) {
-            as.character(o[[field]] %||% NA_character_)
-          } else {
-            as.character(o[[1]] %||% NA_character_)
-          }
-        } else {
-          as.character(o)
-        }
-      },
-      character(1)
-    )
+    votes <- prepare_ensemble_votes(outputs, field, weights)
+    values <- votes$values
+    weights <- votes$weights
 
     # Calculate weighted votes
     vote_totals <- tapply(weights, values, sum)
@@ -707,7 +782,7 @@ reduce_weighted_vote <- function(field = NULL) {
     # Return output with highest weighted vote
     winner <- names(which.max(vote_totals))
     winner_idx <- which(values == winner)[1]
-    outputs[[winner_idx]]
+    votes$outputs[[winner_idx]]
   }
 }
 
@@ -742,29 +817,51 @@ reduce_first <- function() {
 #' @description
 #' `reduce_best_by_metric()` makes a reducer for [ensemble()] that scores
 #' every output with `metric` against an expected value and returns the best
-#' one. The expected value is not part of the inputs: set it with
-#' `attr(reducer, "set_expected")(value)` before each [run()], which makes
-#' this reducer useful when you know the answer, for example while studying
-#' how ensemble members differ on labelled data.
+#' one. When used in an ensemble, the expected value is read from
+#' `expected_field` on each input row and is not passed to member modules. The
+#' `attr(reducer, "set_expected")(value)` setter remains available for direct
+#' reducer calls or inputs without that field.
 #'
 #' @param metric A metric called as `metric(output, expected)`, such as
 #'   `metric_f1(field = "answer")`. With a built-in metric and a `field`, set
 #'   the expected value as a list containing that field.
 #' @param maximize If `TRUE` (the default), return the highest-scoring output;
 #'   if `FALSE`, the lowest.
+#' @param expected_field Name of the input field containing the expected value.
+#'   Defaults to `"expected"`. Choose a name distinct from the member inputs
+#'   and runtime arguments (`module` and names starting with a dot). Set to
+#'   `NULL` to use only the setter fallback.
 #'
 #' @details
+#' Use this reducer to study member outputs on labeled data. It selects the
+#' winner using the known answer, so its score overstates how well the ensemble
+#' would predict an unknown answer. In [run_dataset()], supply the expected
+#' values as a column, using a list column for structured values. In [run()],
+#' a single set of member inputs always takes one label, even if that label
+#' contains several acceptable answers.
+#'
 #' Calling the reducer on more than one output before an expected value is
 #' set is an error. A metric error gives a warning and leaves that output
-#' out; if no output can be scored, the reducer errors.
+#' out. If no output can be scored, the reducer errors.
 #'
-#' @return A function `function(outputs, weights = NULL)` for the `reduce_fn`
-#'   argument of [ensemble()], with a `"set_expected"` attribute that stores
-#'   the expected value for later calls.
+#' @return A function `function(outputs, weights = NULL, expected = ...)` for
+#'   the `reduce_fn` argument of [ensemble()], with `"expected_field"` and
+#'   `"set_expected"` attributes. The former lets [ensemble()] supply the
+#'   expected value for each input row. The latter stores a fallback value for
+#'   direct calls.
 #'
 #' @export
 #' @family composition
 #' @examples
+#' candidates <- list(
+#'   module_fn("question -> answer", function(question) "Paris"),
+#'   module_fn("question -> answer", function(question) "London")
+#' )
+#' model <- ensemble(candidates, reduce_fn = reduce_best_by_metric(
+#'   metric_exact_match(field = "answer")
+#' ))
+#' run(model, question = "Capital of England?", expected = list(answer = "London"))
+#'
 #' pick <- reduce_best_by_metric(metric_f1(field = "answer"))
 #' attr(pick, "set_expected")(list(answer = "the capital is Paris"))
 #' pick(list(
@@ -773,17 +870,32 @@ reduce_first <- function() {
 #' ))
 reduce_best_by_metric <- function(
   metric,
-  maximize = TRUE
+  maximize = TRUE,
+  expected_field = "expected"
 ) {
   if (!is.function(metric)) {
     cli::cli_abort("metric must be a function")
+  }
+  if (!is.null(expected_field)) {
+    if (!rlang::is_string(expected_field) || !nzchar(expected_field)) {
+      cli::cli_abort("{.arg expected_field} must be a non-empty string or NULL")
+    }
+    if (expected_field == "module" || startsWith(expected_field, ".")) {
+      cli::cli_abort(
+        "{.arg expected_field} cannot be {.code module} or start with a dot"
+      )
+    }
   }
 
   # Use an environment to store the expected value
   state <- new.env(parent = emptyenv())
   state$expected_value <- NULL
 
-  reducer <- function(outputs, weights = NULL) {
+  reducer <- function(
+    outputs,
+    weights = NULL,
+    expected = state$expected_value
+  ) {
     if (length(outputs) == 0) {
       cli::cli_abort("Cannot reduce empty list of outputs")
     }
@@ -792,10 +904,10 @@ reduce_best_by_metric <- function(
       return(outputs[[1]])
     }
 
-    if (is.null(state$expected_value)) {
+    if (is.null(expected)) {
       cli::cli_abort(c(
         "No expected value set for reduce_best_by_metric",
-        "i" = "This reducer requires an expected value to score outputs",
+        "i" = "Pass the label in the configured input field or supply {.arg expected} directly.",
         "i" = "Set expected value via {.code attr(reducer, 'set_expected')(value)} before calling",
         "i" = "If you don't have expected values, use {.fn reduce_majority} or {.fn reduce_first} instead"
       ))
@@ -808,7 +920,7 @@ reduce_best_by_metric <- function(
       function(i) {
         tryCatch(
           {
-            as.numeric(metric(outputs[[i]], state$expected_value))
+            normalize_metric_result(metric(outputs[[i]], expected))$score
           },
           error = function(e) {
             n_scoring_errors <<- n_scoring_errors + 1
@@ -827,7 +939,7 @@ reduce_best_by_metric <- function(
     best_fn <- if (maximize) which.max else which.min
     best_idx <- best_fn(scores)
 
-    if (is.na(best_idx) || length(best_idx) == 0) {
+    if (length(best_idx) == 0L || is.na(best_idx)) {
       cli::cli_abort(c(
         "All metric scores are NA in reduce_best_by_metric",
         "x" = "The metric function failed to score any of the {length(outputs)} output{?s}",
@@ -844,6 +956,7 @@ reduce_best_by_metric <- function(
   attr(reducer, "set_expected") <- function(value) {
     state$expected_value <- value
   }
+  attr(reducer, "expected_field") <- expected_field
 
   class(reducer) <- c("metric_reducer", "function")
   reducer

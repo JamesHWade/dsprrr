@@ -20,8 +20,9 @@ largest total. Without weights, every vote counts 1.
 }
 \details{
 Values are compared as strings. Ties go to the value that sorts first
-alphabetically. The reducer returns the whole output of the first module
-that gave the winning value.
+alphabetically. Missing or \code{NA} votes are dropped with a warning. An
+ensemble with no remaining votes errors. The reducer returns the whole
+output of the first module that gave the winning value.
 }
 \examples{
 vote <- reduce_weighted_vote(field = "sentiment")

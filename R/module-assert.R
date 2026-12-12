@@ -127,7 +127,8 @@ AssertModule <- R6::R6Class(
     #' @description
     #' Execute the module with assertion validation and backtracking
     #'
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs. Use
+    #'   [run_dataset()] for multiple rows.
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param rollout_id Optional id inherited from an enclosing wrapper. Taken
@@ -141,7 +142,7 @@ AssertModule <- R6::R6Class(
       rollout_id = NULL,
       ...
     ) {
-      inputs <- normalize_forward_batch(batch)
+      inputs <- single_row_forward_inputs(batch, self)
 
       start_time <- Sys.time()
       attempts <- list()
@@ -493,6 +494,9 @@ AssertModule <- R6::R6Class(
 #'   the wrapped module's chat) or `config`.
 #'
 #' @details
+#' Direct calls to `$forward()` take a named list or a one-row data frame.
+#' Use [run_dataset()] for multiple rows.
+#'
 #' On a retry, the feedback is passed to the wrapped module as an extra input
 #' named `assertion_feedback`. A prediction module appends the feedback as a
 #' labeled line unless its template already uses the field. If the signature

@@ -115,6 +115,26 @@ test_that("PipelineModule deepcopy creates independent step modules", {
   expect_length(p2$steps[[2]]@module$demos, 1)
 })
 
+test_that("root-only optimizers reject composites before evaluation", {
+  program <- make_qa_pipeline()
+  wrapped <- best_of_n(program$steps[[1]]@module, N = 2L)
+  for (optimizer in list(
+    SIMBA(metric = qa_metric()),
+    COPRO(metric = qa_metric())
+  )) {
+    error <- expect_error(
+      compile(program, optimizer, qa_trainset()),
+      class = "dsprrr_optimizer_composite_unsupported"
+    )
+    expect_match(conditionMessage(error), "BootstrapFewShot.*MIPROv2.*GEPA")
+    expect_error(
+      compile(wrapped, optimizer, qa_trainset()),
+      class = "dsprrr_optimizer_composite_unsupported"
+    )
+  }
+  expect_length(program$state$traces, 0L)
+})
+
 test_that("BootstrapFewShot compiles pipelines jointly with per-step demos", {
   p <- make_qa_pipeline()
   trainset <- qa_trainset()

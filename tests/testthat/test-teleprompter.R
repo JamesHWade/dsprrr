@@ -73,7 +73,17 @@ test_that("LabeledFewShot compile works", {
 
   # Compile with LabeledFewShot
   tp <- LabeledFewShot(k = 2L, seed = 42L)
+  withr::local_seed(101L)
+  rng_before <- .Random.seed
   optimized <- compile(mod, tp, trainset)
+  expect_identical(.Random.seed, rng_before)
+
+  optimized_again <- compile(mod, tp, trainset)
+  expect_identical(optimized_again$demos, optimized$demos)
+
+  # NA explicitly requests an unseeded draw.
+  unseeded <- compile(mod, LabeledFewShot(k = 2L, seed = NA_integer_), trainset)
+  expect_length(unseeded$demos, 2L)
 
   expect_true(inherits(optimized, "Module"))
   expect_length(optimized$demos, 2)
@@ -143,6 +153,7 @@ test_that("GridSearchTeleprompter can be created", {
   expect_equal(nrow(tp@variants), 2)
   expect_equal(tp@k, 2L)
   expect_equal(tp@eval_sample_size, 50L)
+  expect_null(tp@seed)
   expect_true(tp@verbose)
 
   # Custom parameters
@@ -151,10 +162,12 @@ test_that("GridSearchTeleprompter can be created", {
     metric = metric_f1(),
     k = 3L,
     eval_sample_size = 100L,
+    seed = 42L,
     verbose = FALSE
   )
   expect_equal(tp_custom@k, 3L)
   expect_equal(tp_custom@eval_sample_size, 100L)
+  expect_equal(tp_custom@seed, 42L)
   expect_false(tp_custom@verbose)
 })
 
@@ -181,6 +194,13 @@ test_that("GridSearchTeleprompter validates variants", {
     GridSearchTeleprompter(variants = list(id = "v1")),
     "must be S3<data.frame>"
   )
+
+  for (bad_seed in list(1.5, NA_real_, Inf, c(1L, 2L))) {
+    expect_error(
+      GridSearchTeleprompter(seed = bad_seed),
+      "seed must be a whole number or NULL"
+    )
+  }
 })
 
 test_that("GridSearchTeleprompter delegates to optimize_grid", {
@@ -280,6 +300,47 @@ test_that("GridSearchTeleprompter delegates to optimize_grid", {
   expect_equal(nrow(optimized$state$trials), nrow(variants))
   expect_named(optimized$config$all_scores, variants$id)
   expect_false(anyNA(optimized$config$all_scores))
+})
+
+test_that("GridSearchTeleprompter scopes its validation split seed", {
+  sig <- Signature(
+    inputs = list(input(name = "text", type = "string")),
+    output_type = ellmer::type_string(),
+    instructions = "Classify style"
+  )
+  mod <- module(signature = sig)
+  trainset <- tibble::tibble(
+    text = letters[1:10],
+    label = rep("a", 10)
+  )
+  variants <- tibble::tibble(id = "baseline", instructions = sig@instructions)
+  metric <- function(prediction, expected_row) 1
+  tp <- GridSearchTeleprompter(
+    variants = variants,
+    metric = metric,
+    k = 2L,
+    eval_sample_size = 2L,
+    seed = 42L,
+    verbose = FALSE
+  )
+  chat <- new_test_chat(chat_structured = function(...) list())
+
+  validation_indices <- withr::with_seed(42L, sample(nrow(trainset), 2L))
+  train_indices <- setdiff(seq_len(nrow(trainset)), validation_indices)
+
+  expected_demos <- withr::with_seed(1001L, sample(train_indices, 2L))
+  first <- withr::with_seed(1001L, compile(mod, tp, trainset, .llm = chat))
+  second <- withr::with_seed(2002L, compile(mod, tp, trainset, .llm = chat))
+
+  evaluation_data <- function(program) {
+    program$state$optimization_history[[1]]$evaluation[[1]]$data$text
+  }
+  expect_identical(evaluation_data(first), trainset$text[validation_indices])
+  expect_identical(evaluation_data(first), evaluation_data(second))
+  expect_identical(
+    vapply(first$demos, \(demo) demo$inputs$text, character(1)),
+    trainset$text[expected_demos]
+  )
 })
 
 test_that("Module state management methods work", {

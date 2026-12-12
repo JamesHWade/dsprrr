@@ -176,11 +176,12 @@ test_that("Module$run_async forwards structured format and decision evidence", {
 })
 
 
-test_that("async Chat receives normalized multimodal prompt parts", {
+local_async_media_backend <- function(.env = parent.frame()) {
   skip_if_not_installed("httr2")
   skip_if_not_installed("promises")
   skip_if_not_installed("later")
-  request_bodies <- list()
+  state <- new.env(parent = emptyenv())
+  state$requests <- list()
   response_body <- list(
     id = "async_media_response",
     object = "response",
@@ -209,22 +210,34 @@ test_that("async Chat receives normalized multimodal prompt parts", {
     service_tier = "default",
     metadata = list()
   )
-  withr::local_options(httr2_mock = function(req) {
-    request_bodies[[length(request_bodies) + 1L]] <<- req$body$data
-    httr2::response(
-      headers = list(`content-type` = "application/json"),
-      body = charToRaw(jsonlite::toJSON(
-        response_body,
-        auto_unbox = TRUE,
-        null = "null"
-      ))
-    )
-  })
-  chat <- suppressWarnings(ellmer::chat_openai(
-    api_key = "mock-async-key",
-    base_url = "http://127.0.0.1:9/v1",
-    model = "mock-async-model"
-  ))
+  withr::local_options(
+    httr2_mock = function(req) {
+      state$requests[[length(state$requests) + 1L]] <- req$body$data
+      httr2::response(
+        headers = list(`content-type` = "application/json"),
+        body = charToRaw(jsonlite::toJSON(
+          response_body,
+          auto_unbox = TRUE,
+          null = "null"
+        ))
+      )
+    },
+    .local_envir = .env
+  )
+  state$chat <- function() {
+    suppressWarnings(ellmer::chat_openai(
+      api_key = "mock-async-key",
+      base_url = "http://127.0.0.1:9/v1",
+      model = "mock-async-model"
+    ))
+  }
+  state
+}
+
+test_that("async Chat receives normalized multimodal prompt parts", {
+  local_reset_cache()
+  backend <- local_async_media_backend()
+  chat <- backend$chat()
   solver <- module(signature("image -> description"))
   image <- ellmer::ContentImageRemote("https://example.com/image.png")
 
@@ -238,8 +251,8 @@ test_that("async Chat receives normalized multimodal prompt parts", {
 
   expect_null(outcome$error)
   expect_identical(outcome$value$output, list(description = "an image"))
-  expect_length(request_bodies, 1L)
-  input <- request_bodies[[1L]]$input
+  expect_length(backend$requests, 1L)
+  input <- backend$requests[[1L]]$input
   expect_length(input, 2L)
   expect_identical(input[[1L]]$content[[1L]]$type, "input_text")
   expect_identical(input[[2L]]$content[[1L]]$type, "input_image")
@@ -262,6 +275,93 @@ test_that("async Chat receives normalized multimodal prompt parts", {
   )))
 })
 
+
+test_that("async predictions share the response cache and replay Chat turns", {
+  local_reset_cache()
+  backend <- local_async_media_backend()
+  solver <- module(signature("image -> description"))
+  image <- ellmer::ContentImageRemote("https://example.com/image.png")
+
+  predict_async <- function(.cache = NULL) {
+    pending <- solver$run_async(
+      image = image,
+      .llm = backend$chat(),
+      .cache = .cache,
+      .return_format = "structured",
+      .trace_context = list(request_id = "async-cache")
+    )
+    expect_s3_class(pending, "promise")
+    outcome <- async_contract_settle(pending)
+    expect_null(outcome$error)
+    outcome$value
+  }
+
+  first <- predict_async()
+  hit <- predict_async(TRUE)
+  expect_identical(first$metadata$cache, "miss")
+  expect_identical(hit$metadata$cache, "hit")
+  expect_identical(first$metadata$provider_calls, 1L)
+  expect_identical(hit$metadata$provider_calls, 0L)
+  expect_identical(hit$metadata$usage$provider_calls, 0L)
+  expect_identical(hit$output, first$output)
+  expect_length(hit$chat$get_turns(), 2L)
+  expect_identical(hit$metadata$total_tokens, NA_integer_)
+  expect_length(solver$state$traces, 2L)
+  expect_identical(solver$state$traces[[2]]$metadata$cache, "hit")
+  expect_identical(solver$state$traces[[2]]$metadata$provider_calls, 0L)
+  expect_no_error(assert_async_chat_available(hit$chat))
+
+  sync <- run(solver, image = image, .llm = backend$chat())
+  expect_identical(sync, first$output)
+  expect_length(backend$requests, 1L)
+  bypass <- predict_async(FALSE)
+  expect_identical(bypass$metadata$cache, "bypass")
+  expect_identical(bypass$metadata$provider_calls, 1L)
+  configure_cache(enable = FALSE)
+  expect_identical(predict_async(TRUE)$metadata$cache, "bypass")
+  expect_length(backend$requests, 3L)
+  expect_error(predict_async(NA), "cache")
+})
+
+test_that("pending async requests respect cache resets", {
+  local_reset_cache()
+  backend <- local_async_media_backend()
+  solver <- module(signature("image -> description"))
+  predict_async <- function() {
+    run_async(solver, image = "a sketch", .llm = backend$chat())
+  }
+
+  for (tier in c("all", "memory")) {
+    clear_cache()
+    n <- length(backend$requests)
+    pending <- predict_async()
+    clear_cache(tier)
+    expect_null(async_contract_settle(pending)$error)
+    expect_null(async_contract_settle(predict_async())$error)
+    expect_length(backend$requests, n + 2L)
+  }
+})
+
+test_that("failed async completion does not populate the response cache", {
+  local_reset_cache()
+  backend <- local_async_media_backend()
+  solver <- module(signature("image -> description"))
+  predict_async <- function() {
+    async_contract_settle(run_async(
+      solver,
+      image = "a sketch",
+      .llm = backend$chat()
+    ))
+  }
+  failed <- testthat::with_mocked_bindings(
+    predict_async(),
+    add_to_global_history = function(...) stop("history sink failed"),
+    .package = "dsprrr"
+  )
+  expect_match(conditionMessage(failed$error), "history sink failed")
+  expect_null(predict_async()$error)
+  expect_length(backend$requests, 2L)
+})
 
 test_that("native async metadata contains only current provider thinking", {
   old_turn <- ellmer::AssistantTurn(

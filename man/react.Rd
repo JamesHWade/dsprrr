@@ -54,8 +54,10 @@ answer in the signature's output format. With \code{finalization = "submit"},
 the model calls the schema-derived \code{submit} tool to finish within the same
 loop. The submission is validated against the signature, and no additional
 provider request is made after it. Submit finalization requires an ellmer
-Chat with public request-end callbacks and tool-registry methods. ReAct calls
-do not use the response cache.
+Chat with public request-end callbacks and tool-registry methods.
+
+ReAct always runs its tool loop and bypasses the response cache, even when
+you pass \code{.cache = TRUE} to \code{\link[=run]{run()}}.
 
 \code{\link[=run]{run()}} accepts one input at a time for this module; use \code{\link[=run_dataset]{run_dataset()}}
 for several. With \code{.return_format = "structured"}, the metadata records

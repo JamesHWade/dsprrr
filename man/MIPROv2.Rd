@@ -100,7 +100,11 @@ often the candidate was tried. Most trials score a random minibatch of
 \code{trainset}; at a fixed interval (see Presets) a trial scores the whole
 \code{valset} instead, or \code{trainset} when no \code{valset} is given. The winner is
 the candidate with the best full evaluation, or, with a warning, the best
-minibatch score when no full evaluation finished.
+minibatch score when no full evaluation finished. A scheduled full
+evaluation prioritizes the highest mean-scoring candidate that has not yet
+completed a successful full evaluation, even when untried candidates
+remain. Full-only schedules retain the initial untried-candidate
+exploration, and failed or \code{NA} full evaluations remain eligible for retry.
 }
 
 \subsection{Presets}{\tabular{llllll}{

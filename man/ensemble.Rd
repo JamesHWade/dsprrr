@@ -38,7 +38,10 @@ ensemble fails only if every module fails. Identical modules sharing a
 chat return identical cached responses when caching is on, so the members
 should differ (demos, instructions, model or temperature) for the vote to
 mean something. The returned module's \code{get_individual_outputs()} method
-lists each member's output from the last run.
+lists each member's output from the last run. A
+\code{\link[=reduce_best_by_metric]{reduce_best_by_metric()}} reducer can read a labelled input field (and
+removes that field before calling members), so labels are not included in
+member prompts.
 }
 \examples{
 # Offline stand-ins for three differently tuned classifiers

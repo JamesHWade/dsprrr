@@ -15,6 +15,9 @@
 #' inputs are not all available fails with an error that lists what was
 #' available.
 #'
+#' Direct calls to `$forward()` and `$forward_stream()` take a named list or
+#' a one-row data frame. Use [run_dataset()] for multiple rows.
+#'
 #' The pipeline returns the last step's output. With
 #' `.return_format = "structured"`, its metadata adds up tokens, cost and
 #' latency over the steps and keeps each step's metadata in
@@ -167,15 +170,15 @@ PipelineModule <- R6::R6Class(
 
     #' @description
     #' Execute the pipeline with given inputs
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs. Use
+    #'   [run_dataset()] for multiple rows.
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param .cache Logical or NULL for cache control
     #' @param ... Additional arguments passed to modules
     #' @return Tibble with output, chat, metadata columns
     forward = function(batch, .llm = NULL, trace = TRUE, .cache = NULL, ...) {
-      # Handle both list and data frame inputs
-      current_data <- normalize_forward_batch(batch)
+      current_data <- single_row_forward_inputs(batch, self)
 
       start_time <- Sys.time()
       all_metadata <- list()
@@ -324,7 +327,8 @@ PipelineModule <- R6::R6Class(
     #' Execute the pipeline with streaming listeners and status events.
     #' Used by [run_stream()]; see that function for semantics. Streaming
     #' execution does not record traces.
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs. Use
+    #'   [run_dataset()] for multiple rows.
     #' @param .llm Optional ellmer chat object
     #' @param listeners List of [stream_listener()] objects
     #' @param on_status Optional function called with status event lists
@@ -335,7 +339,7 @@ PipelineModule <- R6::R6Class(
       listeners = list(),
       on_status = NULL
     ) {
-      current_data <- normalize_forward_batch(batch)
+      current_data <- single_row_forward_inputs(batch, self, "forward_stream")
 
       n_steps <- length(self$steps)
 

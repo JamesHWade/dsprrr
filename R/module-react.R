@@ -144,9 +144,19 @@ ReactModule <- R6::R6Class(
     #' @param batch Named list or data frame of inputs
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
+    #' @param .cache Logical or NULL for cache control. ReAct tool loops
+    #'   always bypass the response cache.
     #' @param ... Additional arguments
     #' @return Tibble with result, .chat, .metadata columns
-    forward = function(batch, .llm = NULL, trace = TRUE, ..., .history = NULL) {
+    forward = function(
+      batch,
+      .llm = NULL,
+      trace = TRUE,
+      .cache = NULL,
+      ...,
+      .history = NULL
+    ) {
+      validate_cache_arg(.cache)
       assert_explicit_react_history(
         self,
         .history,
@@ -849,8 +859,10 @@ validate_react_tools <- function(tools) {
 #' the model calls the schema-derived `submit` tool to finish within the same
 #' loop. The submission is validated against the signature, and no additional
 #' provider request is made after it. Submit finalization requires an ellmer
-#' Chat with public request-end callbacks and tool-registry methods. ReAct calls
-#' do not use the response cache.
+#' Chat with public request-end callbacks and tool-registry methods.
+#'
+#' ReAct always runs its tool loop and bypasses the response cache, even when
+#' you pass `.cache = TRUE` to [run()].
 #'
 #' [run()] accepts one input at a time for this module; use [run_dataset()]
 #' for several. With `.return_format = "structured"`, the metadata records

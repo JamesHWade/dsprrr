@@ -9,7 +9,8 @@ as_reward_fn(metric, expected_field = "expected", prediction_field = NULL)
 \arguments{
 \item{metric}{A metric, such as \code{metric_exact_match()}. The metric
 receives \code{prediction_field} of the prediction and the bare expected
-value, so do not give it a \code{field} of its own.}
+value, so do not give it a \code{field} of its own. For a
+\code{\link[=metric_with_feedback]{metric_with_feedback()}} result, the reward is its score.}
 
 \item{expected_field}{Name of the input that holds the expected value.}
 

@@ -35,6 +35,9 @@ NULL
 #' it would bypass code execution. [run_stream()] runs the module as one
 #' non-streaming call and rejects requests for token streaming.
 #'
+#' CodeAct always runs its tool and code-execution loop, even when you pass
+#' `.cache = TRUE` to [run()].
+#'
 #' @param signature A [signature()] object or a signature string such as
 #'   `"question -> answer"`.
 #' @param tools A list of ellmer tools created with [ellmer::tool()]. Non-empty
@@ -297,9 +300,18 @@ CodeActModule <- R6::R6Class(
     #' @param batch Named list or data frame of inputs
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
+    #' @param .cache Logical or NULL for cache control. CodeAct tool and code
+    #'   execution loops always bypass the response cache.
     #' @param ... Additional arguments
     #' @return Tibble with output, chat, metadata columns
-    forward = function(batch, .llm = NULL, trace = TRUE, ...) {
+    forward = function(
+      batch,
+      .llm = NULL,
+      trace = TRUE,
+      .cache = NULL,
+      ...
+    ) {
+      validate_cache_arg(.cache)
       inputs <- normalize_forward_batch(batch)
 
       # Get LLM - need to clone for fresh conversation

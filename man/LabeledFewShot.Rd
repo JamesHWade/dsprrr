@@ -27,8 +27,8 @@ set has fewer rows, all of them are used.}
 \item{sample}{If \code{TRUE} (the default), draw \code{k} rows at random. If \code{FALSE},
 take the first \code{k} rows.}
 
-\item{seed}{Integer seed for the random draw (default \code{123L}). It is passed
-to \code{\link[base:set.seed]{base::set.seed()}}, which also resets the session's random number stream.}
+\item{seed}{Integer seed for the random draw (default \code{123L}). The seeded
+draw is scoped and leaves the caller's random number stream unchanged.}
 }
 \value{
 A \code{LabeledFewShot} object to pass to \code{\link[=compile]{compile()}}.

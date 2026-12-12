@@ -14,7 +14,8 @@ SIMBA(
   max_demos = 4L,
   prompt_model = NULL,
   seed = 0L,
-  log_dir = NULL
+  log_dir = NULL,
+  patience = 3L
 )
 }
 \arguments{
@@ -46,6 +47,9 @@ the run. \code{NULL} (the default) uses the fixed rule described in Details.}
 
 \item{log_dir}{Directory for a \link{TrialLog} with one trial per kept step, or
 \code{NULL} (the default).}
+
+\item{patience}{Number of consecutive non-improving steps allowed
+before stopping (default \code{3L}).}
 }
 \value{
 A \code{SIMBA} object to pass to \code{\link[=compile]{compile()}}.
@@ -57,6 +61,9 @@ program's score improves. Each step works on a random mini-batch, which is
 where the name (stochastic introspective mini-batch ascent) comes from.
 }
 \details{
+Use this optimizer on a single module without child modules. To optimize
+a pipeline, use \code{\link[=BootstrapFewShot]{BootstrapFewShot()}}, \code{\link[=MIPROv2]{MIPROv2()}} or \code{\link[=GEPA]{GEPA()}}.
+
 The program is first scored on \code{valset} (or \code{trainset}). Each of up to
 \code{max_steps} steps then:
 \enumerate{
@@ -72,10 +79,12 @@ written out, as in \verb{SIMBA rule: question: ..., expected: ...}.
 \item Scores the changed program and keeps it only if the score improves.
 }
 
-The search stops at the first step that does not improve the score. With
-dsprrr's response cache on (the default), the repeated runs in step 1
-return the same cached output, so difficulty reduces to one minus the mean
-score; call \code{configure_cache(enable = FALSE)} to measure disagreement.
+The search continues for up to \code{patience} consecutive steps that do not
+improve the score, resetting the count after an improvement. With
+\code{patience = 1L}, it stops at the first non-improving step. With dsprrr's
+response cache on (the default), the repeated runs in step 1 return the
+same cached output, so difficulty reduces to one minus the mean score. Use
+\code{configure_cache(enable = FALSE)} to measure disagreement.
 \subsection{Differences from DSPy's SIMBA}{
 
 This is an adapted implementation. It mines hard examples and asks a model

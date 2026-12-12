@@ -45,14 +45,17 @@ times, then makes one more call that reads all the attempts and writes a
 final answer with its own reasoning (DSPy's MultiChainComparison).
 }
 \details{
-Each \code{\link[=run]{run()}} makes \code{M + 1} model calls. A failed attempt gives a warning
+Without caching, \code{\link[=run]{run()}} makes \code{M} attempts and a comparison call.
+A failed attempt gives a warning
 and is left out; the module fails only if every attempt fails. The final
 output has a \code{reasoning} field followed by the signature's output fields.
 The returned module's \code{get_attempts()} method lists the attempts of the
 last run.
 
-With the response cache on, identical attempts are served from the cache,
-so pass \code{.cache = FALSE} to \code{\link[=run]{run()}} to get \code{M} independent attempts.
+With the response cache on, each attempt gets its own cache partition, so
+repeated calls can reuse each attempt while still allowing the \code{M} attempts
+in one call to differ. Pass \code{.cache = FALSE} to \code{\link[=run]{run()}} to bypass the cache
+for both the attempts and the comparison step.
 }
 \examples{
 mcc <- multi_chain_comparison("question -> answer", M = 3L)

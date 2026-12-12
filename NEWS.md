@@ -1,10 +1,39 @@
 # dsprrr (development version)
 
+* `reduce_best_by_metric()` can select ensemble outputs using each row's
+  label without passing it to members. Majority and weighted voting warn
+  when they drop missing votes and fail if no votes remain (#218).
+
+* `as_reward_fn()`, `best_of_n()`, `refine()` and `reduce_best_by_metric()`
+  use the score returned by feedback metrics (#215).
+
+* `as_vitals_solver()` returns `NA_character_` for missing or empty text
+  predictions and keeps the other rows in the batch (#215).
+
+* `best_of_n()`, `refine()`, `with_assertions()` and `pipeline()` reject
+  multi-row data frames passed directly to `$forward()`. Pipeline streaming
+  checks the same boundary. Use `run_dataset()` for multiple rows (#219).
+
 * `BootstrapFewShot()` keeps all labeled output fields and passes the training
   row to multi-output metrics such as `metric_field_match()` (#187).
 
+* `COPRO()` and `SIMBA()` now reject pipelines and other composite modules
+  before spending model calls on edits that leave the children unchanged (#214).
+
+* `GridSearchTeleprompter()` accepts a `seed` for its validation split.
+  Seeded draws in `LabeledFewShot()` and seeded validation splits leave the
+  caller's random number stream unchanged (#210).
+
+* `MIPROv2()` uses scheduled full evaluations to check the strongest
+  minibatch candidates that still need a full score. Resuming an older
+  checkpoint preserves valid scores even after missing evaluations (#223).
+
 * `module()` labels few-shot examples with the output names from the
   signature (#216).
+
+* `multi_chain_comparison()` gives each attempt a separate cache entry.
+  `program_of_thought()` can cache code generation and repair while running
+  the code on every call. ReAct and CodeAct always run their tool loops (#212).
 
 * `rag_module()` includes retrieved context once, even when the signature
   declares the context field (#220).
@@ -12,7 +41,15 @@
 * `refine()` and `with_assertions()` include retry feedback in custom
   prediction templates that omit the feedback field (#217).
 
+* `run_async()` shares the response cache with `run()` for prediction modules.
+  Async cache hits report zero provider calls. Pass `.cache = FALSE` to
+  skip the cache for a call (#210).
+
 * `signature()` preserves commas and apostrophes in quoted enum values (#216).
+
+* `SIMBA()` now samples another minibatch after a step fails to improve the
+  score. It stops after three consecutive misses by default. Set
+  `patience = 1L` to restore the previous stopping rule (#222).
 
 # dsprrr 0.1.0
 

@@ -16,9 +16,68 @@ discrete_bo_initial_stats <- function(candidates) {
       id = candidate$id %||% NA_character_,
       count = 0L,
       mean_score = NA_real_,
-      last_score = NA_real_
+      last_score = NA_real_,
+      full_evaluated = FALSE,
+      n_scored = 0L
     )
   })
+}
+
+# UCB counts visits separately from the number of usable scores.
+discrete_bo_add_score <- function(stat, score, eval_type) {
+  if (is.na(score)) {
+    return(stat)
+  }
+  stat$n_scored <- stat$n_scored + 1L
+  stat$mean_score <- if (stat$n_scored == 1L) {
+    score
+  } else {
+    stat$mean_score + (score - stat$mean_score) / stat$n_scored
+  }
+  if (eval_type == "full") {
+    stat$full_evaluated <- TRUE
+  }
+  stat
+}
+
+# Legacy running means could lose earlier scores after an NA. Replay the
+# scores in order, preserving each candidate's visit count and last score.
+discrete_bo_restore_legacy_stats <- function(state) {
+  stats <- lapply(state$stats, function(stat) {
+    stat$mean_score <- NA_real_
+    stat$full_evaluated <- FALSE
+    stat$n_scored <- 0L
+    stat
+  })
+  ids <- vapply(stats, `[[`, character(1), "id")
+  for (trial in state$trial_history) {
+    i <- match(trial$candidate_id, ids)
+    if (length(i) != 1L || is.na(i)) {
+      cli::cli_abort(
+        "Discrete BO history refers to an unknown candidate",
+        class = "dsprrr_optimizer_checkpoint_malformed"
+      )
+    }
+    stats[[i]] <- discrete_bo_add_score(
+      stats[[i]],
+      trial$mean_score,
+      trial$eval_type
+    )
+  }
+
+  # Statistics can be committed before the trial reaches the history.
+  active <- state$active_trial
+  if (is.list(active) && isTRUE(active$result_applied)) {
+    stat <- discrete_bo_candidate(stats, active)
+    if (!is.null(stat)) {
+      stats[[active$candidate_index]] <- discrete_bo_add_score(
+        stat,
+        stat$last_score,
+        active$eval_type
+      )
+    }
+  }
+  stats
 }
 
 discrete_bo_best_state <- function() {
@@ -150,6 +209,9 @@ discrete_bo_restore_state <- function(state, candidates) {
     )
   }
   state$next_trial <- as.integer(state$next_trial)
+  if (is.null(state$stats[[1L]]$full_evaluated)) {
+    state$stats <- discrete_bo_restore_legacy_stats(state)
+  }
   state
 }
 
@@ -283,7 +345,23 @@ run_discrete_bo <- function(
     invisible(NULL)
   }
 
-  select_candidate <- function(trial_idx) {
+  select_candidate <- function(trial_idx, eval_type) {
+    if (identical(eval_type, "full")) {
+      # Before a first successful full evaluation, only minibatches
+      # contribute to the candidate's mean.
+      scores <- vapply(
+        stats,
+        \(stat) if (stat$full_evaluated) NA_real_ else stat$mean_score,
+        numeric(1)
+      )
+      best <- which.max(scores)
+      if (length(best) > 0L) {
+        return(best)
+      }
+    }
+
+    # Preserve the original exploration and UCB policy when no candidate has
+    # a minibatch result awaiting full validation (including full-only runs).
     untried <- which(vapply(stats, function(s) s$count == 0L, logical(1)))
     if (length(untried) > 0L) {
       if (length(untried) == 1L) {
@@ -362,7 +440,7 @@ run_discrete_bo <- function(
       ) {
         break
       }
-      candidate_idx <- select_candidate(trial_idx)
+      candidate_idx <- select_candidate(trial_idx, eval_type)
       active_trial <- list(
         trial_index = as.integer(trial_idx),
         candidate_index = as.integer(candidate_idx),
@@ -485,14 +563,11 @@ run_discrete_bo <- function(
       n_errors <- eval_result@n_errors
       stats[[candidate_idx]]$count <- stats[[candidate_idx]]$count + 1L
       stats[[candidate_idx]]$last_score <- score
-      if (is.na(stats[[candidate_idx]]$mean_score)) {
-        stats[[candidate_idx]]$mean_score <- score
-      } else {
-        previous <- stats[[candidate_idx]]$mean_score
-        count <- stats[[candidate_idx]]$count
-        stats[[candidate_idx]]$mean_score <- previous +
-          (score - previous) / count
-      }
+      stats[[candidate_idx]] <- discrete_bo_add_score(
+        stats[[candidate_idx]],
+        score,
+        eval_type
+      )
       if (!is.na(score) && score > best_any$score) {
         best_any <- list(
           score = score,

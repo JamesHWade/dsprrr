@@ -276,8 +276,32 @@ test_that("MultiChainComparisonModule accepts M = 1", {
 # Forward Tests with Mocking
 # ============================================================================
 
-test_that("MultiChainComparisonModule forward calls inner module M times", {
-  skip("Requires LLM for run_comparison step - tested via integration tests")
+test_that("MultiChainComparison caches each chain under its own rollout id", {
+  local_reset_cache()
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    chat_structured_parts = function(llm, prompt, output_type) {
+      calls <<- calls + 1L
+      list(reasoning = "test", answer = as.character(calls))
+    },
+    .package = "dsprrr"
+  )
+  chat <- suppressWarnings(ellmer::chat_openai(
+    api_key = "dummy-key",
+    model = "gpt-4o-mini"
+  ))
+  mcc <- multi_chain_comparison("question -> answer", M = 3L)
+  attempts <- function(id) {
+    mcc$forward(list(question = "test"), .llm = chat, rollout_id = id)
+    vapply(mcc$get_attempts()$prediction, \(x) x$answer, character(1))
+  }
+
+  expect_identical(attempts("outer"), c("1", "2", "3"))
+  expect_identical(calls, 4L)
+  expect_identical(attempts("outer"), c("1", "2", "3"))
+  expect_identical(calls, 4L)
+  expect_identical(attempts("other"), c("5", "6", "7"))
+  expect_identical(calls, 8L)
 })
 
 test_that("MultiChainComparisonModule emits canonical live usage metadata", {

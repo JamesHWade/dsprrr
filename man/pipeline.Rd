@@ -35,6 +35,9 @@ only some of them (\code{select}) or to give a step fixed inputs. A step whose
 inputs are not all available fails with an error that lists what was
 available.
 
+Direct calls to \verb{$forward()} and \verb{$forward_stream()} take a named list or
+a one-row data frame. Use \code{\link[=run_dataset]{run_dataset()}} for multiple rows.
+
 The pipeline returns the last step's output. With
 \code{.return_format = "structured"}, its metadata adds up tokens, cost and
 latency over the steps and keeps each step's metadata in

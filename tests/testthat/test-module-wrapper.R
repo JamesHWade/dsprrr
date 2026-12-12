@@ -47,6 +47,30 @@ test_that("best_of_n creates BestOfNModule", {
   expect_equal(wrapper$N, 3L)
 })
 
+test_that("BestOfN and Refine reject multi-row data frame batches", {
+  calls <- 0L
+  mock <- create_mock_module()
+  mock$forward <- function(batch, .llm = NULL, trace = TRUE, ...) {
+    calls <<- calls + 1L
+    tibble::tibble(
+      output = list(list(answer = "answer")),
+      chat = list(NULL),
+      metadata = list(list(model = "mock"))
+    )
+  }
+  batch <- data.frame(question = c("first", "second"))
+
+  expect_error(
+    best_of_n(mock, N = 2)$forward(batch),
+    "Use.*run_dataset"
+  )
+  expect_error(
+    refine(mock, N = 2)$forward(batch),
+    "Use.*run_dataset"
+  )
+  expect_identical(calls, 0L)
+})
+
 test_that("best_of_n validates module argument", {
   expect_error(
     best_of_n("not a module"),
@@ -341,6 +365,22 @@ test_that("as_reward_fn converts F1 metric", {
   expect_true(score > 0 && score < 1) # Partial match
 })
 
+test_that("as_reward_fn extracts scores from feedback metrics", {
+  metric <- metric_with_feedback(function(prediction, expected) {
+    list(score = as.numeric(identical(prediction, expected)), feedback = "ok")
+  })
+  reward <- as_reward_fn(metric, expected_field = "expected")
+
+  expect_identical(
+    reward("hello", list(expected = "hello")),
+    1
+  )
+  expect_identical(
+    reward("goodbye", list(expected = "hello")),
+    0
+  )
+})
+
 test_that("as_reward_fn validates metric argument", {
   expect_error(
     as_reward_fn("not a function"),
@@ -426,6 +466,25 @@ test_that("BestOfN with NA scores selects first successful attempt", {
   # (best_score stays -Inf, so first result with non-NA would win,
   # but all NA means we fall back to first successful)
   expect_s3_class(result, "tbl_df")
+})
+
+test_that("BestOfN and Refine select attempts with feedback metrics", {
+  reward <- metric_with_feedback(function(prediction, inputs) {
+    list(
+      score = if (identical(prediction$answer, "second")) 0.8 else 0.2,
+      feedback = "Try again."
+    )
+  })
+
+  for (wrap in list(best_of_n, refine)) {
+    mock <- create_mock_module(responses = list("first", "second"))
+    wrapper <- wrap(mock, N = 2L, reward_fn = reward)
+    result <- wrapper$forward(list(question = "test"))
+
+    expect_equal(result$output[[1]]$answer, "second")
+    expect_equal(result$metadata[[1]]$best_score, 0.8)
+    expect_equal(result$metadata[[1]]$all_scores, c(0.2, 0.8))
+  }
 })
 
 # ============================================================================

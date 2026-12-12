@@ -21,7 +21,8 @@ best_of_n(
 \item{reward_fn}{A function called as \code{reward_fn(prediction, inputs)},
 where \code{prediction} is the attempt's output (a named list) and \code{inputs}
 are the inputs given to \code{\link[=run]{run()}}. It returns a score, usually between 0
-and 1; logical values become 0 or 1. The default gives 1 to every
+and 1. Logical values become 0 or 1. For a \code{\link[=metric_with_feedback]{metric_with_feedback()}}
+result, the wrapper uses its score. The default gives 1 to every
 prediction, so with the default \code{threshold} the first attempt that
 succeeds is returned and \code{N} only limits retries after errors.
 \code{\link[=as_reward_fn]{as_reward_fn()}} turns a metric into a reward function.}
@@ -44,6 +45,9 @@ scores every prediction with \code{reward_fn}, and returns the best one. It
 stops early as soon as a prediction scores at least \code{threshold}.
 }
 \details{
+Direct calls to \verb{$forward()} take a named list or a one-row data frame.
+Use \code{\link[=run_dataset]{run_dataset()}} for multiple rows.
+
 Each attempt uses its own partition of the response cache, so attempts
 get fresh responses even when caching is on. A failed attempt gives a
 warning and is skipped. If a reward function errors or returns \code{NA}, that

@@ -12,7 +12,8 @@
     template = NA_character_),
   k = 2L,
   eval_sample_size = 50L,
-  verbose = TRUE
+  verbose = TRUE,
+  seed = NULL
 )}
 }
 \arguments{
@@ -33,6 +34,9 @@ instructions and template.}
 when no \code{valset} is given (default \code{50L}).}
 
 \item{verbose}{Whether to show a progress bar (default \code{TRUE}).}
+
+\item{seed}{Optional whole-number seed for the validation split (default
+\code{NULL}). A \code{NULL} seed preserves unseeded behavior.}
 }
 \value{
 A \code{GridSearchTeleprompter} object to pass to \code{\link[=compile]{compile()}}.
@@ -62,8 +66,10 @@ demonstrations are drawn from all of \code{trainset}. Without \code{valset},
 \code{min(eval_sample_size, ceiling(0.2 * nrow(trainset)))} random rows of
 \code{trainset} are held out for scoring and the demonstrations come from the
 remaining rows. The drawn demonstrations replace any the module already had.
-The split and the draw use R's random number generator without a fixed
-seed, so call \code{\link[base:set.seed]{base::set.seed()}} first for reproducible results.
+By default, the split and the draw use R's current random number stream.
+Set \code{seed} to repeat the validation split without advancing the random
+number stream. The separate demonstration draw still uses the caller's
+stream.
 
 The search runs \code{\link[=optimize_grid]{optimize_grid()}} on a copy of the module, so the scores of
 all variants are available from \code{\link[=optimization_result]{optimization_result()}} and \code{\link[=top_trials]{top_trials()}}.

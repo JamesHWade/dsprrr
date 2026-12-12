@@ -195,7 +195,8 @@ test_that("ProgramOfThoughtModule forward executes generated code", {
 
   result <- pot$forward(
     list(question = "What is 2+2?"),
-    .llm = mock_llm
+    .llm = mock_llm,
+    .cache = FALSE
   )
 
   expect_s3_class(result, "tbl_df")
@@ -223,7 +224,8 @@ test_that("ProgramOfThoughtModule uses context correctly", {
 
   result <- pot$forward(
     list(numbers = c(1, 2, 3, 4, 5)),
-    .llm = mock_llm
+    .llm = mock_llm,
+    .cache = FALSE
   )
 
   expect_true(result$metadata[[1]]$success)
@@ -250,7 +252,8 @@ test_that("ProgramOfThoughtModule retries on error", {
   result <- suppressWarnings(
     pot$forward(
       list(question = "What is the answer?"),
-      .llm = mock_llm
+      .llm = mock_llm,
+      .cache = FALSE
     )
   )
 
@@ -279,7 +282,8 @@ test_that("ProgramOfThoughtModule fails after max_iters", {
     suppressWarnings(
       pot$forward(
         list(question = "What is the answer?"),
-        .llm = mock_llm
+        .llm = mock_llm,
+        .cache = FALSE
       )
     ),
     "failed after 2 iterations"
@@ -302,7 +306,8 @@ test_that("ProgramOfThoughtModule stores execution history", {
 
   pot$forward(
     list(question = "Give me 100"),
-    .llm = mock_llm
+    .llm = mock_llm,
+    .cache = FALSE
   )
 
   executions <- pot$get_executions()
@@ -327,7 +332,7 @@ test_that("ProgramOfThoughtModule handles data frame input", {
   ))
 
   batch <- data.frame(x = 6, y = 7)
-  result <- pot$forward(batch, .llm = mock_llm)
+  result <- pot$forward(batch, .llm = mock_llm, .cache = FALSE)
 
   expect_true(result$metadata[[1]]$success)
   expect_equal(result$metadata[[1]]$execution_result, 42)
@@ -347,10 +352,101 @@ test_that("ProgramOfThoughtModule respects trace=FALSE", {
     list(code = "42", explanation = "Return 42")
   ))
 
-  pot$forward(list(question = "test"), .llm = mock_llm, trace = FALSE)
+  pot$forward(
+    list(question = "test"),
+    .llm = mock_llm,
+    trace = FALSE,
+    .cache = FALSE
+  )
 
   # No history should be stored when trace=FALSE
   expect_length(pot$get_executions(), 0)
+})
+
+test_that("ProgramOfThought caches generation and repair but reruns code", {
+  local_reset_cache()
+
+  state <- new.env(parent = emptyenv())
+  state$structured_calls <- 0L
+  state$runner_calls <- 0L
+  runner <- list(
+    execute = function(code, context = list(), ...) {
+      state$runner_calls <- state$runner_calls + 1L
+      if (grepl("stop", code, fixed = TRUE)) {
+        list(
+          success = FALSE,
+          result = NULL,
+          stdout = "",
+          stderr = "",
+          messages = "",
+          error = "intentional retry",
+          error_type = "execution",
+          duration_ms = 0
+        )
+      } else {
+        list(
+          success = TRUE,
+          result = 42,
+          stdout = "",
+          stderr = "",
+          messages = "",
+          error = NULL,
+          duration_ms = 0
+        )
+      }
+    },
+    policy = function() {
+      list(
+        backend = "pot-cache-test",
+        trust = "test-only",
+        sandboxed = TRUE,
+        persistent = FALSE
+      )
+    }
+  )
+
+  testthat::local_mocked_bindings(
+    chat_structured_parts = function(llm, prompt, output_type) {
+      state$structured_calls <- state$structured_calls + 1L
+      code <- if (state$structured_calls %% 2L == 1L) {
+        "stop('retry')"
+      } else {
+        "42"
+      }
+      list(code = code, explanation = "test")
+    },
+    .package = "dsprrr"
+  )
+  mock_llm <- suppressWarnings(ellmer::chat_openai(
+    api_key = "dummy-key",
+    model = "gpt-4o-mini"
+  ))
+  pot <- program_of_thought(
+    "question -> answer",
+    runner = runner,
+    max_iters = 2L,
+    extract_answer = FALSE
+  )
+
+  predict <- function(cache = NULL) {
+    result <- pot$forward(
+      list(question = "cache this"),
+      .llm = mock_llm,
+      trace = FALSE,
+      .cache = cache
+    )
+    result$output[[1L]]$answer
+  }
+  expect_identical(predict(), "42")
+  expect_identical(state$structured_calls, 2L)
+  expect_identical(predict(), "42")
+  expect_identical(state$structured_calls, 2L)
+  expect_identical(predict(FALSE), "42")
+  expect_identical(state$structured_calls, 4L)
+  expect_identical(state$runner_calls, 6L)
+  stats <- cache_stats()
+  expect_identical(stats$misses, 2L)
+  expect_identical(stats$hits, 2L)
 })
 
 # ============================================================================
@@ -373,7 +469,8 @@ test_that("ProgramOfThoughtModule returns correct metadata", {
 
   result <- pot$forward(
     list(question = "What is pi?"),
-    .llm = mock_llm
+    .llm = mock_llm,
+    .cache = FALSE
   )
 
   metadata <- result$metadata[[1]]
