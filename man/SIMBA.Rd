@@ -57,6 +57,9 @@ program's score improves. Each step works on a random mini-batch, which is
 where the name (stochastic introspective mini-batch ascent) comes from.
 }
 \details{
+Use this optimizer on a single module without child modules. To optimize
+a pipeline, use \code{\link[=BootstrapFewShot]{BootstrapFewShot()}}, \code{\link[=MIPROv2]{MIPROv2()}} or \code{\link[=GEPA]{GEPA()}}.
+
 The program is first scored on \code{valset} (or \code{trainset}). Each of up to
 \code{max_steps} steps then:
 \enumerate{

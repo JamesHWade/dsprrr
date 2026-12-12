@@ -13,6 +13,9 @@
 #' where the name (stochastic introspective mini-batch ascent) comes from.
 #'
 #' @details
+#' Use this optimizer on a single module without child modules. To optimize
+#' a pipeline, use [BootstrapFewShot()], [MIPROv2()] or [GEPA()].
+#'
 #' The program is first scored on `valset` (or `trainset`). Each of up to
 #' `max_steps` steps then:
 #'
@@ -117,9 +120,7 @@ compile_simba <- function(
   control = NULL,
   ...
 ) {
-  if (!inherits(program, "Module")) {
-    cli::cli_abort("SIMBA currently only supports Module objects")
-  }
+  check_single_module_optimizer(program, "SIMBA")
 
   if (!is.data.frame(trainset)) {
     cli::cli_abort("{.arg trainset} must be a data frame")

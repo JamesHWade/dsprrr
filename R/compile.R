@@ -120,6 +120,25 @@ validate_compile_inputs <- function(program, teleprompter, trainset, dots) {
   dots
 }
 
+# Both optimizers edit only the root signature, never its children.
+check_single_module_optimizer <- function(program, optimizer) {
+  if (!inherits(program, "Module")) {
+    cli::cli_abort("{optimizer} currently only supports Module objects")
+  }
+  if (length(module_graph_child_edges(program, "$")) > 0L) {
+    cli::cli_abort(
+      c(
+        "{optimizer} requires a single module without child modules.",
+        "x" = "Editing the outer {.cls {class(program)[1]}} would leave its children unchanged.",
+        "i" = "Optimize one child at a time or use {.fn BootstrapFewShot}, {.fn MIPROv2}, or {.fn GEPA} for pipelines."
+      ),
+      class = "dsprrr_optimizer_composite_unsupported",
+      call = quote(compile())
+    )
+  }
+  invisible(program)
+}
+
 #' Invoke a compiler with correlation-only trace context
 #' @noRd
 compile_with_trace_context <- function(

@@ -3,6 +3,9 @@
 * `BootstrapFewShot()` keeps all labeled output fields and passes the training
   row to multi-output metrics such as `metric_field_match()` (#187).
 
+* `COPRO()` and `SIMBA()` now reject pipelines and other composite modules
+  before spending model calls on edits that leave the children unchanged (#214).
+
 * `module()` labels few-shot examples with the output names from the
   signature (#216).
 

@@ -60,6 +60,9 @@ program's instructions, scores each rewrite, and continues from the best
 one. It changes instructions only, never demonstrations.
 }
 \details{
+Use this optimizer on a single module without child modules. To optimize
+a pipeline, use \code{\link[=BootstrapFewShot]{BootstrapFewShot()}}, \code{\link[=MIPROv2]{MIPROv2()}} or \code{\link[=GEPA]{GEPA()}}.
+
 Before the search, COPRO scores up to 20 random training rows and keeps the
 rows scoring below 0.5 as failures; up to three of them are shown in every
 rewrite request. Then, for each of \code{depth} rounds:

@@ -13,6 +13,9 @@
 #' one. It changes instructions only, never demonstrations.
 #'
 #' @details
+#' Use this optimizer on a single module without child modules. To optimize
+#' a pipeline, use [BootstrapFewShot()], [MIPROv2()] or [GEPA()].
+#'
 #' Before the search, COPRO scores up to 20 random training rows and keeps the
 #' rows scoring below 0.5 as failures; up to three of them are shown in every
 #' rewrite request. Then, for each of `depth` rounds:
@@ -128,9 +131,7 @@ compile_copro <- function(
   control = NULL,
   ...
 ) {
-  if (!inherits(program, "Module")) {
-    cli::cli_abort("COPRO currently only supports Module objects")
-  }
+  check_single_module_optimizer(program, "COPRO")
 
   if (!is.data.frame(trainset)) {
     cli::cli_abort("{.arg trainset} must be a data frame")
