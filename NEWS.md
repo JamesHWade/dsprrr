@@ -1,5 +1,8 @@
 # dsprrr (development version)
 
+* `BootstrapFewShot()` keeps all labeled output fields and passes the training
+  row to multi-output metrics such as `metric_field_match()` (#187).
+
 # dsprrr 0.1.0
 
 Initial CRAN release. `dsprrr` is experimental and its API may still evolve.

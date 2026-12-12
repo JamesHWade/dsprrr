@@ -182,8 +182,14 @@ bootstrap_plan_common <- function(
   student <- copy_module(program)
   teacher <- copy_module(program)
   input_names <- get_input_names(program$signature)
-  metric_field <- get_metric_field(teleprompter@metric)
-  output_col <- metric_field %||% find_output_column(trainset, input_names)
+  metric_field <- get_metric_field(teleprompter@metric) %||%
+    attr(teleprompter@metric, "match_fields", exact = TRUE)
+  fields <- output_field_names(program$signature@output_type)
+  output_col <- if (length(fields) > 1L && all(fields %in% names(trainset))) {
+    fields
+  } else {
+    metric_field %||% find_output_column(trainset, input_names)
+  }
 
   if (is.null(output_col)) {
     cli::cli_warn(
@@ -588,7 +594,9 @@ bootstrap_execute_loop <- function(plan, demos, adapter) {
         }
       }
       expected <- if (
-        !is.null(plan$metric_field) && plan$metric_field %in% names(row)
+        length(plan$output_col) > 1L ||
+          (!is.null(plan$metric_field) &&
+            all(plan$metric_field %in% names(row)))
       ) {
         row
       } else if (!is.null(plan$output_col) && plan$output_col %in% names(row)) {
@@ -763,12 +771,12 @@ bootstrap_module_execute <- function(plan) {
         )
         prediction <- optimizer_forward_output(result)
         metric_prediction <- if (
-          !is.null(plan$metric_field) &&
-            !plan$metric_field %in% (names(result) %||% character())
+          length(plan$metric_field) == 1L &&
+            !plan$metric_field %in% names(prediction)
         ) {
           stats::setNames(list(prediction), plan$metric_field)
         } else {
-          result
+          prediction
         }
         list(
           metric_prediction = metric_prediction,

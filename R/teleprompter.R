@@ -730,14 +730,18 @@ unwrap_list_column <- function(value) {
 #' @param fields Optional field name(s) from metric. Can be:
 #'   - NULL: auto-detect output column
 #'   - Single string: column name or nested field name
-#'   - Character vector: multiple nested field names to extract
+#'   - Character vector: multiple columns or nested fields to extract
 #' @param input_names Names of input columns to exclude
 #' @return List describing how to extract output values
 #' @noRd
 detect_output_source <- function(trainset, fields, input_names) {
   # Handle multiple fields case
   if (length(fields) > 1) {
-    # Multiple fields: find which column contains them
+    if (all(fields %in% names(trainset))) {
+      return(list(type = "columns", fields = fields))
+    }
+
+    # Look for the fields together in a list column.
     if (nrow(trainset) > 0) {
       row <- trainset[1, , drop = FALSE]
       for (col_name in names(row)) {
@@ -879,6 +883,7 @@ format_trainset_as_demos <- function(trainset, signature, output_col = NULL) {
         # Unwrap tibble list column if needed
         unwrap_list_column(val)
       },
+      "columns" = lapply(row[output_source$fields], unwrap_list_column),
       "nested" = {
         col_value <- row[[output_source$column]]
         val <- unwrap_list_column(col_value)
