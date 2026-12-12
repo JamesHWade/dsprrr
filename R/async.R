@@ -41,7 +41,8 @@ NULL
 #' Prediction modules share the response cache with [run()]. A hit replays
 #' the Chat turns and resolves the promise without a provider request. Each
 #' invocation records one trace, including its cache status (`"hit"`, `"miss"`
-#' or `"bypass"`). Only successful calls populate the cache.
+#' or `"bypass"`). Cache hits report zero `provider_calls` in the trace and
+#' structured result. Only successful calls populate the cache.
 #' Structured results include canonical usage, decisions, and any
 #' provider-supplied native reasoning blocks recorded for the current call;
 #' unavailable usage remains `NA` and absent native reasoning remains `NULL`.
@@ -224,16 +225,24 @@ run_async <- function(
     error_stage = NULL,
     decision_records = NULL
   ) {
+    # Replayed assistant turns do not represent new provider usage.
+    usage <- if (identical(lookup$status, "hit")) {
+      list(provider_calls = 0L)
+    } else {
+      chat_usage_metadata(llm, turns_before = turns_before)
+    }
     metadata <- canonical_run_metadata(
       request = request,
       started_at = started_at,
       ended_at = ended_at,
-      usage = chat_usage_metadata(llm, turns_before = turns_before),
+      usage = usage,
       model = tryCatch(llm$get_model(), error = function(e) NA_character_),
       error = error,
       backend = "async",
       cache = lookup$status
     )
+    metadata$provider_calls <- usage$provider_calls
+    metadata$usage$provider_calls <- usage$provider_calls
     if (!is.null(error_stage)) {
       metadata$error_stage <- error_stage
     }

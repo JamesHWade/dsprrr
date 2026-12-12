@@ -42,7 +42,8 @@
   prediction templates that omit the feedback field (#217).
 
 * `run_async()` shares the response cache with `run()` for prediction modules.
-  Pass `.cache = FALSE` to skip it for a call (#210).
+  Async cache hits report zero provider calls. Pass `.cache = FALSE` to
+  skip the cache for a call (#210).
 
 * `signature()` preserves commas and apostrophes in quoted enum values (#216).
 

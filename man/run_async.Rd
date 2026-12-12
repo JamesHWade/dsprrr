@@ -61,7 +61,8 @@ with the promises package, for example \code{promises::then()}.
 Prediction modules share the response cache with \code{\link[=run]{run()}}. A hit replays
 the Chat turns and resolves the promise without a provider request. Each
 invocation records one trace, including its cache status (\code{"hit"}, \code{"miss"}
-or \code{"bypass"}). Only successful calls populate the cache.
+or \code{"bypass"}). Cache hits report zero \code{provider_calls} in the trace and
+structured result. Only successful calls populate the cache.
 Structured results include canonical usage, decisions, and any
 provider-supplied native reasoning blocks recorded for the current call;
 unavailable usage remains \code{NA} and absent native reasoning remains \code{NULL}.
