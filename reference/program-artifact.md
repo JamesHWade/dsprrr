@@ -147,7 +147,7 @@ restored
 
 artifact <- program_artifact(mod)
 program_artifact_id(artifact)
-#> [1] "sha256:82df400afbc55191441d2b51a82f312b83446b3934d58ca6318ba214ccd5e8d9"
+#> [1] "sha256:ce5c39851f872a676356596fda8864547b82a4aba325a2717d64ebe76510856d"
 identical(program_artifact_id(restored), program_artifact_id(artifact))
 #> [1] TRUE
 unlink(path)

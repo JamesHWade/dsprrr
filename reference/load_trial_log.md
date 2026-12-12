@@ -47,5 +47,5 @@ tryCatch({
 #> # A tibble: 1 × 2
 #>   trial_id                     status 
 #>   <chr>                        <chr>  
-#> 1 trial_20261212_000422_hzgis9 pending
+#> 1 trial_20261212_010830_hzgis9 pending
 ```

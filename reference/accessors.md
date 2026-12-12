@@ -109,7 +109,7 @@ get_output(result)
 #> [1] "HELLO"
 #> 
 get_metadata(result)$latency_ms
-#> [1] 0.0500679
+#> [1] 0.04410744
 # Function-backed modules make no model calls, so these are NA
 get_tokens(result)
 #> $input_tokens
