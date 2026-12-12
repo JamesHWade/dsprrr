@@ -3,6 +3,11 @@
 * `BootstrapFewShot()` keeps all labeled output fields and passes the training
   row to multi-output metrics such as `metric_field_match()` (#187).
 
+* `module()` labels few-shot examples with the output names from the
+  signature (#216).
+
+* `signature()` preserves commas and apostrophes in quoted enum values (#216).
+
 # dsprrr 0.1.0
 
 Initial CRAN release. `dsprrr` is experimental and its API may still evolve.

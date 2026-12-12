@@ -151,6 +151,20 @@ test_that("parse_enum_values handles various formats", {
   expect_equal(values4, c("a", "b", "c"))
 })
 
+test_that("parse_enum_values preserves quoted values", {
+  values <- parse_enum_values("'Red, BLUE', \"O'Reilly\", '[x, Y]'")
+
+  expect_identical(values, c("Red, BLUE", "O'Reilly", "[x, Y]"))
+
+  sig <- parse_signature(
+    "text -> label: enum('Red, BLUE', \"O'Reilly\", '[x, Y]')"
+  )
+  expect_identical(
+    sig@output_type@properties$label@values,
+    values
+  )
+})
+
 
 test_that("complex signatures parse correctly", {
   # RAG-style signature

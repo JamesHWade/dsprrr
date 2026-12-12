@@ -513,10 +513,8 @@ parse_type_string <- function(type_str, field_name = NULL) {
 #' Parse enum values from a string
 #' @noRd
 parse_enum_values <- function(values_str) {
-  # Remove quotes and split by comma
-  values_str <- gsub("['\"]", "", values_str)
-  values <- strsplit(values_str, "\\s*,\\s*")[[1]]
-  trimws(values)
+  values <- trimws(split_respecting_nesting(values_str, ","))
+  sub("^(['\"])(.*)\\1$", "\\2", values)
 }
 
 # ============================================================================

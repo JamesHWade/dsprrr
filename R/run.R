@@ -1916,6 +1916,7 @@ build_prompt <- function(module, inputs) {
 #' @noRd
 format_demos <- function(demos, signature) {
   demo_lines <- character()
+  output_names <- signature_output_field_names(signature@output_type)
 
   for (i in seq_along(demos)) {
     demo <- demos[[i]]
@@ -1935,7 +1936,7 @@ format_demos <- function(demos, signature) {
     if (!is.null(demo$output)) {
       demo_lines <- c(
         demo_lines,
-        paste0("Output: ", format_output(demo$output))
+        format_demo_output(demo$output, output_names)
       )
     }
 
@@ -1943,6 +1944,31 @@ format_demos <- function(demos, signature) {
   }
 
   paste(demo_lines, collapse = "\n")
+}
+
+format_demo_output <- function(output, fields) {
+  if (length(fields) == 1L && !identical(names(output), fields)) {
+    output <- stats::setNames(list(output), fields)
+  } else if (is.null(names(output)) && length(output) == length(fields)) {
+    names(output) <- fields
+  }
+
+  # Preserve the entire value when the field mapping is ambiguous.
+  if (
+    length(names(output)) == 0L ||
+      anyDuplicated(names(output)) > 0L ||
+      !all(names(output) %in% fields)
+  ) {
+    return(paste0("Output: ", format_output(output)))
+  }
+
+  fields <- intersect(fields, names(output))
+  values <- vapply(
+    output[fields],
+    \(value) paste(format_output(value), collapse = ", "),
+    character(1)
+  )
+  paste0(fields, ": ", values)
 }
 
 #' Format inputs when no template is provided
