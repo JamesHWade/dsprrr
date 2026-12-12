@@ -639,6 +639,24 @@ test_that("reduce_best_by_metric scores outputs", {
   expect_equal(result$answer, "correct")
 })
 
+test_that("reduce_best_by_metric extracts scores from feedback metrics", {
+  metric <- metric_with_feedback(function(output, expected) {
+    list(
+      score = as.numeric(identical(output$answer, expected$answer)),
+      feedback = "scored"
+    )
+  })
+  reducer <- reduce_best_by_metric(metric)
+  attr(reducer, "set_expected")(list(answer = "correct"))
+
+  result <- reducer(list(
+    list(answer = "wrong"),
+    list(answer = "correct")
+  ))
+
+  expect_equal(result$answer, "correct")
+})
+
 test_that("reduce_best_by_metric with maximize = FALSE returns lowest score", {
   # Create a metric that returns numeric scores
   length_metric <- function(output, expected) {

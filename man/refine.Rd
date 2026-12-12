@@ -22,7 +22,9 @@ refine(
 
 \item{reward_fn}{A function called as \code{reward_fn(prediction, inputs)},
 returning a score, usually between 0 and 1. The default gives 1 to every
-prediction, so pass a real reward function.}
+prediction, so pass a real reward function. For a \code{\link[=metric_with_feedback]{metric_with_feedback()}}
+result, the score determines selection and \code{feedback_template} still
+supplies the retry message.}
 
 \item{threshold}{Score at which to stop early. Default 1.}
 

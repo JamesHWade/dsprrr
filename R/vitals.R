@@ -14,7 +14,8 @@
 #'
 #' String and enum outputs, including a single string or enum field, are
 #' returned as plain text, which string scorers such as
-#' `vitals::detect_match()` can compare. Other outputs are returned as JSON,
+#' `vitals::detect_match()` can compare. A missing or zero-length prediction
+#' for a text field gives `NA_character_` for that row. Other outputs use JSON,
 #' together with per-row metadata. Rows run one after another unless
 #' `.concurrency` asks for more.
 #'
@@ -148,10 +149,12 @@ as_vitals_solver <- function(
         results$result,
         function(r) {
           if (is.list(r) && length(r) == 1) {
-            as.character(r[[1]])
-          } else {
-            as.character(r)
+            r <- r[[1]]
           }
+          if (length(r) == 0L) {
+            return(NA_character_)
+          }
+          as.character(r)
         },
         character(1)
       )

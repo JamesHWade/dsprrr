@@ -80,6 +80,46 @@ test_that("as_vitals_solver handles single-row inputs", {
   expect_equal(result$result[[1]], "echoed")
 })
 
+test_that("as_vitals_solver returns NA for empty outputs in a batch", {
+  sig <- Signature(
+    inputs = list(input(name = "text", type = "string")),
+    output_type = ellmer::type_string(),
+    instructions = "Echo"
+  )
+  mod <- module(signature = sig, template = "{text}")
+  calls <- 0L
+  mock_llm <- new_test_chat(
+    chat_structured = function(...) {
+      calls <<- calls + 1L
+      if (calls == 1L) {
+        NULL
+      } else if (calls == 2L) {
+        character()
+      } else if (calls == 3L) {
+        list(answer = NULL)
+      } else {
+        "echoed"
+      }
+    }
+  )
+
+  solver <- as_vitals_solver(mod, .llm = mock_llm)
+  result <- solver(
+    list(
+      tibble::tibble(text = "null"),
+      tibble::tibble(text = "empty"),
+      tibble::tibble(text = "wrapped"),
+      tibble::tibble(text = "present")
+    ),
+    .cache = FALSE
+  )
+
+  expect_identical(
+    result$result,
+    c(NA_character_, NA_character_, NA_character_, "echoed")
+  )
+})
+
 test_that("as_vitals_solver requires a current Chat for solver overrides", {
   mod <- module(signature("text -> answer"))
   solver <- as_vitals_solver(mod, .llm = new_test_chat())

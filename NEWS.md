@@ -1,5 +1,11 @@
 # dsprrr (development version)
 
+* `as_reward_fn()`, `best_of_n()`, `refine()` and `reduce_best_by_metric()`
+  use the score returned by feedback metrics (#215).
+
+* `as_vitals_solver()` returns `NA_character_` for missing or empty text
+  predictions and keeps the other rows in the batch (#215).
+
 * `BootstrapFewShot()` keeps all labeled output fields and passes the training
   row to multi-output metrics such as `metric_field_match()` (#187).
 

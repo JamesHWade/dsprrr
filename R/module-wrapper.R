@@ -121,8 +121,9 @@ wrapper_run_attempts <- function(
 
     score <- tryCatch(
       {
-        s <- self$reward_fn(prediction, inputs)
-        if (is.logical(s)) as.numeric(s) else s
+        normalize_metric_result(
+          self$reward_fn(prediction, inputs)
+        )$score
       },
       error = function(e) {
         cli::cli_warn(c(
@@ -459,7 +460,8 @@ BestOfNModule <- R6::R6Class(
 #' @param reward_fn A function called as `reward_fn(prediction, inputs)`,
 #'   where `prediction` is the attempt's output (a named list) and `inputs`
 #'   are the inputs given to [run()]. It returns a score, usually between 0
-#'   and 1; logical values become 0 or 1. The default gives 1 to every
+#'   and 1. Logical values become 0 or 1. For a [metric_with_feedback()]
+#'   result, the wrapper uses its score. The default gives 1 to every
 #'   prediction, so with the default `threshold` the first attempt that
 #'   succeeds is returned and `N` only limits retries after errors.
 #'   [as_reward_fn()] turns a metric into a reward function.
@@ -539,7 +541,8 @@ best_of_n <- function(
 #'
 #' @param metric A metric, such as `metric_exact_match()`. The metric
 #'   receives `prediction_field` of the prediction and the bare expected
-#'   value, so do not give it a `field` of its own.
+#'   value, so do not give it a `field` of its own. For a
+#'   [metric_with_feedback()] result, the reward is its score.
 #' @param expected_field Name of the input that holds the expected value.
 #' @param prediction_field Name of the prediction field to compare. With
 #'   `NULL`, the whole prediction is passed to the metric.
@@ -609,14 +612,7 @@ as_reward_fn <- function(
     }
 
     # Call metric
-    score <- metric(pred_value, expected)
-
-    # Convert logical to numeric
-    if (is.logical(score)) {
-      as.numeric(score)
-    } else {
-      score
-    }
+    normalize_metric_result(metric(pred_value, expected))$score
   }
 }
 
@@ -880,7 +876,9 @@ RefineModule <- R6::R6Class(
 #' @inheritParams best_of_n
 #' @param reward_fn A function called as `reward_fn(prediction, inputs)`,
 #'   returning a score, usually between 0 and 1. The default gives 1 to every
-#'   prediction, so pass a real reward function.
+#'   prediction, so pass a real reward function. For a [metric_with_feedback()]
+#'   result, the score determines selection and `feedback_template` still
+#'   supplies the retry message.
 #' @param feedback_template A glue template for the feedback. It can use
 #'   `{score}` (rounded to 3 digits), `{prediction}` (the output fields
 #'   written as `field: value`, separated by `; `) and any input field. The

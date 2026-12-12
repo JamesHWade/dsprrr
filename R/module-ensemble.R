@@ -808,7 +808,9 @@ reduce_best_by_metric <- function(
       function(i) {
         tryCatch(
           {
-            as.numeric(metric(outputs[[i]], state$expected_value))
+            normalize_metric_result(
+              metric(outputs[[i]], state$expected_value)
+            )$score
           },
           error = function(e) {
             n_scoring_errors <<- n_scoring_errors + 1
