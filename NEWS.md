@@ -19,6 +19,9 @@
 * `refine()` and `with_assertions()` include retry feedback in custom
   prediction templates that omit the feedback field (#217).
 
+* `run_async()` shares the response cache with `run()` for prediction modules.
+  Pass `.cache = FALSE` to skip it for a call (#210).
+
 * `signature()` preserves commas and apostrophes in quoted enum values (#216).
 
 * `SIMBA()` now samples another minibatch after a step fails to improve the

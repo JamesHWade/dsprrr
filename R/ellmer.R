@@ -568,7 +568,7 @@ ellmer_chat_set_runtime_params <- function(chat, params) {
   invisible(chat)
 }
 
-ellmer_chat_cache_methods_supported <- function(chat) {
+ellmer_chat_cache_methods_supported <- function(chat, async = FALSE) {
   if (!is.environment(chat) || !R6::is.R6(chat) || !inherits(chat, "Chat")) {
     return(FALSE)
   }
@@ -595,7 +595,8 @@ ellmer_chat_cache_methods_supported <- function(chat) {
     "get_tools",
     "get_system_prompt",
     "clone",
-    "chat_structured"
+    "chat_structured",
+    if (async) "chat_structured_async"
   )
   all(vapply(
     required,

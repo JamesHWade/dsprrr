@@ -11,7 +11,8 @@ run_async(
   .return_format = c("simple", "structured"),
   .trace_context = list(),
   .history = NULL,
-  .control = NULL
+  .control = NULL,
+  .cache = NULL
 )
 }
 \arguments{
@@ -39,6 +40,10 @@ execution; use synchronous \code{\link[=run]{run()}} for scalar root ReAct or RL
 
 \item{.control}{An optional \code{\link[=react_async_control]{react_async_control()}} for cooperative
 cancellation and progress reporting. Supported only for \code{\link[=react]{react()}} modules.}
+
+\item{.cache}{For prediction modules, \code{NULL} follows \code{\link[=configure_cache]{configure_cache()}},
+\code{FALSE} skips caching and \code{TRUE} uses the cache when globally enabled.
+ReAct and interpreter workflows bypass this response cache.}
 }
 \value{
 A promise that resolves to the module's output, matching
@@ -53,9 +58,11 @@ responsive and several calls can be in flight at once. Handle the result
 with the promises package, for example \code{promises::then()}.
 }
 \details{
-Prediction modules call ellmer's \code{chat_structured_async()} directly. These
-calls bypass the response cache and record one trace on either success or
-failure. Structured results include canonical usage, decisions, and any
+Prediction modules share the response cache with \code{\link[=run]{run()}}. A hit replays
+the Chat turns and resolves the promise without a provider request. Each
+invocation records one trace, including its cache status (\code{"hit"}, \code{"miss"}
+or \code{"bypass"}). Only successful calls populate the cache.
+Structured results include canonical usage, decisions, and any
 provider-supplied native reasoning blocks recorded for the current call;
 unavailable usage remains \code{NA} and absent native reasoning remains \code{NULL}.
 ReAct failures and cancellations preserve the partial native Chat history,

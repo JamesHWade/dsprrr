@@ -906,6 +906,7 @@ Module <- R6::R6Class(
     #' @param .trace_context A named JSON-compatible correlation context
     #' @param .history Explicit conversation history is not supported by async
     #'   execution.
+    #' @param .cache Per-call response cache setting. See [run_async()].
     #' @param .control Optional ReAct control from [react_async_control()] for
     #'   progress reporting and cooperative cancellation.
     #' @return A promise that resolves to the result
@@ -915,7 +916,8 @@ Module <- R6::R6Class(
       .return_format = c("simple", "structured"),
       .trace_context = list(),
       .history = NULL,
-      .control = NULL
+      .control = NULL,
+      .cache = NULL
     ) {
       reject_explicit_history_entrypoint(.history, "module$run_async()")
       if (missing(.trace_context)) {
@@ -924,7 +926,8 @@ Module <- R6::R6Class(
           ...,
           .llm = .llm,
           .return_format = .return_format,
-          .control = .control
+          .control = .control,
+          .cache = .cache
         ))
       }
       dsprrr::run_async(
@@ -933,7 +936,8 @@ Module <- R6::R6Class(
         .llm = .llm,
         .return_format = .return_format,
         .trace_context = .trace_context,
-        .control = .control
+        .control = .control,
+        .cache = .cache
       )
     },
 

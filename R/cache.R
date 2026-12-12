@@ -599,20 +599,37 @@ cached_chat_structured <- function(
   .cache = NULL,
   .observer = NULL
 ) {
-  observed <- FALSE
-  observe <- function(status, reason) {
-    if (observed) {
-      return(invisible(NULL))
-    }
-    observed <<- TRUE
-    if (is.function(.observer)) {
-      tryCatch(
-        .observer(status = status, reason = reason),
-        error = function(e) invisible(NULL)
-      )
-    }
-    invisible(NULL)
+  lookup <- cache_structured_lookup(
+    llm,
+    prompt,
+    output_type,
+    rollout_id,
+    .cache
+  )
+  if (is.function(.observer)) {
+    tryCatch(
+      .observer(status = lookup$status, reason = lookup$reason),
+      error = function(e) invisible(NULL)
+    )
   }
+  if (identical(lookup$status, "hit")) {
+    return(lookup$result)
+  }
+
+  result <- chat_structured_parts(llm, prompt, output_type)
+  cache_structured_store(lookup, llm, result)
+}
+
+# Capture the key and history before the provider can mutate the Chat.
+cache_structured_lookup <- function(
+  llm,
+  prompt,
+  output_type,
+  rollout_id = NULL,
+  .cache = NULL,
+  async = FALSE
+) {
+  bypass <- function(reason) list(status = "bypass", reason = reason)
 
   # Per-call override takes precedence over global config
   use_cache <- if (!is.null(.cache)) {
@@ -623,14 +640,16 @@ cached_chat_structured <- function(
 
   # If caching disabled (globally or per-call), make direct call
   if (!use_cache) {
-    observe("bypass", "disabled")
-    return(chat_structured_parts(llm, prompt, output_type))
+    return(bypass("disabled"))
+  }
+
+  if (async && !ellmer_chat_cache_methods_supported(llm, async = TRUE)) {
+    return(bypass("untrusted_chat"))
   }
 
   cache <- get_cache()
   if (is.null(cache)) {
-    observe("bypass", "unavailable")
-    return(chat_structured_parts(llm, prompt, output_type))
+    return(bypass("unavailable"))
   }
   disk_guard <- .dsprrr_env$cache_disk_guard
   rollout_id <- scoped_rollout_id(rollout_id)
@@ -647,8 +666,7 @@ cached_chat_structured <- function(
 
   if (inherits(fingerprint, "condition")) {
     if (inherits(fingerprint, "dsprrr_cache_untrusted_chat")) {
-      observe("bypass", "untrusted_chat")
-      return(chat_structured_parts(llm, prompt, output_type))
+      return(bypass("untrusted_chat"))
     }
     if (inherits(fingerprint, "dsprrr_cache_tools_error")) {
       cli::cli_warn(
@@ -675,8 +693,7 @@ cached_chat_structured <- function(
     } else {
       "fingerprint_unavailable"
     }
-    observe("bypass", reason)
-    return(chat_structured_parts(llm, prompt, output_type))
+    return(bypass(reason))
   }
 
   key <- cache_key(fingerprint)
@@ -687,8 +704,7 @@ cached_chat_structured <- function(
     isTRUE(disk_guard$invalid)
   if (disk_guard_failed) {
     cache_report_disk_guard_failure(disk_guard)
-    observe("bypass", "disk_trust_failed")
-    return(chat_structured_parts(llm, prompt, output_type))
+    return(bypass("disk_trust_failed"))
   }
 
   if (
@@ -697,7 +713,6 @@ cached_chat_structured <- function(
       cache_replay_turn_delta(llm, cached_entry$turn_delta)
   ) {
     increment_cache_stats("hits")
-    observe("hit", "cache_hit")
 
     # Show first-hit message if this is the first cache hit this session
     if (!isTRUE(.dsprrr_env$cache_first_hit_shown)) {
@@ -708,11 +723,14 @@ cached_chat_structured <- function(
       .dsprrr_env$cache_first_hit_shown <- TRUE
     }
 
-    return(cached_entry$result)
+    return(list(
+      status = "hit",
+      reason = "cache_hit",
+      result = cached_entry$result
+    ))
   }
 
   increment_cache_stats("misses")
-  observe("miss", "cache_miss")
   before <- tryCatch(cache_turn_snapshot(llm), error = function(e) e)
   if (inherits(before, "condition")) {
     cli::cli_warn(
@@ -723,12 +741,26 @@ cached_chat_structured <- function(
       .frequency = "once",
       .frequency_id = "cache-turn-replay-unavailable"
     )
-    return(chat_structured_parts(llm, prompt, output_type))
+    before <- NULL
   }
+  list(
+    status = "miss",
+    reason = "cache_miss",
+    cache = cache,
+    disk_guard = disk_guard,
+    key = key,
+    before = before
+  )
+}
 
-  result <- chat_structured_parts(llm, prompt, output_type)
+cache_structured_store <- function(lookup, llm, result) {
+  # A pending request must not repopulate a cleared or reconfigured cache.
+  if (is.null(lookup$before) || !identical(lookup$cache, .dsprrr_env$cache)) {
+    return(result)
+  }
+  disk_guard <- lookup$disk_guard
   turn_delta <- tryCatch(
-    cache_turn_delta(llm, before),
+    cache_turn_delta(llm, lookup$before),
     error = function(e) e
   )
   if (inherits(turn_delta, "condition")) {
@@ -745,7 +777,7 @@ cached_chat_structured <- function(
 
   set_error <- tryCatch(
     {
-      cache$set(key, cache_envelope(result, turn_delta))
+      lookup$cache$set(lookup$key, cache_envelope(result, turn_delta))
       NULL
     },
     error = function(error) error
