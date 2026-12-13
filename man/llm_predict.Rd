@@ -28,7 +28,9 @@ A parsnip model specification of class \code{llm_predict}.
 \code{llm_predict()} creates a parsnip model specification whose "dsprrr"
 engine predicts with a dsprrr module, for classification or regression on
 text columns. \code{temperature} and \code{top_p} can be marked for tuning with
-\code{tune()}; see \code{\link[=temperature]{temperature()}} and \code{\link[=top_p]{top_p()}}.
+\code{tune()}; see \code{\link[=temperature]{temperature()}} and \code{\link[=top_p]{top_p()}}. Use \code{\link[stats:update]{stats::update()}} to
+change a parameter or \code{\link[tune:tune_grid]{tune::tune_grid()}} to compare settings in a
+workflow.
 }
 \details{
 The engine is registered automatically when parsnip is loaded (see
