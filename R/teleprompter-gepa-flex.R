@@ -2308,11 +2308,14 @@ compile_gepa_components <- function(
       last_eval <- NULL
       completed_metrics <- 0L
       candidate_valid <- isTRUE(candidate$valid)
-      metric_unit_ids <- paste0(
+      candidate_unit_id <- paste0(
         "gepa:generation:",
         generation,
         ":candidate:",
-        index,
+        index
+      )
+      metric_unit_ids <- paste0(
+        candidate_unit_id,
         ":metric:",
         seq_along(metrics)
       )
@@ -2321,18 +2324,21 @@ compile_gepa_components <- function(
         if (optimizer_budget_stopped(budget)) {
           break
         }
-        evaluated <- gepa_evaluate_component_candidate(
-          program,
-          candidate,
-          validation_dataset,
-          metric = metrics[[metric_index]],
-          .llm = .llm,
-          control = control,
-          budget = budget,
-          stage = paste0("gepa_metric_", metric_index),
-          unit_id = metric_unit_ids[[metric_index]],
-          failure_score = failure_score,
-          .propagate_provider_errors = TRUE
+        evaluated <- with_rollout_scope(
+          candidate_unit_id,
+          gepa_evaluate_component_candidate(
+            program,
+            candidate,
+            validation_dataset,
+            metric = metrics[[metric_index]],
+            .llm = .llm,
+            control = control,
+            budget = budget,
+            stage = paste0("gepa_metric_", metric_index),
+            unit_id = metric_unit_ids[[metric_index]],
+            failure_score = failure_score,
+            .propagate_provider_errors = TRUE
+          )
         )
         eval_result <- evaluated$eval_result
         if (!S7::S7_inherits(eval_result, EvalResult)) {
@@ -2374,25 +2380,22 @@ compile_gepa_components <- function(
           is.null(discovery_eval) &&
           !optimizer_budget_stopped(budget)
       ) {
-        discovery_unit_id <- paste0(
-          "gepa:generation:",
-          generation,
-          ":candidate:",
-          index,
-          ":discovery"
-        )
-        discovery <- gepa_evaluate_component_candidate(
-          program,
-          candidate,
-          discovery_dataset,
-          metric = metrics[[1L]],
-          .llm = .llm,
-          control = control,
-          budget = budget,
-          stage = "gepa_discovery_metric",
-          unit_id = discovery_unit_id,
-          failure_score = failure_score,
-          .propagate_provider_errors = TRUE
+        discovery_unit_id <- paste0(candidate_unit_id, ":discovery")
+        discovery <- with_rollout_scope(
+          candidate_unit_id,
+          gepa_evaluate_component_candidate(
+            program,
+            candidate,
+            discovery_dataset,
+            metric = metrics[[1L]],
+            .llm = .llm,
+            control = control,
+            budget = budget,
+            stage = "gepa_discovery_metric",
+            unit_id = discovery_unit_id,
+            failure_score = failure_score,
+            .propagate_provider_errors = TRUE
+          )
         )
         discovery_eval <- discovery$eval_result
         if (!S7::S7_inherits(discovery_eval, EvalResult)) {

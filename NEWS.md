@@ -14,6 +14,10 @@
   `teacher_settings` while generating demos. Separate rounds can sample
   different answers without changing the student's settings (#213).
 
+* `GEPA()` caches responses separately for each candidate in a generation.
+  Metrics on the same candidate can reuse predictions. Set `reflection_temperature`
+  to control rewrites independently of task evaluation (#213).
+
 * `run_dataset()` now gives a one-row Predict dataset its own chat, so
   evaluating a single example leaves the original history intact (#213).
 

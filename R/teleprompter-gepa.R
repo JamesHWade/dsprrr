@@ -46,6 +46,9 @@
 #' candidates, their scores and lineage are stored in
 #' `optimization_result(compiled)$extensions$gepa`.
 #'
+#' When response caching is enabled, each candidate in each generation has a
+#' separate cache entry. Metrics for the same candidate can reuse predictions.
+#'
 #' ## Differences from DSPy's GEPA
 #'
 #' This is an adapted implementation. It keeps reflective rewriting guided by
@@ -103,6 +106,9 @@
 #' @param population_size Integer number of candidates per generation (default
 #'   `20L`, minimum `2L`).
 #' @param generations Integer number of generations (default `10L`).
+#' @param reflection_temperature Optional temperature for the initial rewrites
+#'   and subsequent reflection calls. The default `NULL` keeps the reflection
+#'   chat's settings. Task evaluation keeps its own settings.
 #' @param mutation_rate Probability that a child is rewritten by reflection
 #'   (default `0.1`).
 #' @param crossover_rate Probability that a child combines two parents
@@ -256,7 +262,11 @@ GEPA <- S7::new_class(
     ),
     verbose = prop_scalar_bool("verbose", default = TRUE),
     track_stats = prop_scalar_bool("track_stats", default = TRUE),
-    track_best_outputs = prop_scalar_bool("track_best_outputs", default = FALSE)
+    track_best_outputs = prop_scalar_bool(
+      "track_best_outputs",
+      default = FALSE
+    ),
+    reflection_temperature = prop_optional_temperature("reflection_temperature")
   )
 )
 
@@ -303,6 +313,12 @@ compile_gepa <- function(
   }
 
   reflection_chat <- .reflection_llm %||% .llm
+  if (!is.null(teleprompter@reflection_temperature)) {
+    reflection_chat <- apply_chat_params(
+      reflection_chat,
+      list(temperature = teleprompter@reflection_temperature)
+    )
+  }
   reflection_chat_source <- if (!is.null(.reflection_llm)) {
     "reflection_llm"
   } else if (!is.null(.llm)) {

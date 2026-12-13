@@ -135,6 +135,37 @@ test_that("GEPA compiles with reflection-based mutation", {
   expect_true(length(gepa_test_metadata(compiled)$objective_pareto_front) >= 1)
 })
 
+test_that("GEPA caches identical rewrites by candidate and shares across metrics", {
+  local_reset_cache()
+  calls <- new.env(parent = emptyenv())
+  calls$n <- 0L
+  local_cache_openai_backend(calls)
+  chat <- cache_real_chat()
+  same <- gepa_test_reflection_chat("Baseline")
+  metric <- metric_exact_match(field = "answer")
+  tp <- GEPA(
+    metrics = list(primary = metric, secondary = metric),
+    population_size = 3L,
+    generations = 1L,
+    verbose = FALSE
+  )
+  fit <- function() {
+    compile(
+      module(signature("question -> answer", instructions = "Baseline")),
+      tp,
+      data.frame(question = "ready?", answer = "ok"),
+      .llm = chat,
+      .reflection_llm = same
+    )
+  }
+
+  result <- fit()
+  expect_equal(calls$n, 3L)
+  expect_equal(optimization_result(result)$budget$metric_calls, 6L)
+  fit()
+  expect_equal(calls$n, 3L)
+})
+
 test_that("GEPA routes evaluation and reflection to separate Chats", {
   task_models <- character()
   reflection_prompts <- character()
@@ -189,6 +220,7 @@ test_that("GEPA routes evaluation and reflection to separate Chats", {
     GEPA(
       metric = function(...) 1,
       population_size = 3L,
+      reflection_temperature = 0.8,
       generations = 1L,
       verbose = FALSE
     ),
@@ -202,6 +234,11 @@ test_that("GEPA routes evaluation and reflection to separate Chats", {
   expect_length(reflection_prompts, 2L)
   expect_match(reflection_prompts[[1L]], "improving system instructions")
   expect_length(reflection_clones, 2L)
+  for (clone in reflection_clones) {
+    expect_equal(clone$get_model_object()@params$temperature, 0.8)
+  }
+  expect_null(reflection_chat$get_model_object()@params$temperature)
+  expect_null(task_chat$get_model_object()@params$temperature)
   expect_false(identical(reflection_clones[[1L]], reflection_chat))
   expect_false(identical(reflection_clones[[1L]], reflection_clones[[2L]]))
   expect_length(reflection_clones[[1L]]$get_turns(), 0L)
