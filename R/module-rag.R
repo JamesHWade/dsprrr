@@ -264,17 +264,21 @@ RAGModule <- R6::R6Class(
     extract_query = function(inputs) {
       # Look for common query field names
       query_fields <- c("query", "question", "text", "input", "prompt")
-
-      for (field in query_fields) {
-        if (field %in% names(inputs) && !is.null(inputs[[field]])) {
-          return(as.character(inputs[[field]]))
+      for (field in intersect(query_fields, names(inputs))) {
+        value <- inputs[[field]]
+        if (length(value) != 1L) {
+          next
+        }
+        query <- tryCatch(as.character(value), error = function(e) NULL)
+        if (rlang::is_string(query) && nzchar(query)) {
+          return(query)
         }
       }
 
       # Fall back to first string input
       for (name in names(inputs)) {
         value <- inputs[[name]]
-        if (is.character(value) && length(value) == 1 && nzchar(value)) {
+        if (rlang::is_string(value) && nzchar(value)) {
           return(value)
         }
       }
@@ -473,8 +477,9 @@ RAGModule <- R6::R6Class(
 #' @param chat An ellmer Chat stored on the module.
 #'
 #' @details
-#' The query is the first of the inputs `query`, `question`, `text`, `input`
-#' or `prompt`, or else the first non-empty string input. The retrieved
+#' The module tries `query`, `question`, `text`, `input` and `prompt` in order.
+#' It uses the first scalar that converts to a non-missing, non-empty string,
+#' falling back to the first non-empty string among all inputs. The retrieved
 #' documents are numbered (`[1] ...`) and added at the end of the prompt,
 #' under a `# Retrieved context` heading and the label `context_format`.
 #'

@@ -46,8 +46,9 @@ answer from them. Retrieval comes from a ragnar store or from any R
 function you supply.
 }
 \details{
-The query is the first of the inputs \code{query}, \code{question}, \code{text}, \code{input}
-or \code{prompt}, or else the first non-empty string input. The retrieved
+The module tries \code{query}, \code{question}, \code{text}, \code{input} and \code{prompt} in order.
+It uses the first scalar that converts to a non-missing, non-empty string,
+falling back to the first non-empty string among all inputs. The retrieved
 documents are numbered (\verb{[1] ...}) and added at the end of the prompt,
 under a \verb{# Retrieved context} heading and the label \code{context_format}.
 
