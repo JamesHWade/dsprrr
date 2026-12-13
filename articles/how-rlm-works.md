@@ -128,11 +128,28 @@ Host R session (dsprrr + LLM chats + tools)        Runner (.context + R code)
 
 | Helper | What it does |
 |----|----|
-| `peek(var, start, end)` | Characters `start` to `end` of a string, or elements of a vector |
+| `peek_chars(var, start, end)` | Character positions `start` to `end` in one logical document; character vectors are joined with LF |
+| `peek_lines(var, start, end)` | Complete lines `start` to `end` in one logical document; character vectors are joined with LF |
+| `peek(var, start, end)` | Legacy behavior: characters of a scalar string, or elements of a vector |
 | `search(var, pattern)` | All matches of a regular expression in `var` |
 | `llm_query(query, context_slice)` | Asks the sub-model one question about a string or multimodal slice and returns the answer |
 | `llm_query_batched(queries, slices)` | Asks several independent questions; answers come back in input order |
 | `SUBMIT(...)` | Ends the loop with the output fields |
+
+Use `locations = TRUE` to locate matches and inspect nearby lines in one
+action. The result has one row per match, with the matched text in
+`match`, one-based `line` and inclusive character positions `start` and
+`end`. The `byte_offset` column counts UTF-8 bytes before the match,
+starting from zero.
+
+``` r
+
+hits <- search(.context$document, "timeout", ignore_case = TRUE, locations = TRUE)
+if (nrow(hits)) {
+  line <- hits$line[[1]]
+  peek_lines(.context$document, line - 1, line + 1)
+}
+```
 
 ### Action reasoning modes
 

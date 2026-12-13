@@ -143,7 +143,11 @@ returns a numeric matrix of embeddings, one row per string.</p></dd>
 <dt id="arg-input-text">input_text<a class="anchor" aria-label="anchor" href="#arg-input-text"></a></dt>
 <dd><p>Optional function that turns a one-row data frame of
 inputs into the text to embed. The default pastes the signature's input
-columns together, separated by spaces.</p></dd>
+columns together, separated by spaces. Array and object fields are
+list-columns. Use <code>example$tags[[1]]</code> to read an array named <code>tags</code>
+inside a custom function with argument <code>example</code>. Pass a single array
+or object directly to <code><a href="run.html">run()</a></code>. For multiple queries, supply one value
+per row in a list-column to <code><a href="run_dataset.html">run_dataset()</a></code>.</p></dd>
 
 
 <dt id="arg-cache-embeddings">cache_embeddings<a class="anchor" aria-label="anchor" href="#arg-cache-embeddings"></a></dt>

@@ -136,10 +136,22 @@ can call:
 - `SUBMIT(...)` to finish with the output values, by position or by
   name.
 
-- `peek(var, start, end)` to look at a slice of a string (characters) or
-  a vector (elements).
+- `peek_chars(var, start, end)` to look at character positions in a
+  logical document. Ranges are one-based and inclusive, and character
+  vectors are joined with a line feed.
 
-- `search(var, pattern)` to search a variable with a regular expression.
+- `peek_lines(var, start, end)` to look at complete lines in a logical
+  document. Ranges are one-based and inclusive, and character vectors
+  are joined with a line feed.
+
+- `peek(var, start, end)` for the legacy scalar-string or vector-element
+  behavior.
+
+- `search(var, pattern)` to find matching strings. Set
+  `locations = TRUE` to get a data frame with `match`, one-based `line`,
+  one-based inclusive character positions `start` and `end`, and a
+  zero-based UTF-8 `byte_offset`. A zero-width match has
+  `end = start - 1`.
 
 - `llm_query(query, context_slice)` and
   `llm_query_batched(queries, slices)` to ask a model a sub-question and

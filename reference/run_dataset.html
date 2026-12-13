@@ -181,7 +181,9 @@ active context is inherited.</p></dd>
     <p>A tibble with the columns of <code>data</code> plus <code>result</code>, a list-column
 holding each row's output (a named list, as returned by <code><a href="run.html">run()</a></code>). With
 <code>.return_format = "structured"</code>, it also has <code>.error</code> (<code>NA</code> for rows that
-succeeded), <code>.metadata</code> and <code>.chat</code>.</p>
+succeeded), <code>.metadata</code> and <code>.chat</code>. Use <code><a href="accessors.html">get_batch_metadata()</a></code> on the
+returned data frame for native ellmer wave timings. The row metadata
+records <code>NA</code> for latency when only the wave was measured.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>

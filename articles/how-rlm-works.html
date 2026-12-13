@@ -331,9 +331,19 @@ predictor produces the outputs from the steps so far.</li>
 </tr></thead>
 <tbody>
 <tr class="odd">
+<td><code>peek_chars(var, start, end)</code></td>
+<td>Character positions <code>start</code> to <code>end</code> in one
+logical document; character vectors are joined with LF</td>
+</tr>
+<tr class="even">
+<td><code>peek_lines(var, start, end)</code></td>
+<td>Complete lines <code>start</code> to <code>end</code> in one logical
+document; character vectors are joined with LF</td>
+</tr>
+<tr class="odd">
 <td><code>peek(var, start, end)</code></td>
-<td>Characters <code>start</code> to <code>end</code> of a string, or
-elements of a vector</td>
+<td>Legacy behavior: characters of a scalar string, or elements of a
+vector</td>
 </tr>
 <tr class="even">
 <td><code>search(var, pattern)</code></td>
@@ -356,6 +366,18 @@ order</td>
 </tr>
 </tbody>
 </table>
+<p>Use <code>locations = TRUE</code> to locate matches and inspect
+nearby lines in one action. The result has one row per match, with the
+matched text in <code>match</code>, one-based <code>line</code> and
+inclusive character positions <code>start</code> and <code>end</code>.
+The <code>byte_offset</code> column counts UTF-8 bytes before the match,
+starting from zero.</p>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">hits</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/search.html" class="external-link">search</a></span><span class="op">(</span><span class="va">.context</span><span class="op">$</span><span class="va">document</span>, <span class="st">"timeout"</span>, ignore_case <span class="op">=</span> <span class="cn">TRUE</span>, locations <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="va">hits</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="va">line</span> <span class="op">&lt;-</span> <span class="va">hits</span><span class="op">$</span><span class="va">line</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span></span>
+<span>  <span class="fu">peek_lines</span><span class="op">(</span><span class="va">.context</span><span class="op">$</span><span class="va">document</span>, <span class="va">line</span> <span class="op">-</span> <span class="fl">1</span>, <span class="va">line</span> <span class="op">+</span> <span class="fl">1</span><span class="op">)</span></span>
+<span><span class="op">}</span></span></code></pre></div>
 <div class="section level3">
 <h3 id="action-reasoning-modes">Action reasoning modes<a class="anchor" aria-label="anchor" href="#action-reasoning-modes"></a>
 </h3>
@@ -387,7 +409,7 @@ RLM</a> shows a complete trajectory for a module like
 </h2>
 <p><code>llm_query()</code> reads like a function call, but the model
 call happens in your R session, not in the runner:</p>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">notes</span> <span class="op">&lt;-</span> <span class="va">.context</span><span class="op">$</span><span class="va">changes</span><span class="op">$</span><span class="va">note</span><span class="op">[</span><span class="va">.context</span><span class="op">$</span><span class="va">changes</span><span class="op">$</span><span class="va">release</span> <span class="op">==</span> <span class="st">"2.4.0"</span><span class="op">]</span></span>
 <span><span class="va">suspects</span> <span class="op">&lt;-</span> <span class="fu">llm_query</span><span class="op">(</span></span>
 <span>  <span class="st">"Which of these change notes could lower mobile checkout conversion?"</span>,</span>
@@ -428,7 +450,7 @@ are rejected explicitly.</p>
 <code>.history</code> (from <code><a href="../reference/accessors.html">get_history()</a></code> on a prior RLM
 result, or <code><a href="../reference/load_history.html">load_history()</a></code>), so a follow-up question can
 build on prior findings:</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">first</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/run.html">run</a></span><span class="op">(</span></span>
 <span>  <span class="va">analyst</span>,</span>
 <span>  sessions <span class="op">=</span> <span class="va">sessions</span>,</span>
@@ -460,7 +482,7 @@ dataset, async, and streaming entry points.</p>
 <p>The signature decides what <code>SUBMIT()</code> accepts. For
 <code>"logs -&gt; error_count: int, severity: enum('low', 'high'), evidence: list[str]"</code>,
 generated code submits named values:</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">SUBMIT</span><span class="op">(</span></span>
 <span>  error_count <span class="op">=</span> <span class="fl">7L</span>,</span>
 <span>  severity <span class="op">=</span> <span class="st">"high"</span>,</span>
@@ -478,7 +500,7 @@ is rejected when the module is created because RLM cannot check it.</p>
 </h2>
 <p>Ask for the structured result to keep the trajectory with the
 answer:</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">result</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/run.html">run</a></span><span class="op">(</span></span>
 <span>  <span class="va">analyst</span>,</span>
 <span>  sessions <span class="op">=</span> <span class="va">sessions</span>,</span>

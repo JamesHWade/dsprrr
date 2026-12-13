@@ -95,8 +95,10 @@ descriptions and described ellmer types, such as
 Other signatures:
 [`has_reasoning()`](https://jameshwade.github.io/dsprrr/reference/has_reasoning.md),
 [`input()`](https://jameshwade.github.io/dsprrr/reference/input.md),
+[`signature_equal()`](https://jameshwade.github.io/dsprrr/reference/signature_equal.md),
 [`with_instructions()`](https://jameshwade.github.io/dsprrr/reference/with_instructions.md),
 [`with_reasoning()`](https://jameshwade.github.io/dsprrr/reference/with_reasoning.md),
+[`with_updated_fields()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md),
 [`without_reasoning()`](https://jameshwade.github.io/dsprrr/reference/without_reasoning.md)
 
 ## Examples

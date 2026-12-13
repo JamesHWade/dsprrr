@@ -6,6 +6,10 @@ on text columns. `temperature` and `top_p` can be marked for tuning with
 `tune()`; see
 [`temperature()`](https://jameshwade.github.io/dsprrr/reference/temperature.md)
 and [`top_p()`](https://jameshwade.github.io/dsprrr/reference/top_p.md).
+Use [`stats::update()`](https://rdrr.io/r/stats/update.html) to change a
+parameter or
+[`tune::tune_grid()`](https://tune.tidymodels.org/reference/tune_grid.html)
+to compare settings in a workflow.
 
 ## Usage
 

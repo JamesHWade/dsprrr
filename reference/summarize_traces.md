@@ -4,6 +4,10 @@
 tokens, cost and latency, and the calls per model. Printing the result
 gives a short report.
 
+Total row latency is `NA` if any row lacks a measurement. The average
+uses only measured rows and is `NA` if there are none. Concurrent calls
+can overlap, so the sum of row latencies can exceed elapsed time.
+
 ## Usage
 
 ``` r
@@ -59,8 +63,8 @@ summarize_traces(shout)
 #> • Total cost: unknown
 #> 
 #> ── Performance 
-#> • Average latency: 0ms
-#> • Total time: 0s
+#> • Average measured row latency: 0ms
+#> • Total row latency: 0s
 #> • Tokens/request: NaN
 
 if (FALSE) { # \dontrun{

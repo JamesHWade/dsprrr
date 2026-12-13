@@ -95,7 +95,11 @@ With `epochs > 1`, the list also has `epoch_scores` (one score vector
 per epoch), `score_std` (the standard deviation of the epoch means),
 `ci_95` (a 95% confidence interval for `mean_score`) and `epoch_traces`;
 the `predictions`, `metadata`, `traces` and `data` come from the last
-epoch. An empty `data` gives a warning and an `NA` mean score.
+epoch. For structured results,
+[`get_batch_metadata()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)
+returns native ellmer wave timings across all epochs. The timing on
+`data` covers only the last epoch. An empty `data` gives a warning and
+an `NA` mean score.
 
 ## Details
 

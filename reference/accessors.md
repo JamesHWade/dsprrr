@@ -14,6 +14,9 @@ results.
 - `get_metadata()` returns the call metadata: a list for a single result
   and one list per row for a batch or an evaluation.
 
+- `get_batch_metadata()` returns batch-level metadata, including one
+  elapsed wall-time record per native ellmer wave when available.
+
 - `get_history()` returns a saved
   [`conversation_history()`](https://jameshwade.github.io/dsprrr/reference/conversation_history.md)
   from an explicit history run, or `NULL` when conversation history was
@@ -45,6 +48,8 @@ get_output(x, ...)
 
 get_metadata(x, ...)
 
+get_batch_metadata(x, ...)
+
 get_history(x, ...)
 
 get_tokens(x, ...)
@@ -73,6 +78,13 @@ get_cost(x, ...)
 
 - `get_metadata()`: a list, or a list of lists; an empty list when `x`
   has no metadata.
+
+- `get_batch_metadata()`: a list with `backend` and ordered `waves`, or
+  an empty list when `x` has no batch-level metadata. Each wave has
+  `indices`, `started_at`, `ended_at` and `elapsed_ms`. Indices refer to
+  the original batch. For a multi-epoch evaluation, `epoch` identifies
+  each wave's one-based epoch. Rows that were never dispatched have no
+  wave.
 
 - `get_history()`: a `dsprrr_history` object for a result that retained
   conversation history, or `NULL` otherwise.
@@ -109,7 +121,7 @@ get_output(result)
 #> [1] "HELLO"
 #> 
 get_metadata(result)$latency_ms
-#> [1] 0.05531311
+#> [1] 0.04577637
 # Function-backed modules make no model calls, so these are NA
 get_tokens(result)
 #> $input_tokens

@@ -147,8 +147,9 @@ prompt.</p></dd>
 
 <dt id="arg-config">config<a class="anchor" aria-label="anchor" href="#arg-config"></a></dt>
 <dd><p>A list of settings. <code>fail_on_retrieval_error = TRUE</code> turns
-retrieval errors into errors; by default they give a warning and the
-model sees "No relevant context found.".</p></dd>
+retrieval failures into errors before the model is called. By default
+they give a warning and the model sees "No relevant context found.".
+<code>$reset_copy()</code> preserves this policy and starts with no traces.</p></dd>
 
 
 <dt id="arg-chat">chat<a class="anchor" aria-label="anchor" href="#arg-chat"></a></dt>
@@ -161,8 +162,9 @@ model sees "No relevant context found.".</p></dd>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>The query is the first of the inputs <code>query</code>, <code>question</code>, <code>text</code>, <code>input</code>
-or <code>prompt</code>, or else the first non-empty string input. The retrieved
+    <p>The module tries <code>query</code>, <code>question</code>, <code>text</code>, <code>input</code> and <code>prompt</code> in order.
+It uses the first scalar that converts to a non-missing, non-empty string,
+falling back to the first non-empty string among all inputs. The retrieved
 documents are numbered (<code>[1] ...</code>) and added at the end of the prompt,
 under a <code># Retrieved context</code> heading and the label <code>context_format</code>.</p>
 <p>The context is added whether or not the signature declares a

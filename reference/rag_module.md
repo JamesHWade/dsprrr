@@ -51,8 +51,9 @@ rag_module(
 - config:
 
   A list of settings. `fail_on_retrieval_error = TRUE` turns retrieval
-  errors into errors; by default they give a warning and the model sees
-  "No relevant context found.".
+  failures into errors before the model is called. By default they give
+  a warning and the model sees "No relevant context found.".
+  `$reset_copy()` preserves this policy and starts with no traces.
 
 - chat:
 
@@ -64,11 +65,12 @@ A module (an R6 object of class `RAGModule`).
 
 ## Details
 
-The query is the first of the inputs `query`, `question`, `text`,
-`input` or `prompt`, or else the first non-empty string input. The
-retrieved documents are numbered (`[1] ...`) and added at the end of the
-prompt, under a `# Retrieved context` heading and the label
-`context_format`.
+The module tries `query`, `question`, `text`, `input` and `prompt` in
+order. It uses the first scalar that converts to a non-missing,
+non-empty string, falling back to the first non-empty string among all
+inputs. The retrieved documents are numbered (`[1] ...`) and added at
+the end of the prompt, under a `# Retrieved context` heading and the
+label `context_format`.
 
 The context is added whether or not the signature declares a
 `context_format` input, and callers never pass it to

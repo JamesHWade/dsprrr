@@ -91,6 +91,62 @@
   preserves commas and apostrophes in quoted enum values
   ([\#216](https://github.com/JamesHWade/dsprrr/issues/216)).
 
+- [`summarize_traces()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces.md)
+  and
+  [`summarize_traces_df()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces_df.md)
+  report an unknown total when any row lacks a latency measurement and
+  average only measured rows
+  ([\#202](https://github.com/JamesHWade/dsprrr/issues/202)).
+
+- [`signature_equal()`](https://jameshwade.github.io/dsprrr/reference/signature_equal.md)
+  compares the instructions, fields and nested types of two signatures,
+  including signatures read back from disk
+  ([\#197](https://github.com/JamesHWade/dsprrr/issues/197)).
+
+- [`rag_module()`](https://jameshwade.github.io/dsprrr/reference/rag_module.md)
+  skips missing, empty or multivalued query fields when looking for a
+  retrieval query. Its `$reset_copy()` method now preserves
+  `fail_on_retrieval_error` so a strict copy stops before calling the
+  model when retrieval fails
+  ([\#203](https://github.com/JamesHWade/dsprrr/issues/203)).
+
+- [`KNNFewShot()`](https://jameshwade.github.io/dsprrr/reference/KNNFewShot.md)
+  preserves array and object fields as one cell per query in
+  [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md) and
+  [`run_dataset()`](https://jameshwade.github.io/dsprrr/reference/run_dataset.md).
+  It rejects multiple values in a scalar field before embedding
+  ([\#203](https://github.com/JamesHWade/dsprrr/issues/203)).
+
+- RLM actions can use `peek_chars()` and `peek_lines()` to choose
+  explicit units for strings and character vectors. Existing `peek()`
+  calls keep their original behavior
+  ([\#226](https://github.com/JamesHWade/dsprrr/issues/226)).
+
+- In RLM actions, `search(..., locations = TRUE)` returns line numbers,
+  character positions and UTF-8 byte offsets alongside each match
+  ([\#225](https://github.com/JamesHWade/dsprrr/issues/225)).
+
+- [`get_batch_metadata()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)
+  reports elapsed milliseconds once for each native ellmer wave,
+  including each evaluation epoch. Unmeasured row latencies are `NA` in
+  results and traces
+  ([\#202](https://github.com/JamesHWade/dsprrr/issues/202)).
+
+- [`llm_predict()`](https://jameshwade.github.io/dsprrr/reference/llm_predict.md)
+  supports [`update()`](https://rdrr.io/r/stats/update.html) so
+  `tune_grid()` can apply candidate parameter values in a tidymodels
+  workflow ([\#203](https://github.com/JamesHWade/dsprrr/issues/203)).
+
+- [`with_updated_fields()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md),
+  [`append_input()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md),
+  [`prepend_input()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md),
+  [`append_output()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md),
+  [`prepend_output()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md)
+  and
+  [`delete_field()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md)
+  edit a signature without changing the original
+  ([\#197](https://github.com/JamesHWade/dsprrr/issues/197)).
+
 - [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md)
   now samples another minibatch after a step fails to improve the score.
   It stops after three consecutive misses by default. Set

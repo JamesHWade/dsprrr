@@ -11,6 +11,15 @@ Declare a task’s inputs, typed outputs and instructions.
 - [`with_instructions()`](https://jameshwade.github.io/dsprrr/reference/with_instructions.md)
   [`append_instructions()`](https://jameshwade.github.io/dsprrr/reference/with_instructions.md)
   : Replace or extend signature instructions
+- [`signature_equal()`](https://jameshwade.github.io/dsprrr/reference/signature_equal.md)
+  : Compare two signatures
+- [`with_updated_fields()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md)
+  [`append_input()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md)
+  [`prepend_input()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md)
+  [`append_output()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md)
+  [`prepend_output()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md)
+  [`delete_field()`](https://jameshwade.github.io/dsprrr/reference/with_updated_fields.md)
+  : Edit, add or delete fields in a signature
 - [`with_reasoning()`](https://jameshwade.github.io/dsprrr/reference/with_reasoning.md)
   : Add a reasoning field to a signature
 - [`without_reasoning()`](https://jameshwade.github.io/dsprrr/reference/without_reasoning.md)
@@ -123,6 +132,7 @@ asynchronously or as a stream, and read what came back.
   : Stream a module's text output asynchronously
 - [`get_output()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)
   [`get_metadata()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)
+  [`get_batch_metadata()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)
   [`get_history()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)
   [`get_tokens()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)
   [`get_cost()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)

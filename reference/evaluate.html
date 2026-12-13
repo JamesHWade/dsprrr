@@ -165,7 +165,9 @@ metrics. Traces can contain prompts, inputs and responses.</p></li>
 epoch), <code>score_std</code> (the standard deviation of the epoch means), <code>ci_95</code>
 (a 95% confidence interval for <code>mean_score</code>) and <code>epoch_traces</code>; the
 <code>predictions</code>, <code>metadata</code>, <code>traces</code> and <code>data</code> come from the last epoch.
-An empty <code>data</code> gives a warning and an <code>NA</code> mean score.</p>
+For structured results, <code><a href="accessors.html">get_batch_metadata()</a></code> returns native ellmer
+wave timings across all epochs. The timing on <code>data</code> covers only the
+last epoch. An empty <code>data</code> gives a warning and an <code>NA</code> mean score.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>

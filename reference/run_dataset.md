@@ -88,7 +88,10 @@ A tibble with the columns of `data` plus `result`, a list-column holding
 each row's output (a named list, as returned by
 [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md)). With
 `.return_format = "structured"`, it also has `.error` (`NA` for rows
-that succeeded), `.metadata` and `.chat`.
+that succeeded), `.metadata` and `.chat`. Use
+[`get_batch_metadata()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)
+on the returned data frame for native ellmer wave timings. The row
+metadata records `NA` for latency when only the wave was measured.
 
 ## Details
 

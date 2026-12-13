@@ -146,7 +146,10 @@ with elements <code>output</code> (as above), <code>chat</code> (the ellmer Chat
 error). When explicit history is supplied, the updated history is stored
 in <code>metadata$conversation_history</code>. A batch returns a list of these
 with class <code>dsprrr_batch_result</code>. Use <code><a href="accessors.html">get_output()</a></code>, <code><a href="accessors.html">get_metadata()</a></code>,
-<code><a href="accessors.html">get_history()</a></code> or <code><a href="accessors.html">get_cost()</a></code> to read them.</p>
+<code><a href="accessors.html">get_history()</a></code> or <code><a href="accessors.html">get_cost()</a></code> to read them. Native ellmer batches
+measure a group of concurrent requests (a wave) together. Read the
+elapsed milliseconds for each wave with <code><a href="accessors.html">get_batch_metadata()</a></code>. The
+<code>latency_ms</code> for an individual row is <code>NA</code> without a row measurement.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>

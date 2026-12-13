@@ -70,7 +70,12 @@ class `dsprrr_batch_result`. Use
 [`get_history()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)
 or
 [`get_cost()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)
-to read them.
+to read them. Native ellmer batches measure a group of concurrent
+requests (a wave) together. Read the elapsed milliseconds for each wave
+with
+[`get_batch_metadata()`](https://jameshwade.github.io/dsprrr/reference/accessors.md).
+The `latency_ms` for an individual row is `NA` without a row
+measurement.
 
 ## Details
 

@@ -243,9 +243,18 @@ when the provider does not return it.</p></dd>
 
 <p>Each input is available under <code>.context</code>. Besides ordinary R, the code can
 call:</p><ul><li><p><code>SUBMIT(...)</code> to finish with the output values, by position or by name.</p></li>
-<li><p><code>peek(var, start, end)</code> to look at a slice of a string (characters) or a
-vector (elements).</p></li>
-<li><p><code>search(var, pattern)</code> to search a variable with a regular expression.</p></li>
+<li><p><code>peek_chars(var, start, end)</code> to look at character positions in a logical
+document. Ranges are one-based and inclusive, and character vectors are
+joined with a line feed.</p></li>
+<li><p><code>peek_lines(var, start, end)</code> to look at complete lines in a logical
+document. Ranges are one-based and inclusive, and character vectors are
+joined with a line feed.</p></li>
+<li><p><code>peek(var, start, end)</code> for the legacy scalar-string or vector-element
+behavior.</p></li>
+<li><p><code>search(var, pattern)</code> to find matching strings. Set <code>locations = TRUE</code>
+to get a data frame with <code>match</code>, one-based <code>line</code>, one-based inclusive
+character positions <code>start</code> and <code>end</code>, and a zero-based UTF-8
+<code>byte_offset</code>. A zero-width match has <code>end = start - 1</code>.</p></li>
 <li><p><code>llm_query(query, context_slice)</code> and
 <code>llm_query_batched(queries, slices)</code> to ask a model a sub-question and
 get the answer back as a value. These count against <code>max_llm_calls</code>.</p></li>

@@ -36,7 +36,8 @@ A tibble with one row per trace and the columns `timestamp`,
 `total_tokens`, `cost` (in US dollars, when known), `model`,
 `prompt_length`, `program_artifact_id` and `trace_context`, plus the
 columns requested above. A module without traces gives an empty tibble
-and a message.
+and a message. Each `latency_ms` is the measured time for that row in
+milliseconds, or `NA` when unavailable.
 
 ## See also
 
@@ -65,8 +66,8 @@ export_traces(shout)
 #> # A tibble: 2 × 11
 #>     timestamp latency_ms input_tokens cached_input_tokens output_tokens
 #>         <dbl>      <dbl>        <int>               <int>         <int>
-#> 1 1797109193.     0.0229           NA                  NA            NA
-#> 2 1797109193.     0.0224           NA                  NA            NA
+#> 1 1797204398.     0.0196           NA                  NA            NA
+#> 2 1797204398.     0.0215           NA                  NA            NA
 #> # ℹ 6 more variables: total_tokens <int>, cost <dbl>, model <chr>,
 #> #   prompt_length <int>, program_artifact_id <chr>, trace_context <list>
 export_traces(shout, include_outputs = TRUE)$output
