@@ -1,5 +1,9 @@
 # dsprrr (development version)
 
+* `SIMBA()` samples each minibatch attempt independently with caching enabled.
+  Set `variability_temperature` to change sampling while finding hard examples
+  without changing how candidates are scored (#213).
+
 * `run_dataset()` now gives a one-row Predict dataset its own chat, so
   evaluating a single example leaves the original history intact (#213).
 

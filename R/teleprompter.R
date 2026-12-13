@@ -124,6 +124,27 @@ prop_optional_seed <- function(
   )
 }
 
+prop_optional_temperature <- function(name, default = NULL) {
+  S7::new_property(
+    S7::class_any,
+    default = default,
+    validator = function(value) {
+      if (is.null(value)) {
+        return(NULL)
+      }
+      if (
+        !is.numeric(value) ||
+          length(value) != 1L ||
+          !is.finite(value) ||
+          value < 0
+      ) {
+        return(paste(name, "must be a finite non-negative number or NULL"))
+      }
+      NULL
+    }
+  )
+}
+
 prop_optional_log_dir <- function(
   default = NULL,
   require_nonempty = FALSE,
