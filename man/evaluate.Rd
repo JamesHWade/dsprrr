@@ -64,7 +64,9 @@ With \code{epochs > 1}, the list also has \code{epoch_scores} (one score vector 
 epoch), \code{score_std} (the standard deviation of the epoch means), \code{ci_95}
 (a 95\% confidence interval for \code{mean_score}) and \code{epoch_traces}; the
 \code{predictions}, \code{metadata}, \code{traces} and \code{data} come from the last epoch.
-An empty \code{data} gives a warning and an \code{NA} mean score.
+For structured results, \code{\link[=get_batch_metadata]{get_batch_metadata()}} returns native ellmer
+wave timings across all epochs. The timing on \code{data} covers only the
+last epoch. An empty \code{data} gives a warning and an \code{NA} mean score.
 }
 \description{
 \code{evaluate()} runs a module on every row of a data frame (as

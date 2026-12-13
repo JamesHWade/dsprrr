@@ -176,6 +176,8 @@ test_that("concurrency is the only public batch control", {
   )
   expect_identical(omitted[[1]]$metadata$requested_backend, "sequential")
   expect_identical(omitted[[1]]$metadata$effective_backend, "sequential")
+  expect_identical(get_batch_metadata(omitted), list())
+  expect_gte(omitted[[1]]$metadata$latency_ms, 0)
 })
 
 test_that("run_dataset forwards explicit concurrency", {
@@ -412,6 +414,13 @@ test_that("ellmer error budgets stop later bounded waves", {
 
   expect_identical(calls, 1L)
   expect_match(result[[1]]$metadata$error, "ellmer wave failed")
+  waves <- get_batch_metadata(result)$waves
+  expect_length(waves, 1L)
+  expect_identical(waves[[1]]$indices, 1:2)
+  expect_identical(
+    vapply(get_metadata(result), `[[`, numeric(1), "latency_ms"),
+    rep(NA_real_, 5L)
+  )
   expect_equal(result[[2]]$output$answer, "second")
   expect_true(all(vapply(
     result[3:5],

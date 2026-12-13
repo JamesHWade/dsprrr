@@ -250,3 +250,190 @@ test_that("RAGModule uses shared caching, rollout_id, multimodal payloads, and t
   )
   expect_true(is.na(r_na$metadata[[1]]$total_tokens))
 })
+
+test_that("RAG retrieval errors and empty results are handled", {
+  local_reset_cache()
+  prompts <- character()
+  llm <- new_test_chat(
+    chat_structured = function(prompt, ...) {
+      prompts <<- c(prompts, prompt)
+      list(answer = "Paris")
+    }
+  )
+  failing_retriever <- function(query, k) stop("retriever unavailable")
+  fail_open <- rag_module(
+    "question -> answer",
+    retriever = failing_retriever,
+    config = list(fail_on_retrieval_error = FALSE)
+  )
+  expect_warning(
+    result <- run(
+      fail_open,
+      question = "Capital of France?",
+      .llm = llm,
+      .cache = FALSE
+    ),
+    "Retriever failed, continuing with empty context"
+  )
+  expect_equal(result$answer, "Paris")
+  expect_match(prompts[[1]], "No relevant context found.", fixed = TRUE)
+
+  fail_closed <- rag_module(
+    "question -> answer",
+    retriever = failing_retriever,
+    config = list(fail_on_retrieval_error = TRUE)
+  )
+  expect_error(
+    fail_closed$forward(
+      list(question = "Capital of France?"),
+      .llm = llm,
+      trace = FALSE,
+      .cache = FALSE
+    ),
+    "Retriever failed"
+  )
+
+  empty <- rag_module(
+    "question -> answer",
+    retriever = function(query, k) character()
+  )
+  expect_message(
+    result <- run(
+      empty,
+      question = "Not in the index",
+      .llm = llm,
+      .cache = FALSE
+    ),
+    "No documents matched the retrieval query"
+  )
+  expect_equal(result$answer, "Paris")
+  expect_match(prompts[[2]], "No relevant context found.", fixed = TRUE)
+})
+
+test_that("RAGModule retrieves text from a ragnar store", {
+  skip_if_not_installed("ragnar")
+  local_reset_cache()
+  prompts <- character()
+  calls <- list()
+  store <- structure(list(id = "test-store"), class = "fake_ragnar_store")
+  testthat::local_mocked_bindings(
+    ragnar_retrieve = function(store, text, top_k = 3L, ...) {
+      calls <<- append(
+        calls,
+        list(list(store = store, text = text, top_k = top_k))
+      )
+      data.frame(text = c("Stored first passage.", "Stored second passage."))
+    },
+    .package = "ragnar"
+  )
+  llm <- new_test_chat(
+    chat_structured = function(prompt, ...) {
+      prompts <<- c(prompts, prompt)
+      list(answer = "Grounded")
+    }
+  )
+  rag <- rag_module("question -> answer", store = store, k = 2L)
+
+  result <- run(
+    rag,
+    question = "Find stored facts",
+    .llm = llm,
+    .cache = FALSE
+  )
+
+  expect_equal(result$answer, "Grounded")
+  expect_length(calls, 1L)
+  expect_identical(calls[[1]]$store, store)
+  expect_identical(calls[[1]]$text, "Find stored facts")
+  expect_identical(calls[[1]]$top_k, 2L)
+  expect_match(prompts[[1]], "[1] Stored first passage.", fixed = TRUE)
+  expect_match(prompts[[1]], "[2] Stored second passage.", fixed = TRUE)
+})
+
+test_that("RAGModule extracts preferred and fallback query inputs", {
+  local_reset_cache()
+  queries <- character()
+  llm <- new_test_chat(
+    chat_structured = function(...) list(answer = "ok")
+  )
+  rag <- rag_module(
+    "question -> answer",
+    retriever = function(query, k) {
+      queries <<- c(queries, query)
+      "A passage"
+    }
+  )
+  call <- function(batch) {
+    rag$forward(batch, .llm = llm, trace = FALSE, .cache = FALSE)
+  }
+
+  call(list(query = "query value", question = "question value"))
+  call(list(query = 42))
+  call(list(query = factor("factor value")))
+  call(list(other = "fallback value"))
+  call(list(query = NA_character_, question = "", text = "text fallback"))
+  call(list(query = c("a", "b"), other = "scalar"))
+
+  expect_identical(
+    queries,
+    c(
+      "query value",
+      "42",
+      "factor value",
+      "fallback value",
+      "text fallback",
+      "scalar"
+    )
+  )
+  expect_error(
+    call(list(number = 42)),
+    "Could not extract query"
+  )
+})
+
+test_that("RAG reset copies keep strict retrieval and start with no traces", {
+  local_reset_cache()
+  calls <- 0L
+  llm <- new_test_chat(
+    chat_structured = function(...) {
+      calls <<- calls + 1L
+      list(answer = "ok")
+    }
+  )
+  retriever <- function(query, k) {
+    if (query == "outage") {
+      stop("retriever unavailable")
+    }
+    "A passage"
+  }
+  rag <- rag_module(
+    "question -> answer",
+    retriever = retriever,
+    k = 2L,
+    context_format = "evidence",
+    config = list(fail_on_retrieval_error = TRUE),
+    chat = llm
+  )
+  run(rag, question = "A question", .cache = FALSE)
+  expect_identical(calls, 1L)
+
+  copy <- rag$reset_copy()
+
+  expect_s3_class(copy, "RAGModule")
+  expect_false(identical(copy, rag))
+  expect_identical(copy$signature, rag$signature)
+  expect_identical(copy$retriever, rag$retriever)
+  expect_identical(copy$k, 2L)
+  expect_identical(copy$context_format, "evidence")
+  expect_length(rag$state$traces, 1L)
+  expect_length(copy$state$traces, 0L)
+
+  calls <- 0L
+  for (mod in list(rag, copy)) {
+    expect_error(
+      run(mod, question = "outage", .cache = FALSE),
+      "Retriever failed"
+    )
+    expect_identical(calls, 0L)
+  }
+})

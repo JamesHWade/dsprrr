@@ -22,6 +22,10 @@ when a cost is unknown). For a module with traces, it also has
 \code{summarize_traces()} totals a module's traces: the number of calls,
 tokens, cost and latency, and the calls per model. Printing the result
 gives a short report.
+
+Total row latency is \code{NA} if any row lacks a measurement. The average
+uses only measured rows and is \code{NA} if there are none. Concurrent calls
+can overlap, so the sum of row latencies can exceed elapsed time.
 }
 \examples{
 shout <- module_fn(

@@ -337,9 +337,101 @@ test_that("peek handles scalar and vector boundaries without reverse slices", {
 })
 
 
+test_that("document peeks join character vectors and preserve UTF-8", {
+  env <- new.env(parent = baseenv())
+  env$.context <- list()
+  eval(
+    parse(
+      text = create_rlm_prelude(
+        has_sub_lm = FALSE,
+        control_nonce = "document-peek-test"
+      )
+    ),
+    envir = env
+  )
+
+  document <- c("alpha", "\u03b2eta\ngamma", "\U0001f600delta")
+  expect_identical(
+    env$peek_chars(document, 1, 12),
+    "alpha\n\u03b2eta\ng"
+  )
+  expect_identical(
+    env$peek_chars(document, 7, 10),
+    "\u03b2eta"
+  )
+  expect_identical(
+    env$peek_lines(document, 1, 4),
+    c("alpha", "\u03b2eta", "gamma", "\U0001f600delta")
+  )
+  expect_identical(
+    env$peek_lines(c("first", "", "third"), 1, 4),
+    c("first", "", "third")
+  )
+  expect_identical(
+    env$peek_lines("first\n", 1, 2),
+    c("first", "")
+  )
+  expect_identical(
+    env$peek_chars(c("first", "", "third"), 1, 6),
+    "first\n"
+  )
+  expect_identical(env$peek_lines("one line", 1, 1), "one line")
+  expect_identical(env$peek_lines("one line", 2, 3), character())
+  expect_identical(env$peek_chars(character(), 1, 10), character())
+  expect_identical(env$peek_lines(character(), 1, 10), character())
+  expect_identical(env$peek_chars(NA_character_, 1, 10), NA_character_)
+  expect_identical(env$peek_lines(NA_character_, 1, 10), NA_character_)
+
+  invalid_bounds <- list(
+    function() env$peek_chars("abc", NA_real_, 2),
+    function() env$peek_lines("abc", 1.5, 2),
+    function() env$peek_chars("abc", 1, Inf),
+    function() env$peek_lines("abc", c(1, 2), 2)
+  )
+  for (call in invalid_bounds) {
+    error <- capture_rlm_tools_error(call())
+    expect_s3_class(error, "error")
+    expect_match(conditionMessage(error), "finite whole number", fixed = TRUE)
+  }
+})
+
+
 test_that("query replay uses a reserved context field", {
   expect_identical(
     rlm_control_replay_field(),
     ".dsprrr_rlm_control_replay"
   )
+})
+
+test_that("RLM search locations agree with both document peeks", {
+  env <- new.env(parent = baseenv())
+  env$.context <- list()
+  eval(parse(text = create_rlm_prelude(has_sub_lm = FALSE)), envir = env)
+  lines <- c("\u00e9x", "", "\U0001f41dXx")
+  doc <- paste(lines, collapse = "\n")
+  expect_identical(env$search(lines, "x", TRUE), c("x", "X", "x"))
+  hits <- env$search(lines, "x", ignore_case = TRUE, locations = TRUE)
+  expect_identical(hits, env$search(doc, "x", TRUE, locations = TRUE))
+  expect_identical(
+    hits,
+    data.frame(
+      match = c("x", "X", "x"),
+      line = c(1L, 3L, 3L),
+      start = c(2L, 6L, 7L),
+      end = c(2L, 6L, 7L),
+      byte_offset = c(2L, 9L, 10L)
+    )
+  )
+  span <- env$search(lines, "x\\n\\n.", locations = TRUE)
+  expect_identical(env$peek_chars(doc, span$start, span$end), span$match)
+  expect_identical(env$peek_lines(doc, hits$line[2], hits$line[2]), lines[3])
+
+  boundary <- env$search(doc, "$", locations = TRUE)
+  expect_identical(boundary$end, boundary$start - 1L)
+  expect_identical(boundary$byte_offset, 11L)
+  for (text in list(NA_character_, character(), "", "other")) {
+    empty <- env$search(text, "x", locations = TRUE)
+    expect_identical(empty, hits[0, ])
+  }
+  expect_error(env$search(doc, "x", locations = NA), "locations")
 })

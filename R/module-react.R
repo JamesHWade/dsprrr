@@ -722,7 +722,7 @@ ReactModule <- R6::R6Class(
           )
         }
         cli::cli_text(
-          "  Total latency: {round(trace_summary$total_latency_ms / 1000, 2)}s"
+          "  Total row latency: {format_trace_latency(trace_summary$total_latency_ms, seconds = TRUE)}"
         )
       }
 

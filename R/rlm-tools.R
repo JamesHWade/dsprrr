@@ -9,7 +9,9 @@
 #'
 #' - `SUBMIT(...)`: Terminate and return final output values
 #' - `peek(var, start, end)`: View a slice of a variable
-#' - `search(var, pattern)`: Regex search in variable
+#' - `peek_chars(var, start, end)`: View character positions in a document
+#' - `peek_lines(var, start, end)`: View complete lines in a document
+#' - `search(var, pattern)`: Regex matches or a table with `locations = TRUE`
 #' - `llm_query(query, context_slice)`: Request a recursive LLM call
 #' - `llm_query_batched(queries, slices)`: Request batched LLM calls
 #'
@@ -393,9 +395,9 @@ SUBMIT <- base::local({
 # RLM Tools - Injected by dsprrr
 # ============================================
 
-# peek: View a slice of a character variable
-# Useful for exploring large text contexts
-peek <- base::local({
+# Shared validation and document normalization for the explicit peeks. Keep
+# these helpers private so only the documented functions enter the guest scope.
+.rlm_peek_helpers <- base::local({
   .index <- function(value, name) {
     valid <- base::is.numeric(value) &&
       base::length(value) == 1L &&
@@ -407,6 +409,23 @@ peek <- base::local({
     }
     value
   }
+  .document <- function(value) {
+    if (!base::is.character(value)) {
+      value <- base::as.character(value)
+    }
+    if (base::length(value) > 1L) {
+      value <- base::paste(value, collapse = "\\n")
+    }
+    value
+  }
+
+  base::list(index = .index, document = .document)
+})
+
+# peek: View a slice of a character variable
+# Useful for exploring large text contexts
+peek <- base::local({
+  .index <- .rlm_peek_helpers$index
 
   function(var, start = 1L, end = 1000L) {
     if (!base::is.character(var)) {
@@ -445,26 +464,116 @@ peek <- base::local({
   }
 })
 
-# search: Regex search in a variable
-# Returns all matches as a character vector
-search <- function(var, pattern, ignore_case = FALSE) {
-  if (!base::is.character(var)) {
-    var <- base::as.character(var)
+# peek_chars: View character positions in the logical document. Character
+# vectors use the same LF-joined document representation as search().
+peek_chars <- base::local({
+  .index <- .rlm_peek_helpers$index
+  .document <- .rlm_peek_helpers$document
+
+  function(var, start = 1L, end = 1000L) {
+    start <- .index(start, "start")
+    end <- .index(end, "end")
+    var <- .document(var)
+
+    if (base::length(var) == 0L) {
+      return(base::character())
+    }
+    if (base::is.na(var)) {
+      return(NA_character_)
+    }
+
+    total_chars <- base::nchar(var, type = "chars")
+    start <- base::max(1, start)
+    end <- base::min(total_chars, end)
+    if (start > total_chars || end < start) {
+      return("")
+    }
+
+    base::substr(var, start, end)
   }
+})
 
-  # Collapse to single string if vector
-  if (base::length(var) > 1) {
-    var <- base::paste(var, collapse = "\\n")
+# peek_lines: View complete lines in the logical document. Character vectors
+# use the same LF-joined document representation as search().
+peek_lines <- base::local({
+  .index <- .rlm_peek_helpers$index
+  .document <- .rlm_peek_helpers$document
+
+  function(var, start = 1L, end = 100L) {
+    start <- .index(start, "start")
+    end <- .index(end, "end")
+    var <- .document(var)
+
+    if (base::length(var) == 0L) {
+      return(base::character())
+    }
+    if (base::is.na(var)) {
+      return(NA_character_)
+    }
+
+    lines <- base::strsplit(var, "\\n", fixed = TRUE)[[1L]]
+    if (base::endsWith(var, "\\n")) {
+      lines <- base::c(lines, "")
+    }
+    total_lines <- base::length(lines)
+    start <- base::max(1, start)
+    end <- base::min(total_lines, end)
+    if (start > total_lines || end < start) {
+      return(base::character())
+    }
+
+    lines[base::seq.int(start, end)]
   }
+})
 
-  # Find all matches
-  matches <- base::regmatches(
-    var,
-    base::gregexpr(pattern, var, ignore.case = ignore_case, perl = TRUE)
-  )
+# search: Return matching strings or locations in the same document as peek.
+search <- base::local({
+  .document <- .rlm_peek_helpers$document
 
-  base::unlist(matches)
-}
+  function(var, pattern, ignore_case = FALSE, locations = FALSE) {
+    if (!base::is.logical(locations) || base::length(locations) != 1L ||
+        base::is.na(locations)) {
+      base::stop("locations must be TRUE or FALSE", call. = FALSE)
+    }
+
+    text <- .document(var)
+    if (locations) {
+      text <- base::enc2utf8(text)
+    }
+    hits <- base::gregexpr(pattern, text, ignore.case = ignore_case, perl = TRUE)
+    matches <- base::unlist(base::regmatches(text, hits))
+    if (!locations) {
+      return(matches)
+    }
+
+    if (!base::length(matches)) {
+      return(base::data.frame(
+        match = base::character(), line = base::integer(),
+        start = base::integer(), end = base::integer(),
+        byte_offset = base::integer()
+      ))
+    }
+
+    start <- base::as.integer(hits[[1L]])
+    end <- start + base::attr(hits[[1L]], "match.length") - 1L
+    breaks <- base::gregexpr("\\n", text, fixed = TRUE)[[1L]]
+    line <- 1L + base::findInterval(start - 1L, breaks[breaks > 0L])
+
+    # Map character positions to UTF-8 byte offsets once per document.
+    # The final entry covers a zero-width match at the end of the text.
+    offset <- start - 1L
+    if (base::nchar(text, "bytes") != base::nchar(text, "chars")) {
+      bytes <- base::as.integer(base::charToRaw(text))
+      first <- base::which(bytes < 128L | bytes >= 192L)
+      offset <- base::c(first - 1L, base::length(bytes))[start]
+    }
+    base::data.frame(
+      match = base::unname(matches), line = line,
+      start = start, end = end, byte_offset = offset
+    )
+  }
+})
+base::rm(.rlm_peek_helpers)
 '
 
   # Recursive query tools (only if sub_lm is available)

@@ -41,6 +41,7 @@ Imports:
     R6,
     rlang,
     S7 (>= 1.0.0),
+    stats,
     tibble,
     withr
 Suggests:
@@ -67,6 +68,7 @@ Suggests:
     tune,
     vcr (>= 2.0.0),
     vitals,
+    workflows,
     yardstick
 Collate:
     'accessors.R'
@@ -143,6 +145,7 @@ Collate:
     'run-batch-mirai.R'
     'run-batch.R'
     'run.R'
+    'signature-fields.R'
     'signature-parser.R'
     'signature-transforms.R'
     'signature.R'

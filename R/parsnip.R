@@ -13,7 +13,9 @@ NULL
 #' `llm_predict()` creates a parsnip model specification whose "dsprrr"
 #' engine predicts with a dsprrr module, for classification or regression on
 #' text columns. `temperature` and `top_p` can be marked for tuning with
-#' `tune()`; see [temperature()] and [top_p()].
+#' `tune()`; see [temperature()] and [top_p()]. Use [stats::update()] to
+#' change a parameter or [tune::tune_grid()] to compare settings in a
+#' workflow.
 #'
 #' @details
 #' The engine is registered automatically when parsnip is loaded (see
@@ -89,7 +91,8 @@ print.llm_predict <- function(x, ...) {
   tuned <- vapply(
     x$args,
     function(a) {
-      expr <- rlang::quo_get_expr(a)
+      # Parameter lists can replace a quosure with a concrete value.
+      expr <- rlang::get_expr(a)
       rlang::is_call(expr, "tune", ns = c("", "parsnip", "tune"))
     },
     logical(1)
@@ -100,6 +103,33 @@ print.llm_predict <- function(x, ...) {
   }
 
   invisible(x)
+}
+
+#' @importFrom stats update
+#' @export
+update.llm_predict <- function(
+  object,
+  parameters = NULL,
+  signature = NULL,
+  temperature = NULL,
+  top_p = NULL,
+  fresh = FALSE,
+  ...
+) {
+  args <- list(
+    signature = rlang::enquo(signature),
+    temperature = rlang::enquo(temperature),
+    top_p = rlang::enquo(top_p)
+  )
+
+  parsnip::update_spec(
+    object = object,
+    parameters = parameters,
+    args_enquo_list = args,
+    fresh = fresh,
+    cls = "llm_predict",
+    ...
+  )
 }
 
 #' Register the dsprrr engine with parsnip

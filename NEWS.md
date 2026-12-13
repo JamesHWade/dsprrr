@@ -47,6 +47,40 @@
 
 * `signature()` preserves commas and apostrophes in quoted enum values (#216).
 
+* `summarize_traces()` and `summarize_traces_df()` report an unknown total
+  when any row lacks a latency measurement and average only measured rows
+  (#202).
+
+* `signature_equal()` compares the instructions, fields and nested types
+  of two signatures, including signatures read back from disk (#197).
+
+* `rag_module()` skips missing, empty or multivalued query fields when
+  looking for a retrieval query. Its `$reset_copy()` method now preserves
+  `fail_on_retrieval_error` so a strict copy stops before calling the model
+  when retrieval fails (#203).
+
+* `KNNFewShot()` preserves array and object fields as one cell per query in
+  `run()` and `run_dataset()`. It rejects multiple values in a scalar field
+  before embedding (#203).
+
+* RLM actions can use `peek_chars()` and `peek_lines()` to choose explicit
+  units for strings and character vectors. Existing `peek()` calls keep
+  their original behavior (#226).
+
+* In RLM actions, `search(..., locations = TRUE)` returns line numbers,
+  character positions and UTF-8 byte offsets alongside each match (#225).
+
+* `get_batch_metadata()` reports elapsed milliseconds once for each native
+  ellmer wave, including each evaluation epoch. Unmeasured row latencies
+  are `NA` in results and traces (#202).
+
+* `llm_predict()` supports `update()` so `tune_grid()` can apply candidate
+  parameter values in a tidymodels workflow (#203).
+
+* `with_updated_fields()`, `append_input()`, `prepend_input()`, `append_output()`,
+  `prepend_output()` and `delete_field()` edit a signature without changing
+  the original (#197).
+
 * `SIMBA()` now samples another minibatch after a step fails to improve the
   score. It stops after three consecutive misses by default. Set
   `patience = 1L` to restore the previous stopping rule (#222).

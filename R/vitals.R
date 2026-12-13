@@ -1142,6 +1142,10 @@ as_dsprrr_traces <- function(
 #' module; use it for traces exported with [export_traces()] or converted from
 #' vitals with [as_dsprrr_traces()].
 #'
+#' Total row latency is `NA` if any row lacks a measurement. The average
+#' uses only measured rows and is `NA` if there are none. Concurrent calls
+#' can overlap, so the sum of row latencies can exceed elapsed time.
+#'
 #' @param traces A traces data frame with `input_tokens`, `output_tokens`,
 #'   `total_tokens`, `latency_ms`, `cost` and, optionally, `model` columns.
 #'
@@ -1199,7 +1203,7 @@ summarize_traces_df <- function(traces) {
     total_tokens <- total_input + total_output
   }
 
-  total_latency <- sum(traces$latency_ms, na.rm = TRUE)
+  latency <- traces$latency_ms %||% NA_real_
   total_cost <- sum(traces$cost, na.rm = TRUE)
 
   # Model usage breakdown
@@ -1223,8 +1227,8 @@ summarize_traces_df <- function(traces) {
       total_input_tokens = total_input,
       total_output_tokens = total_output,
       total_cost = total_cost,
-      total_latency_ms = total_latency,
-      avg_latency_ms = total_latency / n,
+      total_latency_ms = sum(latency),
+      avg_latency_ms = mean_trace_latency(latency),
       avg_tokens_per_request = total_tokens / n,
       token_breakdown = list(
         input = total_input,

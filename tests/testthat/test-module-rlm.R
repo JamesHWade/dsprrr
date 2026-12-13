@@ -579,6 +579,8 @@ test_that("rlm_module validates tool names", {
   for (reserved_name in c(
     ".context",
     ".rlm_output_fields",
+    "peek_chars",
+    "peek_lines",
     "list",
     "length",
     "names"
@@ -1056,6 +1058,22 @@ test_that("RLM search function works in REPL", {
 
   expect_true(grepl("test@example.com", result$output[[1]]$answer))
   expect_true(grepl("info@example.org", result$output[[1]]$answer))
+
+  locate <- create_mock_rlm_llm(list(
+    list(
+      reasoning = "Find the line containing the address",
+      code = paste(
+        "hit <- search(.context$document, 'info@', locations = TRUE)",
+        "SUBMIT(peek_lines(.context$document, hit$line, hit$line))",
+        sep = "\n"
+      )
+    )
+  ))
+  result <- rlm$forward(
+    list(document = "Contact us.\nEmail info@example.org\nMore info."),
+    .llm = locate
+  )
+  expect_identical(result$output[[1]]$answer, "Email info@example.org")
 })
 
 # ============================================================================
@@ -1580,6 +1598,17 @@ test_that("create_rlm_prelude includes peek function", {
   expect_true(grepl("peek <- base::local", prelude, fixed = TRUE))
 })
 
+test_that("create_rlm_prelude includes document peek functions", {
+  prelude <- dsprrr:::create_rlm_prelude(
+    max_llm_calls = 50,
+    has_sub_lm = FALSE,
+    custom_tools = list()
+  )
+
+  expect_true(grepl("peek_chars <- base::local", prelude, fixed = TRUE))
+  expect_true(grepl("peek_lines <- base::local", prelude, fixed = TRUE))
+})
+
 test_that("create_rlm_prelude includes search function", {
   prelude <- dsprrr:::create_rlm_prelude(
     max_llm_calls = 50,
@@ -1587,7 +1616,11 @@ test_that("create_rlm_prelude includes search function", {
     custom_tools = list()
   )
 
-  expect_true(grepl("search <- function", prelude, fixed = TRUE))
+  env <- new.env(parent = baseenv())
+  env$.context <- list()
+  eval(parse(text = prelude), envir = env)
+  expect_true(is.function(env$search))
+  expect_identical(env$search("one two", "two", locations = TRUE)$start, 5L)
 })
 
 test_that("create_rlm_prelude includes llm_query when sub_lm enabled", {

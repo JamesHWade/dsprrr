@@ -45,8 +45,10 @@ signature(
 Other signatures:
 \code{\link[=has_reasoning]{has_reasoning()}},
 \code{\link[=signature]{signature()}},
+\code{\link[=signature_equal]{signature_equal()}},
 \code{\link[=with_instructions]{with_instructions()}},
 \code{\link[=with_reasoning]{with_reasoning()}},
+\code{\link[=with_updated_fields]{with_updated_fields()}},
 \code{\link[=without_reasoning]{without_reasoning()}}
 }
 \concept{signatures}

@@ -325,6 +325,95 @@ test_that("KNNFewShot with custom input_text function", {
   expect_true(grepl("\\|", selection$query_text)) # Used custom format
 })
 
+test_that("KNNFewShot keeps structured inputs in one row", {
+  sig <- signature(
+    inputs = list(input("tags", "array"), input("record", "object")),
+    output_type = ellmer::type_object(answer = ellmer::type_string())
+  )
+  train <- tibble::tibble(
+    tags = list(c("one", "two"), "three"),
+    record = list(list(source = "a", id = 1), list(source = "b", id = 2)),
+    answer = c("first", "second")
+  )
+  seen <- list()
+  input_text <- function(example) {
+    seen[[length(seen) + 1L]] <<- example
+    paste(c(example$tags[[1]], example$record[[1]]$source), collapse = " ")
+  }
+  compiled <- compile(
+    module(sig),
+    KNNFewShot(k = 1L, vectorizer = fake_vectorizer, input_text = input_text),
+    train
+  )
+  seen <- list()
+  query <- list(tags = c("x", "y"), record = list(source = "query", id = 3))
+  result <- compiled$forward(query, .llm = mock_llm, .cache = FALSE)
+  expect_s3_class(result, "tbl_df")
+  expect_length(seen, 1L)
+  expect_equal(nrow(seen[[1]]), 1L)
+  expect_identical(lapply(seen[[1]], `[[`, 1L), query)
+  expect_identical(compiled$last_selection()$query_text, "x y query")
+
+  batch <- train[c("tags", "record")]
+  compiled$forward(batch, .llm = mock_llm, .cache = FALSE)
+  expect_identical(seen[[2]], batch[1, ])
+  expect_identical(seen[[3]], batch[2, ])
+
+  seen <- list()
+  single <- run(
+    compiled,
+    tags = query$tags,
+    record = query$record,
+    .llm = mock_llm,
+    .cache = FALSE
+  )
+  expect_identical(single, result$output[[1L]])
+  expect_identical(lapply(seen[[1]], `[[`, 1L), query)
+
+  results <- run_dataset(
+    compiled,
+    batch,
+    .llm = mock_llm,
+    .cache = FALSE,
+    .return_format = "structured"
+  )
+  expect_true(all(is.na(results$.error)))
+  expect_identical(seen[[2]], batch[1, ])
+  expect_identical(seen[[3]], batch[2, ])
+
+  run(
+    compiled,
+    tags = character(),
+    record = query$record,
+    .llm = mock_llm,
+    .cache = FALSE
+  )
+  expect_identical(seen[[4]]$tags[[1]], character())
+})
+
+test_that("KNNFewShot rejects expanded scalar inputs before embedding", {
+  calls <- 0L
+  vectorizer <- function(texts) {
+    calls <<- calls + 1L
+    fake_vectorizer(texts)
+  }
+  compiled <- compile(
+    module(signature("question -> answer")),
+    KNNFewShot(k = 1L, vectorizer = vectorizer),
+    data.frame(question = c("Q1", "Q2"), answer = c("A1", "A2"))
+  )
+  calls <- 0L
+  for (value in list(c("Q1", "Q2"), list(question = "Q1"))) {
+    expect_error(
+      compiled$forward(list(question = value), .llm = mock_llm),
+      class = "dsprrr_knn_input_shape_error"
+    )
+  }
+  expect_identical(calls, 0L)
+  expect_identical(compiled$state$knn_queries, 0L)
+  expect_null(compiled$last_selection())
+})
+
 test_that("KNNFewShot merge_demos preserves original demos", {
   sig <- Signature(
     inputs = list(input(name = "question", type = "string")),

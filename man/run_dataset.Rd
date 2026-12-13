@@ -55,7 +55,9 @@ active context is inherited.}
 A tibble with the columns of \code{data} plus \code{result}, a list-column
 holding each row's output (a named list, as returned by \code{\link[=run]{run()}}). With
 \code{.return_format = "structured"}, it also has \code{.error} (\code{NA} for rows that
-succeeded), \code{.metadata} and \code{.chat}.
+succeeded), \code{.metadata} and \code{.chat}. Use \code{\link[=get_batch_metadata]{get_batch_metadata()}} on the
+returned data frame for native ellmer wave timings. The row metadata
+records \code{NA} for latency when only the wave was measured.
 }
 \description{
 \code{run_dataset()} runs a module once per row of \code{data}, taking each input from

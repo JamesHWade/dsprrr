@@ -31,8 +31,9 @@ returns a character vector of documents. It takes precedence over
 prompt.}
 
 \item{config}{A list of settings. \code{fail_on_retrieval_error = TRUE} turns
-retrieval errors into errors; by default they give a warning and the
-model sees "No relevant context found.".}
+retrieval failures into errors before the model is called. By default
+they give a warning and the model sees "No relevant context found.".
+\verb{$reset_copy()} preserves this policy and starts with no traces.}
 
 \item{chat}{An ellmer Chat stored on the module.}
 }
@@ -46,8 +47,9 @@ answer from them. Retrieval comes from a ragnar store or from any R
 function you supply.
 }
 \details{
-The query is the first of the inputs \code{query}, \code{question}, \code{text}, \code{input}
-or \code{prompt}, or else the first non-empty string input. The retrieved
+The module tries \code{query}, \code{question}, \code{text}, \code{input} and \code{prompt} in order.
+It uses the first scalar that converts to a non-missing, non-empty string,
+falling back to the first non-empty string among all inputs. The retrieved
 documents are numbered (\verb{[1] ...}) and added at the end of the prompt,
 under a \verb{# Retrieved context} heading and the label \code{context_format}.
 

@@ -31,9 +31,18 @@ NULL
 #' call:
 #'
 #' * `SUBMIT(...)` to finish with the output values, by position or by name.
-#' * `peek(var, start, end)` to look at a slice of a string (characters) or a
-#'   vector (elements).
-#' * `search(var, pattern)` to search a variable with a regular expression.
+#' * `peek_chars(var, start, end)` to look at character positions in a logical
+#'   document. Ranges are one-based and inclusive, and character vectors are
+#'   joined with a line feed.
+#' * `peek_lines(var, start, end)` to look at complete lines in a logical
+#'   document. Ranges are one-based and inclusive, and character vectors are
+#'   joined with a line feed.
+#' * `peek(var, start, end)` for the legacy scalar-string or vector-element
+#'   behavior.
+#' * `search(var, pattern)` to find matching strings. Set `locations = TRUE`
+#'   to get a data frame with `match`, one-based `line`, one-based inclusive
+#'   character positions `start` and `end`, and a zero-based UTF-8
+#'   `byte_offset`. A zero-width match has `end = start - 1`.
 #' * `llm_query(query, context_slice)` and
 #'   `llm_query_batched(queries, slices)` to ask a model a sub-question and
 #'   get the answer back as a value. These count against `max_llm_calls`.
@@ -688,6 +697,8 @@ rlm_reserved_tool_names <- function() {
     "SUBMIT",
     "print",
     "peek",
+    "peek_chars",
+    "peek_lines",
     "search",
     "llm_query",
     "llm_query_batched"
@@ -1478,8 +1489,26 @@ RLMModule <- R6::R6Class(
           submit_usage,
           "`: Submit final output field values and terminate"
         ),
-        "- `peek(var, start = 1, end = 1000)`: View a character slice of a variable",
-        "- `search(var, pattern)`: Regex search in variable, returns matches"
+        paste0(
+          "- `peek_chars(var, start = 1, end = 1000)`: View character positions",
+          " in the logical document (one-based, inclusive; character vectors",
+          " join with LF)"
+        ),
+        paste0(
+          "- `peek_lines(var, start = 1, end = 100)`: View complete lines",
+          " in the logical document (one-based, inclusive; character vectors",
+          " join with LF)"
+        ),
+        paste0(
+          "- `peek(var, start = 1, end = 1000)`: Legacy helper; it views",
+          " characters for scalar strings and elements for vectors"
+        ),
+        paste(
+          "- `search(var, pattern, ignore_case = FALSE)`: Regex matches.",
+          "Set locations = TRUE for a table with match, line, start, end",
+          "(1-based lines and inclusive character positions) and byte_offset",
+          "(0-based UTF-8). Use line with peek_lines() or start/end with peek_chars()."
+        )
       )
 
       if (has_sub_lm) {
@@ -1584,7 +1613,9 @@ writing R code to explore and analyze the provided context.
 
 ## Rules
 1. Explore the context programmatically - don't ask to see all content at once
-2. Use peek() to examine slices of large text
+2. Use peek_chars() for bounded character windows and peek_lines() for bounded
+   line windows; use legacy peek() only when its scalar/vector behavior is
+   intended
 3. Use search() to find specific patterns
 4. Break complex queries into smaller sub-questions{if (has_sub_lm) ' using llm_query(); it returns a value you can assign and combine' else ''}
 5. Call {submit_usage} when you have the final answer
@@ -1782,6 +1813,17 @@ Code:
 
       state_name <- encodeString(session_state_id, quote = "\"")
       user_code <- encodeString(code, quote = "\"")
+      # The managed REPL has a tight request limit. Remove full-line
+      # comments and indentation from the generated helpers only. The
+      # action and context travel separately and must remain unchanged.
+      if (is.finite(runner_policy$rlm_control_frame_limit %||% Inf)) {
+        rlm_prelude <- gsub(
+          "(?m)^[ \t]*(?:#[^\n]*)?",
+          "",
+          rlm_prelude,
+          perl = TRUE
+        )
+      }
       prelude_code <- encodeString(rlm_prelude, quote = "\"")
 
       # Each bridge replay starts from the same RLM assignment state. Ordinary

@@ -19,7 +19,8 @@
 #'   `total_tokens`, `cost` (in US dollars, when known), `model`,
 #'   `prompt_length`, `program_artifact_id` and `trace_context`, plus the
 #'   columns requested above. A module without traces gives an empty tibble
-#'   and a message.
+#'   and a message. Each `latency_ms` is the measured time for that row in
+#'   milliseconds, or `NA` when unavailable.
 #'
 #' @export
 #' @family inspection
@@ -94,6 +95,10 @@ export_traces <- function(
 #' tokens, cost and latency, and the calls per model. Printing the result
 #' gives a short report.
 #'
+#' Total row latency is `NA` if any row lacks a measurement. The average
+#' uses only measured rows and is `NA` if there are none. Concurrent calls
+#' can overlap, so the sum of row latencies can exceed elapsed time.
+#'
 #' @param module A module.
 #'
 #' @return A list of class `dsprrr_trace_summary` with `n_traces`,
@@ -141,7 +146,7 @@ summarize_traces <- function(module) {
       )
     }
 
-    summary$avg_latency_ms <- mean(traces_df$latency_ms, na.rm = TRUE)
+    summary$avg_latency_ms <- mean_trace_latency(traces_df$latency_ms)
     summary$avg_tokens_per_request <- mean(traces_df$total_tokens, na.rm = TRUE)
 
     summary$token_breakdown <- list(
@@ -157,6 +162,24 @@ summarize_traces <- function(module) {
 
   class(summary) <- c("dsprrr_trace_summary", class(summary))
   summary
+}
+
+mean_trace_latency <- function(latency_ms) {
+  if (all(is.na(latency_ms))) {
+    return(NA_real_)
+  }
+  mean(latency_ms, na.rm = TRUE)
+}
+
+format_trace_latency <- function(ms, seconds = FALSE) {
+  if (is.na(ms)) {
+    return("unknown")
+  }
+  if (seconds) {
+    paste0(round(ms / 1000, 2), "s")
+  } else {
+    paste0(round(ms, 1), "ms")
+  }
 }
 
 #' @export
@@ -184,8 +207,8 @@ print.dsprrr_trace_summary <- function(x, ...) {
 
   cli::cli_h3("Performance")
   cli::cli_bullets(c(
-    "*" = "Average latency: {round(x$avg_latency_ms, 1)}ms",
-    "*" = "Total time: {round(x$total_latency_ms/1000, 2)}s",
+    "*" = "Average measured row latency: {format_trace_latency(x$avg_latency_ms)}",
+    "*" = "Total row latency: {format_trace_latency(x$total_latency_ms, seconds = TRUE)}",
     "*" = "Tokens/request: {round(x$avg_tokens_per_request, 1)}"
   ))
 

@@ -66,6 +66,40 @@ test_that("get_metadata works with dsprrr_batch_result", {
   expect_equal(meta[[2]]$model, "m2")
 })
 
+test_that("get_batch_metadata preserves scoped wave timing", {
+  batch_metadata <- list(
+    backend = "ellmer",
+    waves = list(list(
+      indices = 1:2,
+      started_at = as.POSIXct("2026-01-01", tz = "UTC"),
+      ended_at = as.POSIXct("2026-01-01 00:00:01", tz = "UTC"),
+      elapsed_ms = 1000
+    ))
+  )
+  batch <- structure(
+    list(
+      list(output = "a", metadata = list()),
+      list(output = "b", metadata = list())
+    ),
+    class = c("dsprrr_batch_result", "list"),
+    dsprrr_batch_metadata = batch_metadata
+  )
+
+  expect_identical(get_batch_metadata(batch), batch_metadata)
+  dataset <- structure(
+    tibble::tibble(result = list("a", "b")),
+    dsprrr_batch_metadata = batch_metadata
+  )
+  expect_identical(get_batch_metadata(dataset), batch_metadata)
+  evaluation <- structure(
+    list(mean_score = 1, metadata = list()),
+    class = "dsprrr_evaluation",
+    dsprrr_batch_metadata = batch_metadata
+  )
+  expect_identical(get_batch_metadata(evaluation), batch_metadata)
+  expect_identical(get_batch_metadata(list(output = "a")), list())
+})
+
 test_that("get_tokens extracts token counts", {
   result <- list(
     output = "hello",

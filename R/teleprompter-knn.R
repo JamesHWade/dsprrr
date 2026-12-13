@@ -26,7 +26,11 @@
 #'   returns a numeric matrix of embeddings, one row per string.
 #' @param input_text Optional function that turns a one-row data frame of
 #'   inputs into the text to embed. The default pastes the signature's input
-#'   columns together, separated by spaces.
+#'   columns together, separated by spaces. Array and object fields are
+#'   list-columns. Use `example$tags[[1]]` to read an array named `tags`
+#'   inside a custom function with argument `example`. Pass a single array
+#'   or object directly to [run()]. For multiple queries, supply one value
+#'   per row in a list-column to [run_dataset()].
 #' @param cache_embeddings Currently has no effect: the training set is always
 #'   embedded once, at compile time.
 #' @param merge_demos If `TRUE`, keep the module's existing demonstrations and

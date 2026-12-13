@@ -74,3 +74,174 @@ test_that("llm_predict fits and predicts via parsnip::fit() and fit_xy()", {
   expect_equal(as.character(preds$.pred_class), c("positive", "negative"))
   expect_equal(levels(preds$.pred_class), levels(train$sentiment))
 })
+
+test_that("llm_predict exposes tunable parameters to tune and dials", {
+  skip_if_not_installed("parsnip")
+  skip_if_not_installed("dials")
+  skip_if_not_installed("tune")
+
+  register_dsprrr_engine()
+  spec <- llm_predict(
+    signature = "text -> sentiment",
+    temperature = parsnip::tune(),
+    top_p = parsnip::tune()
+  ) |>
+    parsnip::set_engine("dsprrr")
+
+  tunable <- tune::tunable(spec)
+  expect_setequal(
+    intersect(tunable$name, c("temperature", "top_p")),
+    c("temperature", "top_p")
+  )
+
+  parameters <- parsnip::extract_parameter_set_dials(spec)
+  expect_s3_class(parameters, "parameters")
+  expect_setequal(parameters$id, c("temperature", "top_p"))
+  expect_true(all(vapply(
+    parameters$object,
+    inherits,
+    logical(1),
+    "quant_param"
+  )))
+
+  updated <- stats::update(spec, temperature = 0.25)
+  expect_equal(rlang::quo_get_expr(updated$args$temperature), 0.25)
+  expect_identical(
+    rlang::quo_get_expr(updated$args$top_p),
+    rlang::quo_get_expr(spec$args$top_p)
+  )
+
+  updated_from_parameters <- stats::update(
+    spec,
+    parameters = list(temperature = 0.5)
+  )
+  expect_equal(updated_from_parameters$args$temperature, 0.5)
+  report <- cli::cli_fmt(print(updated_from_parameters))
+  expect_match(report, "Tuned: top_p", all = FALSE)
+  expect_false(any(grepl("temperature", report, fixed = TRUE)))
+
+  finalized <- stats::update(
+    updated_from_parameters,
+    parameters = list(top_p = 0.9)
+  )
+  report <- cli::cli_fmt(print(finalized))
+  expect_false(any(grepl("Tuned:", report, fixed = TRUE)))
+
+  fresh <- stats::update(spec, temperature = 0.25, fresh = TRUE)
+  expect_null(rlang::quo_get_expr(fresh$args$signature))
+  expect_equal(rlang::quo_get_expr(fresh$args$temperature), 0.25)
+  expect_null(rlang::quo_get_expr(fresh$args$top_p))
+})
+
+test_that("sampling and reasoning helpers create dials parameters", {
+  skip_if_not_installed("dials")
+
+  temp <- temperature(range = c(0.1, 0.7))
+  expect_s3_class(temp, "quant_param")
+  expect_equal(unname(unlist(dials::range_get(temp))), c(0.1, 0.7))
+  expect_equal(
+    dials::grid_regular(temp, levels = 3)$temperature,
+    c(0.1, 0.4, 0.7)
+  )
+
+  top <- top_p(range = c(0.5, 1))
+  expect_s3_class(top, "quant_param")
+  expect_equal(unname(unlist(dials::range_get(top))), c(0.5, 1))
+  expect_equal(
+    dials::grid_regular(top, levels = 3)$top_p,
+    c(0.5, 0.75, 1)
+  )
+
+  effort <- reasoning_effort()
+  expect_s3_class(effort, "qual_param")
+  expect_identical(effort$values, c("low", "medium", "high"))
+  expect_identical(
+    dials::grid_regular(effort)$reasoning_effort,
+    effort$values
+  )
+})
+
+test_that("regression mode coerces numeric predictions and warns on failures", {
+  skip_if_not_installed("parsnip")
+
+  train <- tibble::tibble(
+    text = c("clear", "bad output"),
+    score = c(1, 2)
+  )
+  mock_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      list(output = if (grepl("bad output", prompt)) "not numeric" else "1.5")
+    }
+  )
+  local_lm(mock_chat)
+
+  spec <- llm_predict(mode = "regression") |>
+    parsnip::set_engine("dsprrr")
+  fitted <- parsnip::fit_xy(spec, x = train["text"], y = train$score)
+  expect_s3_class(fitted, "model_fit")
+
+  expect_warning(
+    predictions <- stats::predict(
+      fitted,
+      new_data = tibble::tibble(text = c("clear", "bad output"))
+    ),
+    regexp = "Could not convert LLM output to numeric"
+  )
+  expect_equal(predictions$.pred, c(1.5, NA_real_))
+})
+
+test_that("llm_predict tunes in an offline workflow", {
+  skip_if_not_installed("parsnip")
+  skip_if_not_installed("dials")
+  skip_if_not_installed("tune")
+  skip_if_not_installed("workflows")
+  skip_if_not_installed("rsample")
+  skip_if_not_installed("yardstick")
+
+  train <- tibble::tibble(
+    text = c("good one", "bad one", "good two", "bad two"),
+    sentiment = factor(
+      c("positive", "negative", "positive", "negative"),
+      levels = c("positive", "negative")
+    )
+  )
+  mock_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      list(sentiment = if (grepl("good", prompt)) "positive" else "negative")
+    }
+  )
+  local_lm(mock_chat)
+
+  spec <- llm_predict(
+    signature = "text -> sentiment: enum('positive', 'negative')",
+    temperature = parsnip::tune()
+  ) |>
+    parsnip::set_engine("dsprrr")
+  workflow <- workflows::workflow() |>
+    workflows::add_model(spec) |>
+    workflows::add_variables(outcomes = sentiment, predictors = text)
+  expect_setequal(
+    workflows::extract_parameter_set_dials(workflow)$id,
+    "temperature"
+  )
+
+  withr::local_seed(203)
+  results <- tune::tune_grid(
+    workflow,
+    resamples = rsample::vfold_cv(train, v = 2, strata = sentiment),
+    grid = tibble::tibble(temperature = c(0, 0.5)),
+    metrics = yardstick::metric_set(yardstick::accuracy),
+    control = tune::control_grid(save_pred = TRUE, allow_par = FALSE)
+  )
+  metrics <- tune::collect_metrics(results)
+  expect_equal(nrow(metrics), 2L)
+  expect_setequal(metrics$.metric, "accuracy")
+  expect_equal(metrics$mean, c(1, 1))
+
+  predictions <- tune::collect_predictions(results)
+  expect_equal(nrow(predictions), nrow(train) * 2L)
+  expect_setequal(
+    as.character(predictions$.pred_class),
+    c("positive", "negative")
+  )
+})

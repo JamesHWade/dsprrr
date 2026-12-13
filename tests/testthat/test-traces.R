@@ -90,3 +90,30 @@ test_that("summarize_traces handles traces with missing model names", {
   expect_identical(names(summary$model_usage), c("model", "n_requests"))
   expect_identical(nrow(summary$model_usage), 0L)
 })
+
+test_that("trace summaries distinguish missing latency from measured zero", {
+  mod <- module(signature("question -> answer"))
+  set_latencies <- function(ms) {
+    mod$state$traces <- lapply(ms, function(value) {
+      list(timestamp = Sys.time(), latency_ms = value, prompt = "test")
+    })
+    list(summarize_traces(mod), summarize_traces_df(export_traces(mod)))
+  }
+
+  for (summary in set_latencies(c(NA_real_, NA_real_))) {
+    expect_identical(summary$total_latency_ms, NA_real_)
+    expect_identical(summary$avg_latency_ms, NA_real_)
+    report <- cli::cli_fmt(print(summary))
+    expect_match(report, "row latency: unknown", all = FALSE)
+  }
+  expect_identical(mod$trace_summary()$total_duration_s, NA_real_)
+
+  for (summary in set_latencies(c(0, 60, NA_real_))) {
+    expect_identical(summary$total_latency_ms, NA_real_)
+    expect_identical(summary$avg_latency_ms, 30)
+  }
+  for (summary in set_latencies(c(0, 0))) {
+    expect_identical(summary$total_latency_ms, 0)
+    expect_identical(summary$avg_latency_ms, 0)
+  }
+})

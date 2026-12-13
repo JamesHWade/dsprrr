@@ -84,7 +84,10 @@
 #'   error). When explicit history is supplied, the updated history is stored
 #'   in `metadata$conversation_history`. A batch returns a list of these
 #'   with class `dsprrr_batch_result`. Use [get_output()], [get_metadata()],
-#'   [get_history()] or [get_cost()] to read them.
+#'   [get_history()] or [get_cost()] to read them. Native ellmer batches
+#'   measure a group of concurrent requests (a wave) together. Read the
+#'   elapsed milliseconds for each wave with [get_batch_metadata()]. The
+#'   `latency_ms` for an individual row is `NA` without a row measurement.
 #' @export
 #' @family execution
 #' @examples
@@ -220,6 +223,12 @@ module_input_contract <- function(module, inputs) {
     ))
   }
 
+  if (inherits(module, "KNNFewShotModule")) {
+    # Only for sizing. One array or record is one query field, including
+    # an empty array. Forward the original values to the embedding callback.
+    fields <- intersect(knn_structured_fields(module$signature), names(inputs))
+    inputs[fields] <- lapply(inputs[fields], list)
+  }
   batch_input_contract(ensemble_batch_inputs(module, inputs))
 }
 
@@ -1112,13 +1121,14 @@ canonical_run_metadata <- function(
   error = NULL,
   backend = "sequential",
   batch_index = 1L,
-  cache = "unknown"
+  cache = "unknown",
+  latency_ms = NULL
 ) {
   usage <- canonical_usage_metadata(usage)
   error_message <- run_error_message(error)
   error_class <- run_error_class(error)
-  latency_ms <- as.numeric(difftime(ended_at, started_at, units = "secs")) *
-    1000
+  latency_ms <- latency_ms %||%
+    (as.numeric(difftime(ended_at, started_at, units = "secs")) * 1000)
 
   c(
     list(
@@ -1624,7 +1634,8 @@ create_error_result <- function(
         started_at = Sys.time(),
         ended_at = Sys.time(),
         error = error,
-        batch_index = index
+        batch_index = index,
+        latency_ms = NA_real_
       )
     trace <- canonical_run_trace(
       inputs = inputs %||% list(),
@@ -2069,7 +2080,9 @@ get_default_llm <- function(module) {
 #' @return A tibble with the columns of `data` plus `result`, a list-column
 #'   holding each row's output (a named list, as returned by [run()]). With
 #'   `.return_format = "structured"`, it also has `.error` (`NA` for rows that
-#'   succeeded), `.metadata` and `.chat`.
+#'   succeeded), `.metadata` and `.chat`. Use [get_batch_metadata()] on the
+#'   returned data frame for native ellmer wave timings. The row metadata
+#'   records `NA` for latency when only the wave was measured.
 #' @export
 #' @family execution
 #' @examples
@@ -2396,6 +2409,13 @@ run_dataset.Module <- function(
   # public list-column; restore it only on the returned data frame below.
   attr(results, "dsprrr_row_trace_events") <- NULL
 
+  batch_metadata <- attr(
+    results,
+    "dsprrr_batch_metadata",
+    exact = TRUE
+  )
+  attr(results, "dsprrr_batch_metadata") <- NULL
+
   error_conditions <- attr(
     results,
     "dsprrr_error_conditions",
@@ -2437,6 +2457,9 @@ run_dataset.Module <- function(
     tibble::as_tibble(data),
     fields = invocation_trace_fields
   )
+  if (!is.null(batch_metadata)) {
+    attr(output, "dsprrr_batch_metadata") <- batch_metadata
+  }
   attr(output, "dsprrr_error_conditions") <- error_conditions
   if (!is.null(row_trace_events)) {
     attr(output, "dsprrr_row_trace_events") <- lapply(

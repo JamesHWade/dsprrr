@@ -867,13 +867,123 @@ test_that("native ellmer parallel traces successes and character errors", {
     function(trace) identical(trace$metadata$cache, "bypass"),
     logical(1)
   )))
-  expect_gte(
-    min(vapply(
-      result,
-      \(row) row$metadata$latency_ms,
-      numeric(1)
-    )),
-    30
+  expect_true(all(vapply(
+    result,
+    \(row) identical(row$metadata$latency_ms, NA_real_),
+    logical(1)
+  )))
+  expect_true(all(vapply(
+    mod$state$traces,
+    \(trace) identical(trace$latency_ms, NA_real_),
+    logical(1)
+  )))
+  batch_metadata <- get_batch_metadata(result)
+  expect_length(batch_metadata$waves, 1L)
+  expect_identical(batch_metadata$waves[[1]]$indices, 1:3)
+  expect_gte(batch_metadata$waves[[1]]$elapsed_ms, 30)
+})
+
+test_that("native ellmer keeps wave timing out of row latency", {
+  clear_prompt_history()
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    parallel_chat_structured = function(prompts, ...) {
+      calls <<- calls + 1L
+      Sys.sleep(0.02)
+      tibble::tibble(answer = rep("ok", length(prompts)))
+    },
+    .package = "ellmer"
+  )
+
+  mod <- module(signature("text -> answer"))
+  result <- run(
+    mod,
+    text = letters[1:5],
+    .llm = batch_contract_chat(),
+    .concurrency = concurrency_control(
+      backend = "ellmer",
+      max_active = 2L
+    ),
+    .return_format = "structured",
+    .progress = FALSE,
+    .cache = FALSE
+  )
+
+  batch_metadata <- get_batch_metadata(result)
+  expect_identical(calls, 3L)
+  expect_identical(
+    lapply(batch_metadata$waves, `[[`, "indices"),
+    list(1:2, 3:4, 5L)
+  )
+  expect_true(all(vapply(
+    batch_metadata$waves,
+    function(wave) wave$elapsed_ms >= 15,
+    logical(1)
+  )))
+  expect_identical(
+    vapply(result, function(row) row$metadata$batch_index, integer(1)),
+    1:5
+  )
+  expect_true(all(vapply(
+    result,
+    function(row) identical(row$metadata$latency_ms, NA_real_),
+    logical(1)
+  )))
+  expect_true(all(vapply(
+    mod$state$traces,
+    function(trace) identical(trace$latency_ms, NA_real_),
+    logical(1)
+  )))
+
+  dataset <- run_dataset(
+    module(signature("text -> answer")),
+    data.frame(text = letters[1:5]),
+    .llm = batch_contract_chat(),
+    .concurrency = concurrency_control(
+      backend = "ellmer",
+      max_active = 2L
+    ),
+    .return_format = "structured",
+    .progress = FALSE,
+    .cache = FALSE
+  )
+  dataset_metadata <- get_batch_metadata(dataset)
+  expect_identical(
+    lapply(dataset_metadata$waves, `[[`, "indices"),
+    list(1:2, 3:4, 5L)
+  )
+  expect_true(all(vapply(
+    dataset$.metadata,
+    function(row) identical(row$latency_ms, NA_real_),
+    logical(1)
+  )))
+
+  expect_warning(
+    evaluation <- evaluate(
+      module(signature("text -> answer")),
+      data.frame(text = letters[1:5]),
+      metric = function(prediction, expected_row) 1,
+      .llm = batch_contract_chat(),
+      .concurrency = concurrency_control(
+        backend = "ellmer",
+        max_active = 2L
+      ),
+      .progress = FALSE,
+      epochs = 2L,
+      .cache = FALSE
+    ),
+    "Confidence intervals"
+  )
+  evaluation_metadata <- get_batch_metadata(evaluation)
+  expect_s3_class(evaluation, "dsprrr_evaluation")
+  expect_identical(
+    vapply(evaluation_metadata$waves, `[[`, integer(1), "epoch"),
+    rep(1:2, each = 3L)
+  )
+  expect_length(get_batch_metadata(evaluation$data)$waves, 3L)
+  expect_identical(
+    lapply(evaluation_metadata$waves, `[[`, "indices"),
+    list(1:2, 3:4, 5L, 1:2, 3:4, 5L)
   )
 })
 
