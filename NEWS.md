@@ -57,6 +57,9 @@
 * `rag_module()` skips missing, empty or multivalued query fields when
   looking for a retrieval query (#203).
 
+* `KNNFewShot()` preserves array and object inputs as one cell per query
+  and rejects multiple values in a scalar field before embedding (#203).
+
 * `SIMBA()` now samples another minibatch after a step fails to improve the
   score. It stops after three consecutive misses by default. Set
   `patience = 1L` to restore the previous stopping rule (#222).

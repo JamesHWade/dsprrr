@@ -128,7 +128,7 @@ KNNFewShotModule <- R6::R6Class(
       if (is.data.frame(batch)) {
         # Process each row
         results <- lapply(seq_len(nrow(batch)), function(i) {
-          row_inputs <- as.list(batch[i, , drop = FALSE])
+          row_inputs <- lapply(batch, `[[`, i)
           private$forward_single(row_inputs, .llm = .llm, trace = trace, ...)
         })
         result <- purrr::list_rbind(results)
@@ -242,7 +242,7 @@ KNNFewShotModule <- R6::R6Class(
     forward_single = function(inputs, .llm = NULL, trace = TRUE, ...) {
       # Convert inputs to text for embedding
       # Create a pseudo data frame row for input_text function
-      input_row <- as.data.frame(inputs)
+      input_row <- knn_input_row(inputs, self$signature)
       query_text <- self$input_text(input_row)
 
       # Compute query embedding
@@ -302,3 +302,47 @@ KNNFewShotModule <- R6::R6Class(
     }
   )
 )
+
+# Keep arrays and records in a single cell, as in the training data.
+knn_input_row <- function(inputs, signature) {
+  if (
+    !is.list(inputs) ||
+      (length(inputs) && !rlang::is_named(inputs)) ||
+      anyDuplicated(names(inputs)) > 0L
+  ) {
+    cli::cli_abort(
+      "KNNFewShot inputs must be a uniquely named list",
+      class = "dsprrr_knn_input_shape_error"
+    )
+  }
+
+  specs <- rlang::set_names(signature@inputs, get_input_names(signature))
+  columns <- lapply(names(inputs), function(name) {
+    value <- inputs[[name]]
+    type <- specs[[name]]$type
+    structured <- inherits(
+      type,
+      c(
+        "ellmer::TypeArray",
+        "ellmer::TypeObject",
+        "ellmer::TypeJsonSchema"
+      )
+    )
+    if (structured || is.null(value) || is_content_input(value)) {
+      return(list(value))
+    }
+    if (is.list(value) || length(value) != 1L || !is.null(dim(value))) {
+      cli::cli_abort(
+        c(
+          "KNNFewShot expects one value per scalar input",
+          "x" = "Input {.field {name}} cannot be embedded as a single value.",
+          "i" = "Declare an array or object field for structured values."
+        ),
+        class = "dsprrr_knn_input_shape_error"
+      )
+    }
+    value
+  })
+  names(columns) <- names(inputs)
+  tibble::new_tibble(columns, nrow = 1L)
+}
