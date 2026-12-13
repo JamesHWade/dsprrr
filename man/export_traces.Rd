@@ -22,7 +22,8 @@ A tibble with one row per trace and the columns \code{timestamp},
 \code{total_tokens}, \code{cost} (in US dollars, when known), \code{model},
 \code{prompt_length}, \code{program_artifact_id} and \code{trace_context}, plus the
 columns requested above. A module without traces gives an empty tibble
-and a message.
+and a message. Each \code{latency_ms} is the measured time for that row in
+milliseconds, or \code{NA} when unavailable.
 }
 \description{
 Every call of a module records a trace on it: when it ran, how long it
