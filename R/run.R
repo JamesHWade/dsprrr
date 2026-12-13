@@ -223,6 +223,12 @@ module_input_contract <- function(module, inputs) {
     ))
   }
 
+  if (inherits(module, "KNNFewShotModule")) {
+    # Only for sizing. One array or record is one query field, including
+    # an empty array. Forward the original values to the embedding callback.
+    fields <- intersect(knn_structured_fields(module$signature), names(inputs))
+    inputs[fields] <- lapply(inputs[fields], list)
+  }
   batch_input_contract(ensemble_batch_inputs(module, inputs))
 }
 

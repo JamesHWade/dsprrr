@@ -358,6 +358,37 @@ test_that("KNNFewShot keeps structured inputs in one row", {
   compiled$forward(batch, .llm = mock_llm, .cache = FALSE)
   expect_identical(seen[[2]], batch[1, ])
   expect_identical(seen[[3]], batch[2, ])
+
+  seen <- list()
+  single <- run(
+    compiled,
+    tags = query$tags,
+    record = query$record,
+    .llm = mock_llm,
+    .cache = FALSE
+  )
+  expect_identical(single, result$output[[1L]])
+  expect_identical(lapply(seen[[1]], `[[`, 1L), query)
+
+  results <- run_dataset(
+    compiled,
+    batch,
+    .llm = mock_llm,
+    .cache = FALSE,
+    .return_format = "structured"
+  )
+  expect_true(all(is.na(results$.error)))
+  expect_identical(seen[[2]], batch[1, ])
+  expect_identical(seen[[3]], batch[2, ])
+
+  run(
+    compiled,
+    tags = character(),
+    record = query$record,
+    .llm = mock_llm,
+    .cache = FALSE
+  )
+  expect_identical(seen[[4]]$tags[[1]], character())
 })
 
 test_that("KNNFewShot rejects expanded scalar inputs before embedding", {

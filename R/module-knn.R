@@ -316,19 +316,10 @@ knn_input_row <- function(inputs, signature) {
     )
   }
 
-  specs <- rlang::set_names(signature@inputs, get_input_names(signature))
+  structured <- knn_structured_fields(signature)
   columns <- lapply(names(inputs), function(name) {
     value <- inputs[[name]]
-    type <- specs[[name]]$type
-    structured <- inherits(
-      type,
-      c(
-        "ellmer::TypeArray",
-        "ellmer::TypeObject",
-        "ellmer::TypeJsonSchema"
-      )
-    )
-    if (structured || is.null(value) || is_content_input(value)) {
+    if (name %in% structured || is.null(value) || is_content_input(value)) {
       return(list(value))
     }
     if (is.list(value) || length(value) != 1L || !is.null(dim(value))) {
@@ -345,4 +336,22 @@ knn_input_row <- function(inputs, signature) {
   })
   names(columns) <- names(inputs)
   tibble::new_tibble(columns, nrow = 1L)
+}
+
+knn_structured_fields <- function(signature) {
+  structured <- vapply(
+    signature@inputs,
+    function(field) {
+      inherits(
+        field$type,
+        c(
+          "ellmer::TypeArray",
+          "ellmer::TypeObject",
+          "ellmer::TypeJsonSchema"
+        )
+      )
+    },
+    logical(1)
+  )
+  get_input_names(signature)[structured]
 }

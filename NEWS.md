@@ -57,8 +57,9 @@
 * `rag_module()` skips missing, empty or multivalued query fields when
   looking for a retrieval query (#203).
 
-* `KNNFewShot()` preserves array and object inputs as one cell per query
-  and rejects multiple values in a scalar field before embedding (#203).
+* `KNNFewShot()` preserves array and object fields as one cell per query in
+  `run()` and `run_dataset()`. It rejects multiple values in a scalar field
+  before embedding (#203).
 
 * RLM actions can use `peek_chars()` and `peek_lines()` to choose explicit
   units for strings and character vectors. Existing `peek()` calls keep
