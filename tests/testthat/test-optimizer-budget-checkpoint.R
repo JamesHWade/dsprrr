@@ -2281,18 +2281,33 @@ test_that("MIPRO resumes an interrupted BO row without repeated provider calls",
     "max_metric_calls"
   )
 
+  resume_control <- optimizer_control(
+    max_metric_calls = 15L,
+    checkpoint_path = path,
+    resume = TRUE,
+    checkpoint_registry = registry,
+    progress = FALSE
+  )
+  changed <- teleprompter
+  changed@trial_temperature <- 0.7
+  expect_error(
+    compile_mipro(
+      changed,
+      program,
+      data,
+      .llm = chat,
+      control = resume_control
+    ),
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+  expect_equal(counter$calls, 4L)
+
   resumed <- dsprrr:::compile_mipro(
     teleprompter,
     program,
     data,
     .llm = chat,
-    control = optimizer_control(
-      max_metric_calls = 15L,
-      checkpoint_path = path,
-      resume = TRUE,
-      checkpoint_registry = registry,
-      progress = FALSE
-    )
+    control = resume_control
   )
   expect_equal(counter$calls, 15L)
   expect_false(identical(optimization_result(resumed)$status, "partial"))

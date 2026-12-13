@@ -17,7 +17,8 @@ MIPROv2(
   num_threads = 1L,
   seed = 9L,
   track_stats = TRUE,
-  log_dir = NULL
+  log_dir = NULL,
+  trial_temperature = NULL
 )
 }
 \arguments{
@@ -61,6 +62,11 @@ double such as \code{42} currently makes compilation fail.}
 
 \item{log_dir}{Directory for a \link{TrialLog} with one trial per search step, or
 \code{NULL} (the default).}
+
+\item{trial_temperature}{Optional temperature for scoring candidates. The
+default \code{NULL} preserves each predictor's settings. The override applies
+only during search. Each trial has a separate response cache entry,
+including when a later trial scores the same candidate again.}
 }
 \value{
 A \code{MIPROv2} object to pass to \code{\link[=compile]{compile()}}.
