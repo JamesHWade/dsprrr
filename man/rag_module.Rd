@@ -31,8 +31,9 @@ returns a character vector of documents. It takes precedence over
 prompt.}
 
 \item{config}{A list of settings. \code{fail_on_retrieval_error = TRUE} turns
-retrieval errors into errors; by default they give a warning and the
-model sees "No relevant context found.".}
+retrieval failures into errors before the model is called. By default
+they give a warning and the model sees "No relevant context found.".
+\verb{$reset_copy()} preserves this policy and starts with no traces.}
 
 \item{chat}{An ellmer Chat stored on the module.}
 }

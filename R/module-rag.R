@@ -242,8 +242,9 @@ RAGModule <- R6::R6Class(
     },
 
     #' @description
-    #' Create a reset copy of the module
+    #' Reset learned settings and traces while preserving retrieval policy.
     reset_copy = function() {
+      config <- self$config[names(self$config) %in% "fail_on_retrieval_error"]
       artifact_copy_runtime(
         self,
         RAGModule$new(
@@ -252,7 +253,7 @@ RAGModule <- R6::R6Class(
           retriever = self$retriever,
           k = self$k,
           context_format = self$context_format,
-          config = list(),
+          config = config,
           chat = self$chat
         )
       )
@@ -472,8 +473,9 @@ RAGModule <- R6::R6Class(
 #' @param context_format Name under which the retrieved text appears in the
 #'   prompt.
 #' @param config A list of settings. `fail_on_retrieval_error = TRUE` turns
-#'   retrieval errors into errors; by default they give a warning and the
-#'   model sees "No relevant context found.".
+#'   retrieval failures into errors before the model is called. By default
+#'   they give a warning and the model sees "No relevant context found.".
+#'   `$reset_copy()` preserves this policy and starts with no traces.
 #' @param chat An ellmer Chat stored on the module.
 #'
 #' @details

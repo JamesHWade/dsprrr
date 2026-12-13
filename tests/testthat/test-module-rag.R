@@ -391,12 +391,21 @@ test_that("RAGModule extracts preferred and fallback query inputs", {
   )
 })
 
-test_that("RAGModule reset_copy keeps the retriever and clears state", {
+test_that("RAG reset copies keep strict retrieval and start with no traces", {
   local_reset_cache()
+  calls <- 0L
   llm <- new_test_chat(
-    chat_structured = function(...) list(answer = "ok")
+    chat_structured = function(...) {
+      calls <<- calls + 1L
+      list(answer = "ok")
+    }
   )
-  retriever <- function(query, k) "A passage"
+  retriever <- function(query, k) {
+    if (query == "outage") {
+      stop("retriever unavailable")
+    }
+    "A passage"
+  }
   rag <- rag_module(
     "question -> answer",
     retriever = retriever,
@@ -405,8 +414,8 @@ test_that("RAGModule reset_copy keeps the retriever and clears state", {
     config = list(fail_on_retrieval_error = TRUE),
     chat = llm
   )
-  rag$forward(list(question = "A question"), trace = TRUE, .cache = FALSE)
-  expect_length(rag$state$traces, 1L)
+  run(rag, question = "A question", .cache = FALSE)
+  expect_identical(calls, 1L)
 
   copy <- rag$reset_copy()
 
@@ -416,6 +425,15 @@ test_that("RAGModule reset_copy keeps the retriever and clears state", {
   expect_identical(copy$retriever, rag$retriever)
   expect_identical(copy$k, 2L)
   expect_identical(copy$context_format, "evidence")
-  expect_identical(copy$config, list())
+  expect_length(rag$state$traces, 1L)
   expect_length(copy$state$traces, 0L)
+
+  calls <- 0L
+  for (mod in list(rag, copy)) {
+    expect_error(
+      run(mod, question = "outage", .cache = FALSE),
+      "Retriever failed"
+    )
+    expect_identical(calls, 0L)
+  }
 })
