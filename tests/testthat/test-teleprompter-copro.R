@@ -75,13 +75,16 @@ test_that("COPRO validates properties", {
 
   expect_error(
     COPRO(init_temperature = -1),
-    "positive numeric"
+    "finite non-negative"
   )
 
   expect_error(
     COPRO(init_temperature = c(1, 2)),
-    "single positive numeric"
+    "finite non-negative"
   )
+
+  expect_null(COPRO(init_temperature = NULL)@init_temperature)
+  expect_equal(COPRO(init_temperature = 0)@init_temperature, 0)
 
   expect_error(
     COPRO(track_stats = c(TRUE, FALSE)),
@@ -150,6 +153,92 @@ test_that("generate_single_copro_candidate handles Chat objects", {
   expect_equal(result, "New improved instruction from Chat object")
 })
 
+test_that("COPRO applies temperature to isolated generation chats", {
+  branches <- list()
+  prompt_model <- new_test_chat(
+    model = "test-model",
+    turns = list("caller history"),
+    chat = function(...) "candidate"
+  )
+  original_clone <- prompt_model$clone
+  override_test_chat_method(
+    prompt_model,
+    "clone",
+    function(deep = TRUE) {
+      branch <- original_clone(deep = deep)
+      branches[[length(branches) + 1L]] <<- branch
+      branch$chat_impl <- local({
+        current <- branch
+        function(prompt) {
+          current$turns <- c(current$turns, list(prompt))
+          "candidate"
+        }
+      })
+      branch
+    }
+  )
+
+  budget <- dsprrr:::new_optimizer_budget(
+    dsprrr:::optimizer_control(max_errors = 2L)
+  )
+  candidates <- dsprrr:::generate_copro_candidates(
+    current_instructions = "Original",
+    failed_examples = list(),
+    input_names = "question",
+    output_col = "answer",
+    breadth = 2L,
+    prompt_model = prompt_model,
+    temperature = 0.7,
+    budget = budget
+  )
+
+  expect_identical(candidates, list("candidate"))
+  expect_length(branches, 2L)
+  expect_identical(prompt_model$get_turns(), list("caller history"))
+  expect_equal(
+    vapply(branches, function(x) length(x$get_turns()), integer(1)),
+    c(1L, 1L)
+  )
+  expect_length(unique(vapply(branches, rlang::obj_address, character(1))), 2L)
+  expect_equal(
+    vapply(
+      branches,
+      function(x) dsprrr:::ellmer_chat_model_values(x)$params$temperature,
+      numeric(1)
+    ),
+    c(0.7, 0.7)
+  )
+  expect_length(dsprrr:::ellmer_chat_model_values(prompt_model)$params, 0L)
+
+  summary <- dsprrr:::optimizer_budget_summary(budget)
+  expect_equal(summary$provider_calls, 2L)
+  expect_equal(summary$attempts, 2L)
+})
+
+test_that("COPRO preserves prompt_model precedence and supports a NULL temperature", {
+  prompt_model <- new_copro_prompt_chat(function(...) "from prompt model")
+  fallback_model <- new_copro_prompt_chat(function(...) "from fallback")
+
+  candidates <- dsprrr:::generate_copro_candidates(
+    current_instructions = "Original",
+    failed_examples = list(),
+    input_names = "question",
+    output_col = "answer",
+    breadth = 1L,
+    prompt_model = prompt_model,
+    .llm = fallback_model,
+    temperature = NULL
+  )
+
+  expect_identical(candidates, list("from prompt model"))
+  branch <- dsprrr:::copro_generation_chat(
+    prompt_model,
+    temperature = NULL,
+    arg = "prompt_model"
+  )
+  expect_null(dsprrr:::ellmer_chat_model_values(branch)$params$temperature)
+})
+
 test_that("generate_single_copro_candidate returns NULL when no model", {
   expect_warning(
     result <- dsprrr:::generate_single_copro_candidate(
@@ -161,6 +250,31 @@ test_that("generate_single_copro_candidate returns NULL when no model", {
   )
 
   expect_null(result)
+})
+
+test_that("COPRO records a failed budget outcome when no generation model exists", {
+  budget <- dsprrr:::new_optimizer_budget(
+    dsprrr:::optimizer_control(max_errors = 1L)
+  )
+
+  expect_warning(
+    candidates <- dsprrr:::generate_copro_candidates(
+      current_instructions = "Original",
+      failed_examples = list(),
+      input_names = "question",
+      output_col = "answer",
+      breadth = 1L,
+      prompt_model = NULL,
+      .llm = NULL,
+      budget = budget
+    ),
+    "No prompt_model or .llm"
+  )
+
+  expect_length(candidates, 0L)
+  summary <- dsprrr:::optimizer_budget_summary(budget)
+  expect_equal(summary$attempts, 1L)
+  expect_equal(summary$total_errors, 1L)
 })
 
 test_that("format_copro_failed_examples handles empty list", {

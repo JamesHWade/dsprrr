@@ -7,6 +7,9 @@
 * `MIPROv2()` now samples each trial separately, even when scoring the same
   candidate again. `trial_temperature` affects only the search (#213).
 
+* `COPRO()` now applies `init_temperature` to each independent instruction
+  rewrite. Set it to `NULL` to keep the prompt model's own settings (#213).
+
 * `run_dataset()` now gives a one-row Predict dataset its own chat, so
   evaluating a single example leaves the original history intact (#213).
 

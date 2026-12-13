@@ -39,15 +39,16 @@
 #' @param max_errors Integer; stop after this many consecutive failed
 #'   evaluations when [compile()] gets no `control` (default `5L`).
 #' @param prompt_model Optional ellmer Chat that writes the rewrites. `NULL`
-#'   (the default) uses the `.llm` passed to [compile()]. COPRO calls its
-#'   `$chat()` method directly, so its conversation history grows during the
-#'   run.
+#'   (the default) uses the `.llm` passed to [compile()]. Each rewrite request
+#'   uses a fresh, turn-cleared clone, so COPRO does not change the supplied
+#'   Chat's conversation history.
 #' @param breadth Integer number of rewrites requested per round (default
 #'   `10L`).
 #' @param depth Integer number of rounds (default `3L`).
-#' @param init_temperature Intended sampling temperature for the rewrites
-#'   (default `1.4`). It is currently not applied: requests use the prompt
-#'   model's own settings.
+#' @param init_temperature Sampling temperature for each rewrite request
+#'   (default `1.4`). Set it to `NULL` to leave the prompt Chat's configured
+#'   temperature unchanged, which is useful for reasoning models or providers
+#'   that reject `temperature`.
 #' @param track_stats Whether to record every scored instruction in the
 #'   optimization result (default `TRUE`).
 #' @param seed Seed for the failure scan's row sample (default `0L`), or
@@ -76,6 +77,7 @@
 #' tp <- COPRO(
 #'   metric = metric_exact_match(field = "answer"),
 #'   prompt_model = ellmer::chat_openai(model = "gpt-6-luna"),
+#'   init_temperature = NULL,
 #'   breadth = 4L,
 #'   depth = 2L
 #' )
@@ -94,21 +96,9 @@ COPRO <- S7::new_class(
     prompt_model = prop_optional_chat("prompt_model"),
     breadth = prop_scalar_int("breadth", default = 10L, min = 1L),
     depth = prop_scalar_int("depth", default = 3L, min = 1L),
-    init_temperature = S7::new_property(
-      S7::class_numeric,
-      default = 1.4,
-      validator = function(value) {
-        if (
-          !is.numeric(value) ||
-            length(value) != 1L ||
-            is.na(value) ||
-            !is.finite(value) ||
-            value <= 0
-        ) {
-          return("init_temperature must be a single positive numeric value")
-        }
-        NULL
-      }
+    init_temperature = prop_optional_temperature(
+      "init_temperature",
+      default = 1.4
     ),
     track_stats = prop_scalar_bool(
       "track_stats",
@@ -561,33 +551,27 @@ generate_copro_candidates <- function(
       break
     }
 
-    model <- prompt_model %||% .llm
+    model <- copro_generation_chat(
+      prompt_model %||% .llm,
+      temperature = temperature,
+      arg = if (!is.null(prompt_model)) "prompt_model" else ".llm"
+    )
+    generate <- \() generate_single_copro_candidate(generation_prompt, model)
     if (!is.null(budget) && !is.null(model)) {
+      # The budget reads usage from the same chat that received the request.
       request <- optimizer_budgeted_provider_call(
         budget = budget,
         model = model,
         stage = stage,
         unit_id = paste0(stage, ":", i),
-        call = function() {
-          generate_single_copro_candidate(
-            generation_prompt,
-            prompt_model = prompt_model,
-            .llm = .llm,
-            temperature = temperature
-          )
-        },
+        call = generate,
         success = function(value, condition) {
           is.null(condition) && !is.null(value) && nzchar(value)
         }
       )
       candidate <- request$value
     } else {
-      candidate <- generate_single_copro_candidate(
-        generation_prompt,
-        prompt_model = prompt_model,
-        .llm = .llm,
-        temperature = temperature
-      )
+      candidate <- generate()
     }
 
     usable <- !is.null(candidate) && nzchar(candidate)
@@ -612,17 +596,8 @@ generate_copro_candidates <- function(
 
 #' Generate a single instruction candidate
 #' @noRd
-generate_single_copro_candidate <- function(
-  prompt,
-  prompt_model,
-  .llm = NULL,
-  temperature = 1.4
-) {
-  result <- NULL
-
-  # Use prompt_model if provided, otherwise fall back to .llm
+generate_single_copro_candidate <- function(prompt, prompt_model, .llm = NULL) {
   model_to_use <- prompt_model %||% .llm
-
   if (is.null(model_to_use)) {
     cli::cli_warn(
       c(
@@ -657,6 +632,30 @@ generate_single_copro_candidate <- function(
   }
 
   result
+}
+
+#' Prepare one isolated Chat for COPRO instruction generation
+#' @noRd
+copro_generation_chat <- function(model, temperature, arg) {
+  if (is.null(model)) {
+    return(NULL)
+  }
+
+  generation_chat <- clone_ellmer_chat(
+    model,
+    arg = arg,
+    reset_turns = TRUE
+  )
+
+  if (is.null(temperature)) {
+    return(generation_chat)
+  }
+
+  ellmer_chat_set_runtime_params(
+    generation_chat,
+    list(temperature = temperature)
+  )
+  generation_chat
 }
 
 #' Identify failed examples for targeted improvement
@@ -809,7 +808,9 @@ print_copro <- function(x, ...) {
 
   cli::cli_text("{.field breadth}: {x@breadth}")
   cli::cli_text("{.field depth}: {x@depth}")
-  cli::cli_text("{.field init_temperature}: {x@init_temperature}")
+  cli::cli_text(
+    "{.field init_temperature}: {x@init_temperature %||% 'model default'}"
+  )
   cli::cli_text("{.field track_stats}: {x@track_stats}")
 
   if (!is.null(x@metric_threshold)) {
