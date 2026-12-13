@@ -42,7 +42,7 @@ whose own \code{num_threads} applies.}
 or \code{NULL} (the default) to score every candidate.}
 
 \item{max_bootstrapped_demos, max_labeled_demos, max_rounds, teacher_settings}{Passed to each \code{\link[=BootstrapFewShot]{BootstrapFewShot()}} candidate (defaults \code{4L}, \code{16L}, \code{1L}
-and \code{NULL}). \code{teacher_settings} is currently not applied.}
+and \code{NULL}). Teacher settings apply only when generating demonstrations.}
 
 \item{seed}{Integer seed, such as \code{42L}, used to draw the candidates' seeds
 and to sample the \code{labeled_only} demonstrations. A double such as \code{42}
@@ -73,8 +73,8 @@ random seed.
 Each candidate is scored on \code{valset}, and the highest mean score wins (ties
 go to the earlier candidate). BootstrapFewShot does not currently shuffle
 the training rows, so the seeded candidates see the rows in the same order
-and differ only when the model's outputs differ. With dsprrr's response
-cache on, repeated identical requests return identical outputs.
+and differ only when the model's outputs differ. Each bootstrap candidate
+has separate response cache entries for its teacher calls.
 
 The ranked candidates are stored in
 \code{optimization_result(compiled)$extensions$bootstrap_few_shot_with_random_search$candidate_programs}.

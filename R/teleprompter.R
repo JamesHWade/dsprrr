@@ -178,13 +178,39 @@ prop_optional_chat <- function(name, default = NULL) {
   )
 }
 
-prop_optional_list <- function(name, default = NULL) {
+prop_bootstrap_teacher_settings <- function() {
   S7::new_property(
     S7::class_any,
-    default = default,
+    default = NULL,
     validator = function(value) {
-      if (!is.null(value) && !is.list(value)) {
-        return(paste(name, "must be a list or NULL"))
+      if (is.null(value)) {
+        return(NULL)
+      }
+      if (!is.list(value) || is.data.frame(value)) {
+        return("teacher_settings must be a list or NULL")
+      }
+      if (
+        length(value) &&
+          (!rlang::is_named(value) || anyDuplicated(names(value)))
+      ) {
+        return("teacher_settings names must be unique and non-empty")
+      }
+      unknown <- setdiff(names(value), runtime_param_names())
+      if (length(unknown)) {
+        return(paste(
+          "teacher_settings contains unsupported settings:",
+          toString(unknown)
+        ))
+      }
+      temperature <- value[["temperature"]]
+      if (
+        !is.null(temperature) &&
+          (!is.numeric(temperature) ||
+            length(temperature) != 1L ||
+            !is.finite(temperature) ||
+            temperature < 0)
+      ) {
+        return("Teacher temperature must be a finite non-negative number")
       }
       NULL
     }

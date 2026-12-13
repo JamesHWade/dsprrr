@@ -85,7 +85,7 @@
 #'   only during search. Each trial has a separate response cache entry,
 #'   including when a later trial scores the same candidate again.
 #' @param teacher_settings Passed to the [BootstrapFewShot()] demonstration
-#'   runs, where it is currently not applied.
+#'   runs. These settings do not affect candidate scoring.
 #' @param max_bootstrapped_demos,max_labeled_demos Integer settings for the
 #'   demonstration candidates (defaults `4L` and `4L`), with the same meaning
 #'   as in [BootstrapFewShot()].
@@ -139,7 +139,7 @@ MIPROv2 <- S7::new_class(
   parent = Teleprompter,
   properties = list(
     task_model = prop_optional_chat("task_model"),
-    teacher_settings = prop_optional_list("teacher_settings"),
+    teacher_settings = prop_bootstrap_teacher_settings(),
     max_bootstrapped_demos = prop_scalar_int(
       "max_bootstrapped_demos",
       default = 4L,

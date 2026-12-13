@@ -38,7 +38,7 @@ demonstration runs always use \code{.llm}, and the compiled program does not
 keep \code{task_model}.}
 
 \item{teacher_settings}{Passed to the \code{\link[=BootstrapFewShot]{BootstrapFewShot()}} demonstration
-runs, where it is currently not applied.}
+runs. These settings do not affect candidate scoring.}
 
 \item{max_bootstrapped_demos, max_labeled_demos}{Integer settings for the
 demonstration candidates (defaults \code{4L} and \code{4L}), with the same meaning

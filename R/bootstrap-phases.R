@@ -47,8 +47,7 @@ bootstrap_begin_checkpoint <- function(
   control,
   checkpoint_context,
   .optimizer_budget,
-  mode,
-  teacher_settings = NULL
+  mode
 ) {
   if (
     is.null(checkpoint_context) &&
@@ -75,26 +74,20 @@ bootstrap_begin_checkpoint <- function(
       data = list(trainset = trainset, valset = valset),
       metric = teleprompter@metric,
       # Checkpoint admission must precede resolving the runtime identity.
-      config = c(
-        list(
-          max_bootstrapped_demos = teleprompter@max_bootstrapped_demos,
-          max_labeled_demos = teleprompter@max_labeled_demos,
-          max_rounds = teleprompter@max_rounds,
-          metric_threshold = teleprompter@metric_threshold
+      config = list(
+        max_bootstrapped_demos = teleprompter@max_bootstrapped_demos,
+        max_labeled_demos = teleprompter@max_labeled_demos,
+        max_rounds = teleprompter@max_rounds,
+        metric_threshold = teleprompter@metric_threshold,
+        teacher_settings = teleprompter@teacher_settings,
+        seed = teleprompter@seed,
+        effective_runtime = optimizer_checkpoint_effective_runtime_identity(
+          program,
+          .llm = .llm,
+          registry = artifact_validate_registry(control@checkpoint_registry),
+          path = "effective_runtime"
         ),
-        if (identical(mode, "module")) {
-          list(teacher_settings = teacher_settings)
-        },
-        list(
-          seed = teleprompter@seed,
-          effective_runtime = optimizer_checkpoint_effective_runtime_identity(
-            program,
-            .llm = .llm,
-            registry = artifact_validate_registry(control@checkpoint_registry),
-            path = "effective_runtime"
-          ),
-          mode = mode
-        )
+        mode = mode
       ),
       control = control,
       initial_state = initial_state,
@@ -114,6 +107,27 @@ bootstrap_begin_checkpoint <- function(
 
 bootstrap_initialize_trial_log <- function(teleprompter) {
   teleprompter_init_trial_log(teleprompter@log_dir, "BootstrapFewShot")
+}
+
+bootstrap_apply_teacher_settings <- function(teacher, settings) {
+  if (length(settings)) {
+    for (node in named_modules(teacher, boundaries = "cross")) {
+      params <- node$config$params %||% list()
+      params[names(settings)] <- settings
+      node$config$params <- params
+    }
+  }
+  teacher
+}
+
+bootstrap_teacher_chat <- function(plan) {
+  chat <- plan$llm()
+  if (is.null(chat) && identical(class(plan$teacher)[1], "PredictModule")) {
+    chat <- plan$teacher$chat %||% get_default_chat(create = FALSE)
+  }
+  if (!is.null(chat)) {
+    batch_chat_copy(chat, "bootstrap teacher")
+  }
 }
 
 bootstrap_format_labeled_demos <- function(
@@ -149,7 +163,6 @@ bootstrap_plan_common <- function(
   .optimizer_budget,
   .checkpoint_context,
   mode,
-  teacher_settings = NULL,
   include_available_cols = TRUE,
   caller = rlang::caller_env()
 ) {
@@ -166,8 +179,7 @@ bootstrap_plan_common <- function(
     control = control,
     checkpoint_context = .checkpoint_context,
     .optimizer_budget = .optimizer_budget,
-    mode = mode,
-    teacher_settings = teacher_settings
+    mode = mode
   )
   if (checkpoint$complete) {
     return(list(
@@ -181,6 +193,10 @@ bootstrap_plan_common <- function(
   trainset <- sample_dataset(trainset, n = NULL, seed = teleprompter@seed)
   student <- copy_module(program)
   teacher <- copy_module(program)
+  teacher <- bootstrap_apply_teacher_settings(
+    teacher,
+    teleprompter@teacher_settings
+  )
   input_names <- get_input_names(program$signature)
   metric_field <- get_metric_field(teleprompter@metric) %||%
     attr(teleprompter@metric, "match_fields", exact = TRUE)
@@ -235,8 +251,6 @@ bootstrap_module_plan <- function(
   .checkpoint_callback = NULL
 ) {
   caller <- rlang::caller_env()
-  teacher_settings <- teleprompter@teacher_settings %||%
-    list(temperature = 0.7)
   common <- bootstrap_plan_common(
     teleprompter = teleprompter,
     program = program,
@@ -247,7 +261,6 @@ bootstrap_module_plan <- function(
     .optimizer_budget = .optimizer_budget,
     .checkpoint_context = .checkpoint_context,
     mode = "module",
-    teacher_settings = teacher_settings,
     include_available_cols = TRUE,
     caller = caller
   )
@@ -298,7 +311,6 @@ bootstrap_module_plan <- function(
     checkpoint_context = common$checkpoint_context,
     checkpoint_namespace = function() .checkpoint_namespace,
     checkpoint_callback = function() .checkpoint_callback,
-    teacher_settings = teacher_settings,
     trial_log = common$trial_log,
     student = common$student,
     teacher = common$teacher,
@@ -608,7 +620,10 @@ bootstrap_execute_loop <- function(plan, demos, adapter) {
       teacher_condition <- NULL
       before_run <- adapter$before_run(teacher)
       result <- tryCatch(
-        adapter$run_teacher(teacher, example_inputs),
+        with_rollout_scope(
+          unit_id,
+          adapter$run_teacher(teacher, example_inputs)
+        ),
         error = function(e) {
           teacher_condition <<- e
           cli::cli_warn(
@@ -741,11 +756,13 @@ bootstrap_module_execute <- function(plan) {
       },
       before_run = function(teacher) evaluation_trace_cursor(teacher),
       run_teacher = function(teacher, example_inputs) {
-        run_with_settings(
-          teacher,
-          example_inputs,
-          .llm = plan$llm(),
-          settings = plan$teacher_settings
+        do.call(
+          run,
+          c(
+            list(teacher),
+            example_inputs,
+            list(.llm = bootstrap_teacher_chat(plan))
+          )
         )
       },
       extract = function(teacher, result, trace_count_before, idx, round) {
@@ -853,7 +870,11 @@ bootstrap_pipeline_execute <- function(plan) {
       },
       before_run = function(teacher) NULL,
       run_teacher = function(teacher, example_inputs) {
-        teacher$forward(example_inputs, .llm = plan$llm(), trace = TRUE)
+        teacher$forward(
+          example_inputs,
+          .llm = bootstrap_teacher_chat(plan),
+          trace = TRUE
+        )
       },
       extract = function(teacher, result, before_run, idx, round) {
         trace_entry <- if (length(teacher$state$traces) > 0L) {

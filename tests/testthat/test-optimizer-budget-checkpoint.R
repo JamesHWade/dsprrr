@@ -21,20 +21,16 @@ checkpoint_test_chat <- function(
   answer = "ok"
 ) {
   provider_object <- checkpoint_test_provider(provider, model)
-  local({
-    self <- new_test_chat(
-      model = model,
-      provider = provider_object,
-      clone = function(...) self,
-      chat_structured = function(prompt, type, ...) {
-        if (!is.null(counter)) {
-          counter$calls <- counter$calls + 1L
-        }
-        list(answer = answer)
+  new_test_chat(
+    model = model,
+    provider = provider_object,
+    chat_structured = function(prompt, type, ...) {
+      if (!is.null(counter)) {
+        counter$calls <- counter$calls + 1L
       }
-    )
-    self
-  })
+      list(answer = answer)
+    }
+  )
 }
 
 test_that("subprocess readiness propagates failures and stays bounded", {

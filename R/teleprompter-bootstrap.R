@@ -34,7 +34,8 @@
 #' calls. Set `max_labeled_demos = 0L` to bootstrap from every row.
 #'
 #' The teacher runs with the `.llm` passed to [compile()], or with the chat the
-#' program would otherwise use.
+#' program would otherwise use. The response cache stores each row and
+#' round separately, so repeated rounds can sample different demonstrations.
 #'
 #' ## Joint pipeline compilation
 #'
@@ -74,9 +75,10 @@
 #'   labeled demonstrations (default `16L`). See Details.
 #' @param max_rounds Integer number of passes over the remaining rows
 #'   (default `1L`).
-#' @param teacher_settings A list of settings meant for the teacher, such as
-#'   `list(temperature = 0.7)`. It is currently not applied: the teacher runs
-#'   with the same chat and settings as the program.
+#' @param teacher_settings Named list of sampling settings for generating
+#'   demonstrations, such as `list(temperature = 0.7)`. The default `NULL`
+#'   keeps the program's settings. Overrides apply to the teacher and its
+#'   pipeline steps. The compiled program keeps its own settings.
 #' @param seed Recorded with the run, but it does not currently change the
 #'   result: the training rows are used in their original order. Shuffle the
 #'   training set yourself to vary which rows are used.
@@ -127,7 +129,7 @@ BootstrapFewShot <- S7::new_class(
       min = 0L
     ),
     max_rounds = prop_scalar_int("max_rounds", default = 1L, min = 1L),
-    teacher_settings = prop_optional_list("teacher_settings"),
+    teacher_settings = prop_bootstrap_teacher_settings(),
     seed = prop_optional_seed(default = NULL),
     log_dir = prop_optional_log_dir()
   )
@@ -429,25 +431,6 @@ compile_bootstrap_pipeline <- function(
 
   state <- bootstrap_pipeline_execute(plan)
   bootstrap_finalize_pipeline(plan, state)
-}
-
-#' Run module with specific settings
-#' @noRd
-run_with_settings <- function(module, inputs, .llm = NULL, settings = list()) {
-  # For now, we pass settings through the run call
-
-  # Future: could modify the LLM or module config temporarily
-
-  # Convert inputs list to named arguments
-  args <- inputs
-  args$.llm <- .llm
-
-  # If temperature is specified, we would ideally pass it to the LLM
-
-  # For now, we rely on the default module behavior
-  # TODO: Add support for per-call temperature override in ellmer
-
-  do.call(run, c(list(module), args))
 }
 
 #' Find output column in trainset
