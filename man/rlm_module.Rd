@@ -101,8 +101,14 @@ Each input is available under \code{.context}. Besides ordinary R, the code can
 call:
 \itemize{
 \item \code{SUBMIT(...)} to finish with the output values, by position or by name.
-\item \code{peek(var, start, end)} to look at a slice of a string (characters) or a
-vector (elements).
+\item \code{peek_chars(var, start, end)} to look at character positions in a logical
+document. Ranges are one-based and inclusive, and character vectors are
+joined with a line feed.
+\item \code{peek_lines(var, start, end)} to look at complete lines in a logical
+document. Ranges are one-based and inclusive, and character vectors are
+joined with a line feed.
+\item \code{peek(var, start, end)} for the legacy scalar-string or vector-element
+behavior.
 \item \code{search(var, pattern)} to search a variable with a regular expression.
 \item \code{llm_query(query, context_slice)} and
 \code{llm_query_batched(queries, slices)} to ask a model a sub-question and

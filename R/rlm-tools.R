@@ -9,6 +9,8 @@
 #'
 #' - `SUBMIT(...)`: Terminate and return final output values
 #' - `peek(var, start, end)`: View a slice of a variable
+#' - `peek_chars(var, start, end)`: View character positions in a document
+#' - `peek_lines(var, start, end)`: View complete lines in a document
 #' - `search(var, pattern)`: Regex search in variable
 #' - `llm_query(query, context_slice)`: Request a recursive LLM call
 #' - `llm_query_batched(queries, slices)`: Request batched LLM calls
@@ -393,9 +395,9 @@ SUBMIT <- base::local({
 # RLM Tools - Injected by dsprrr
 # ============================================
 
-# peek: View a slice of a character variable
-# Useful for exploring large text contexts
-peek <- base::local({
+# Shared validation and document normalization for the explicit peeks. Keep
+# these helpers private so only the documented functions enter the guest scope.
+.rlm_peek_helpers <- base::local({
   .index <- function(value, name) {
     valid <- base::is.numeric(value) &&
       base::length(value) == 1L &&
@@ -407,6 +409,23 @@ peek <- base::local({
     }
     value
   }
+  .document <- function(value) {
+    if (!base::is.character(value)) {
+      value <- base::as.character(value)
+    }
+    if (base::length(value) > 1L) {
+      value <- base::paste(value, collapse = "\\n")
+    }
+    value
+  }
+
+  base::list(index = .index, document = .document)
+})
+
+# peek: View a slice of a character variable
+# Useful for exploring large text contexts
+peek <- base::local({
+  .index <- .rlm_peek_helpers$index
 
   function(var, start = 1L, end = 1000L) {
     if (!base::is.character(var)) {
@@ -445,6 +464,68 @@ peek <- base::local({
   }
 })
 
+# peek_chars: View character positions in the logical document. Character
+# vectors use the same LF-joined document representation as search().
+peek_chars <- base::local({
+  .index <- .rlm_peek_helpers$index
+  .document <- .rlm_peek_helpers$document
+
+  function(var, start = 1L, end = 1000L) {
+    start <- .index(start, "start")
+    end <- .index(end, "end")
+    var <- .document(var)
+
+    if (base::length(var) == 0L) {
+      return(base::character())
+    }
+    if (base::is.na(var)) {
+      return(NA_character_)
+    }
+
+    total_chars <- base::nchar(var, type = "chars")
+    start <- base::max(1, start)
+    end <- base::min(total_chars, end)
+    if (start > total_chars || end < start) {
+      return("")
+    }
+
+    base::substr(var, start, end)
+  }
+})
+
+# peek_lines: View complete lines in the logical document. Character vectors
+# use the same LF-joined document representation as search().
+peek_lines <- base::local({
+  .index <- .rlm_peek_helpers$index
+  .document <- .rlm_peek_helpers$document
+
+  function(var, start = 1L, end = 100L) {
+    start <- .index(start, "start")
+    end <- .index(end, "end")
+    var <- .document(var)
+
+    if (base::length(var) == 0L) {
+      return(base::character())
+    }
+    if (base::is.na(var)) {
+      return(NA_character_)
+    }
+
+    lines <- base::strsplit(var, "\\n", fixed = TRUE)[[1L]]
+    if (base::endsWith(var, "\\n")) {
+      lines <- base::c(lines, "")
+    }
+    total_lines <- base::length(lines)
+    start <- base::max(1, start)
+    end <- base::min(total_lines, end)
+    if (start > total_lines || end < start) {
+      return(base::character())
+    }
+
+    lines[base::seq.int(start, end)]
+  }
+})
+
 # search: Regex search in a variable
 # Returns all matches as a character vector
 search <- function(var, pattern, ignore_case = FALSE) {
@@ -465,6 +546,8 @@ search <- function(var, pattern, ignore_case = FALSE) {
 
   base::unlist(matches)
 }
+
+base::rm(.rlm_peek_helpers)
 '
 
   # Recursive query tools (only if sub_lm is available)

@@ -579,6 +579,8 @@ test_that("rlm_module validates tool names", {
   for (reserved_name in c(
     ".context",
     ".rlm_output_fields",
+    "peek_chars",
+    "peek_lines",
     "list",
     "length",
     "names"
@@ -1578,6 +1580,17 @@ test_that("create_rlm_prelude includes peek function", {
   )
 
   expect_true(grepl("peek <- base::local", prelude, fixed = TRUE))
+})
+
+test_that("create_rlm_prelude includes document peek functions", {
+  prelude <- dsprrr:::create_rlm_prelude(
+    max_llm_calls = 50,
+    has_sub_lm = FALSE,
+    custom_tools = list()
+  )
+
+  expect_true(grepl("peek_chars <- base::local", prelude, fixed = TRUE))
+  expect_true(grepl("peek_lines <- base::local", prelude, fixed = TRUE))
 })
 
 test_that("create_rlm_prelude includes search function", {

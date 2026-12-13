@@ -337,6 +337,65 @@ test_that("peek handles scalar and vector boundaries without reverse slices", {
 })
 
 
+test_that("document peeks join character vectors and preserve UTF-8", {
+  env <- new.env(parent = baseenv())
+  env$.context <- list()
+  eval(
+    parse(
+      text = create_rlm_prelude(
+        has_sub_lm = FALSE,
+        control_nonce = "document-peek-test"
+      )
+    ),
+    envir = env
+  )
+
+  document <- c("alpha", "\u03b2eta\ngamma", "\U0001f600delta")
+  expect_identical(
+    env$peek_chars(document, 1, 12),
+    "alpha\n\u03b2eta\ng"
+  )
+  expect_identical(
+    env$peek_chars(document, 7, 10),
+    "\u03b2eta"
+  )
+  expect_identical(
+    env$peek_lines(document, 1, 4),
+    c("alpha", "\u03b2eta", "gamma", "\U0001f600delta")
+  )
+  expect_identical(
+    env$peek_lines(c("first", "", "third"), 1, 4),
+    c("first", "", "third")
+  )
+  expect_identical(
+    env$peek_lines("first\n", 1, 2),
+    c("first", "")
+  )
+  expect_identical(
+    env$peek_chars(c("first", "", "third"), 1, 6),
+    "first\n"
+  )
+  expect_identical(env$peek_lines("one line", 1, 1), "one line")
+  expect_identical(env$peek_lines("one line", 2, 3), character())
+  expect_identical(env$peek_chars(character(), 1, 10), character())
+  expect_identical(env$peek_lines(character(), 1, 10), character())
+  expect_identical(env$peek_chars(NA_character_, 1, 10), NA_character_)
+  expect_identical(env$peek_lines(NA_character_, 1, 10), NA_character_)
+
+  invalid_bounds <- list(
+    function() env$peek_chars("abc", NA_real_, 2),
+    function() env$peek_lines("abc", 1.5, 2),
+    function() env$peek_chars("abc", 1, Inf),
+    function() env$peek_lines("abc", c(1, 2), 2)
+  )
+  for (call in invalid_bounds) {
+    error <- capture_rlm_tools_error(call())
+    expect_s3_class(error, "error")
+    expect_match(conditionMessage(error), "finite whole number", fixed = TRUE)
+  }
+})
+
+
 test_that("query replay uses a reserved context field", {
   expect_identical(
     rlm_control_replay_field(),

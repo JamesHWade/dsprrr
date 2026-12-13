@@ -176,6 +176,8 @@ test_that("caller-owned persistent runners release context and bridge state", {
   withr::defer(runner$shutdown())
   preexisting <- runner$execute(paste(
     "search <- 'PREEXISTING-SEARCH'",
+    "peek_chars <- 'PREEXISTING-PEEK-CHARS'",
+    "peek_lines <- 'PREEXISTING-PEEK-LINES'",
     "domain_lookup <- 'PREEXISTING-TOOL'",
     sep = "\n"
   ))
@@ -204,7 +206,7 @@ test_that("caller-owned persistent runners release context and bridge state", {
     "    ls(all.names = TRUE)",
     "  ),",
     "  transient = ls(pattern = '^\\\\.rlm_', all.names = TRUE),",
-    "  preserved = c(search, domain_lookup)",
+    "  preserved = c(search, peek_chars, peek_lines, domain_lookup)",
     ")",
     sep = "\n"
   ))
@@ -217,7 +219,12 @@ test_that("caller-owned persistent runners release context and bridge state", {
   expect_length(audit$result$transient, 0L)
   expect_identical(
     unname(audit$result$preserved),
-    c("PREEXISTING-SEARCH", "PREEXISTING-TOOL")
+    c(
+      "PREEXISTING-SEARCH",
+      "PREEXISTING-PEEK-CHARS",
+      "PREEXISTING-PEEK-LINES",
+      "PREEXISTING-TOOL"
+    )
   )
   expect_false(grepl(
     secret,
