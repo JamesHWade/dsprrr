@@ -91,7 +91,8 @@ print.llm_predict <- function(x, ...) {
   tuned <- vapply(
     x$args,
     function(a) {
-      expr <- rlang::quo_get_expr(a)
+      # Parameter lists can replace a quosure with a concrete value.
+      expr <- rlang::get_expr(a)
       rlang::is_call(expr, "tune", ns = c("", "parsnip", "tune"))
     },
     logical(1)

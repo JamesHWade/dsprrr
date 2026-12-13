@@ -116,6 +116,16 @@ test_that("llm_predict exposes tunable parameters to tune and dials", {
     parameters = list(temperature = 0.5)
   )
   expect_equal(updated_from_parameters$args$temperature, 0.5)
+  report <- cli::cli_fmt(print(updated_from_parameters))
+  expect_match(report, "Tuned: top_p", all = FALSE)
+  expect_false(any(grepl("temperature", report, fixed = TRUE)))
+
+  finalized <- stats::update(
+    updated_from_parameters,
+    parameters = list(top_p = 0.9)
+  )
+  report <- cli::cli_fmt(print(finalized))
+  expect_false(any(grepl("Tuned:", report, fixed = TRUE)))
 
   fresh <- stats::update(spec, temperature = 0.25, fresh = TRUE)
   expect_null(rlang::quo_get_expr(fresh$args$signature))
