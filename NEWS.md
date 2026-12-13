@@ -1,5 +1,8 @@
 # dsprrr (development version)
 
+* `run_dataset()` now gives a one-row Predict dataset its own chat, so
+  evaluating a single example leaves the original history intact (#213).
+
 * `reduce_best_by_metric()` can select ensemble outputs using each row's
   label without passing it to members. Majority and weighted voting warn
   when they drop missing votes and fail if no votes remain (#218).

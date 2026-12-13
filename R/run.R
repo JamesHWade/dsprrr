@@ -2072,6 +2072,9 @@ get_default_llm <- function(module) {
 #'   for row-wise dataset execution and is rejected before any row runs.
 #'
 #' @details
+#' For a [module()] predictor, every row gets its own copy of the chat,
+#' including its initial history. A one-row dataset follows the same rule.
+#'
 #' A row that fails gets `NA` in `result` and a warning; with
 #' `.return_format = "structured"` its error message is in `.error`. A
 #' zero-row data frame returns a zero-row tibble with the same columns,
@@ -2376,6 +2379,11 @@ run_dataset.Module <- function(
       )
     }
   } else {
+    # A single input takes run()'s scalar path, bypassing batch_chat_branches().
+    if (nrow(data) == 1L && identical(class(module)[1], "PredictModule")) {
+      chat <- .llm %||% module$chat %||% get_default_chat()
+      .llm <- batch_chat_copy(chat, "row 1")
+    }
     do.call(
       run,
       c(

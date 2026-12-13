@@ -2229,17 +2229,13 @@ test_that("BootstrapFewShot checkpoint resume matches uninterrupted search", {
 test_that("MIPRO resumes an interrupted BO row without repeated provider calls", {
   skip_on_cran()
   make_chat <- function(counter) {
-    local({
-      self <- new_test_chat(
-        model = "checkpoint-test-model",
-        clone = function(...) self,
-        chat_structured = function(prompt, type, ...) {
-          counter$calls <- counter$calls + 1L
-          list(answer = "ok")
-        }
-      )
-      self
-    })
+    new_test_chat(
+      model = "checkpoint-test-model",
+      chat_structured = function(prompt, type, ...) {
+        counter$calls <- counter$calls + 1L
+        list(answer = "ok")
+      }
+    )
   }
   metric <- function(prediction, expected) 1
   data <- data.frame(
@@ -2330,17 +2326,13 @@ test_that("MIPRO replays one durable trial after failure between append and chec
   skip_on_cran()
   counter <- new.env(parent = emptyenv())
   counter$calls <- 0L
-  chat <- local({
-    self <- new_test_chat(
-      model = "mipro-log-resume-model",
-      clone = function(...) self,
-      chat_structured = function(prompt, type, ...) {
-        counter$calls <- counter$calls + 1L
-        list(answer = "ok")
-      }
-    )
-    self
-  })
+  chat <- new_test_chat(
+    model = "mipro-log-resume-model",
+    chat_structured = function(prompt, type, ...) {
+      counter$calls <- counter$calls + 1L
+      list(answer = "ok")
+    }
+  )
   metric <- function(...) 1
   registry <- list(metric = metric, task = chat)
   program <- module(signature("question -> answer"))

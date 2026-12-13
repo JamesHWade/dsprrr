@@ -66,6 +66,9 @@ list-column. It works for every module type, including those that
 \code{\link[=run]{run()}} only accepts one input at a time.
 }
 \details{
+For a \code{\link[=module]{module()}} predictor, every row gets its own copy of the chat,
+including its initial history. A one-row dataset follows the same rule.
+
 A row that fails gets \code{NA} in \code{result} and a warning; with
 \code{.return_format = "structured"} its error message is in \code{.error}. A
 zero-row data frame returns a zero-row tibble with the same columns,
