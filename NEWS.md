@@ -64,6 +64,9 @@
   units for strings and character vectors. Existing `peek()` calls keep
   their original behavior (#226).
 
+* In RLM actions, `search(..., locations = TRUE)` returns line numbers,
+  character positions and UTF-8 byte offsets alongside each match (#225).
+
 * `SIMBA()` now samples another minibatch after a step fails to improve the
   score. It stops after three consecutive misses by default. Set
   `patience = 1L` to restore the previous stopping rule (#222).

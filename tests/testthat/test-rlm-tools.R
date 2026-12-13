@@ -402,3 +402,36 @@ test_that("query replay uses a reserved context field", {
     ".dsprrr_rlm_control_replay"
   )
 })
+
+test_that("RLM search locations agree with both document peeks", {
+  env <- new.env(parent = baseenv())
+  env$.context <- list()
+  eval(parse(text = create_rlm_prelude(has_sub_lm = FALSE)), envir = env)
+  lines <- c("\u00e9x", "", "\U0001f41dXx")
+  doc <- paste(lines, collapse = "\n")
+  expect_identical(env$search(lines, "x", TRUE), c("x", "X", "x"))
+  hits <- env$search(lines, "x", ignore_case = TRUE, locations = TRUE)
+  expect_identical(hits, env$search(doc, "x", TRUE, locations = TRUE))
+  expect_identical(
+    hits,
+    data.frame(
+      match = c("x", "X", "x"),
+      line = c(1L, 3L, 3L),
+      start = c(2L, 6L, 7L),
+      end = c(2L, 6L, 7L),
+      byte_offset = c(2L, 9L, 10L)
+    )
+  )
+  span <- env$search(lines, "x\\n\\n.", locations = TRUE)
+  expect_identical(env$peek_chars(doc, span$start, span$end), span$match)
+  expect_identical(env$peek_lines(doc, hits$line[2], hits$line[2]), lines[3])
+
+  boundary <- env$search(doc, "$", locations = TRUE)
+  expect_identical(boundary$end, boundary$start - 1L)
+  expect_identical(boundary$byte_offset, 11L)
+  for (text in list(NA_character_, character(), "", "other")) {
+    empty <- env$search(text, "x", locations = TRUE)
+    expect_identical(empty, hits[0, ])
+  }
+  expect_error(env$search(doc, "x", locations = NA), "locations")
+})

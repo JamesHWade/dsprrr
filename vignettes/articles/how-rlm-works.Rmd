@@ -134,6 +134,19 @@ Host R session (dsprrr + LLM chats + tools)        Runner (.context + R code)
 | `llm_query_batched(queries, slices)` | Asks several independent questions; answers come back in input order |
 | `SUBMIT(...)` | Ends the loop with the output fields |
 
+Use `locations = TRUE` to locate matches and inspect nearby lines in one
+action. The result has one row per match, with the matched text in `match`,
+one-based `line` and inclusive character positions `start` and `end`. The
+`byte_offset` column counts UTF-8 bytes before the match, starting from zero.
+
+```r
+hits <- search(.context$document, "timeout", ignore_case = TRUE, locations = TRUE)
+if (nrow(hits)) {
+  line <- hits$line[[1]]
+  peek_lines(.context$document, line - 1, line + 1)
+}
+```
+
 ### Action reasoning modes
 
 `rlm_module(reasoning_mode = ...)` and `rlm(.reasoning_mode = ...)` control how

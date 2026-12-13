@@ -39,7 +39,10 @@ NULL
 #'   joined with a line feed.
 #' * `peek(var, start, end)` for the legacy scalar-string or vector-element
 #'   behavior.
-#' * `search(var, pattern)` to search a variable with a regular expression.
+#' * `search(var, pattern)` to find matching strings. Set `locations = TRUE`
+#'   to get a data frame with `match`, one-based `line`, one-based inclusive
+#'   character positions `start` and `end`, and a zero-based UTF-8
+#'   `byte_offset`. A zero-width match has `end = start - 1`.
 #' * `llm_query(query, context_slice)` and
 #'   `llm_query_batched(queries, slices)` to ask a model a sub-question and
 #'   get the answer back as a value. These count against `max_llm_calls`.
@@ -1500,7 +1503,12 @@ RLMModule <- R6::R6Class(
           "- `peek(var, start = 1, end = 1000)`: Legacy helper; it views",
           " characters for scalar strings and elements for vectors"
         ),
-        "- `search(var, pattern)`: Regex search in variable, returns matches"
+        paste(
+          "- `search(var, pattern, ignore_case = FALSE)`: Regex matches.",
+          "Set locations = TRUE for a table with match, line, start, end",
+          "(1-based lines and inclusive character positions) and byte_offset",
+          "(0-based UTF-8). Use line with peek_lines() or start/end with peek_chars()."
+        )
       )
 
       if (has_sub_lm) {
