@@ -328,7 +328,16 @@ run_batch_ellmer_parallel <- function(
     decoded = decoded,
     .return_format = .return_format
   )
-  collect_backend_traces(results)
+  results <- collect_backend_traces(results)
+  if (identical(.return_format, "structured")) {
+    attr(results, "dsprrr_wave") <- list(
+      indices = as.integer(plan$batch_indices),
+      started_at = plan$start_time,
+      ended_at = call$end_time,
+      elapsed_ms = as.numeric(call$total_latency)
+    )
+  }
+  results
 }
 
 #' Schedule bounded waves for native ellmer execution
@@ -363,6 +372,7 @@ schedule_ellmer_waves <- function(
   results <- vector("list", n)
   traces <- vector("list", n)
   conditions <- vector("list", n)
+  waves_metadata <- list()
   error_count <- 0L
   wave_id <- ceiling(seq_len(n) / .concurrency$effective_workers)
   waves <- split(seq_len(n), wave_id)
@@ -382,6 +392,13 @@ schedule_ellmer_waves <- function(
       .single_wave = TRUE
     )
     results[indices] <- wave[seq_along(indices)]
+    if (identical(.return_format, "structured")) {
+      waves_metadata[[length(waves_metadata) + 1L]] <- attr(
+        wave,
+        "dsprrr_wave",
+        exact = TRUE
+      )
+    }
     traces[indices] <- attr(wave, "dsprrr_traces", exact = TRUE)
     wave_conditions <- attr(
       wave,
@@ -425,6 +442,11 @@ schedule_ellmer_waves <- function(
           ),
           cancellation_reason = "max_errors"
         )
+        cancelled <- set_concurrency_result_latency(
+          cancelled,
+          latency_ms = NA_real_,
+          .return_format = .return_format
+        )
         traces[[index]] <- attr(
           cancelled,
           "dsprrr_trace",
@@ -447,6 +469,12 @@ schedule_ellmer_waves <- function(
 
   attr(results, "dsprrr_traces") <- traces
   attr(results, "dsprrr_error_conditions") <- conditions
+  if (identical(.return_format, "structured")) {
+    attr(results, "dsprrr_batch_metadata") <- list(
+      backend = "ellmer",
+      waves = waves_metadata
+    )
+  }
   return(results)
 }
 
@@ -660,7 +688,6 @@ evaluate_ellmer_wave <- function(plan, call, decoded, .return_format) {
   response_errors <- decoded$response_errors
   response_usage <- decoded$response_usage
   end_time <- call$end_time
-  total_latency <- call$total_latency
   chat <- plan$chat
   .concurrency <- plan$concurrency
   .batch_indices <- plan$batch_indices
@@ -671,17 +698,17 @@ evaluate_ellmer_wave <- function(plan, call, decoded, .return_format) {
     function(response, i) {
       batch_index <- .batch_indices[[i]]
       error <- response_errors[[i]]
-      row_started_at <- end_time - total_latency / 1000
       metadata <- canonical_run_metadata(
         request = requests[[i]],
-        started_at = row_started_at,
+        started_at = NULL,
         ended_at = end_time,
         usage = response_usage[[i]],
         model = model,
         error = error,
         backend = "ellmer",
         batch_index = batch_index,
-        cache = "bypass"
+        cache = "bypass",
+        latency_ms = NA_real_
       )
       metadata[intersect(
         output_fields,

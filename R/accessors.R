@@ -11,6 +11,8 @@
 #'   evaluation.
 #' - `get_metadata()` returns the call metadata: a list for a single result
 #'   and one list per row for a batch or an evaluation.
+#' - `get_batch_metadata()` returns batch-level metadata, including one elapsed
+#'   wall-time record per native ellmer wave when available.
 #' - `get_history()` returns a saved [conversation_history()] from an explicit
 #'   history run, or `NULL` when conversation history was not requested.
 #' - `get_tokens()` returns `input_tokens`, `output_tokens` and
@@ -39,6 +41,11 @@
 #' - `get_output()`: the outputs, as described above.
 #' - `get_metadata()`: a list, or a list of lists; an empty list when `x` has
 #'   no metadata.
+#' - `get_batch_metadata()`: a list with `backend` and ordered `waves`, or an
+#'   empty list when `x` has no batch-level metadata. Each wave has `indices`,
+#'   `started_at`, `ended_at` and `elapsed_ms`. Indices refer to the original
+#'   batch. For a multi-epoch evaluation, `epoch` identifies each wave's
+#'   one-based epoch. Rows that were never dispatched have no wave.
 #' - `get_history()`: a `dsprrr_history` object for a result that retained
 #'   conversation history, or `NULL` otherwise.
 #' - `get_tokens()`: a list of the three counts for a single result, or a
@@ -118,6 +125,17 @@ get_metadata.default <- function(x, ...) {
 #' @export
 get_metadata.dsprrr_batch_result <- function(x, ...) {
   lapply(x, function(item) item$metadata %||% list())
+}
+
+#' @rdname accessors
+#' @export
+get_batch_metadata <- function(x, ...) {
+  UseMethod("get_batch_metadata")
+}
+
+#' @export
+get_batch_metadata.default <- function(x, ...) {
+  attr(x, "dsprrr_batch_metadata", exact = TRUE) %||% list()
 }
 
 #' @export

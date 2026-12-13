@@ -61,7 +61,9 @@
 #'   epoch), `score_std` (the standard deviation of the epoch means), `ci_95`
 #'   (a 95% confidence interval for `mean_score`) and `epoch_traces`; the
 #'   `predictions`, `metadata`, `traces` and `data` come from the last epoch.
-#'   An empty `data` gives a warning and an `NA` mean score.
+#'   For structured results, [get_batch_metadata()] returns native ellmer
+#'   wave timings across all epochs. The timing on `data` covers only the
+#'   last epoch. An empty `data` gives a warning and an `NA` mean score.
 #'
 #' @seealso [optimize_grid()] and [compile()], which use `evaluate()` to
 #'   compare candidate programs.
@@ -768,6 +770,24 @@ evaluate.Module <- function(
       result$epoch_traces <- lapply(epoch_results, `[[`, "traces")
     }
     result$data <- evaluated
+
+    batches <- lapply(epoch_results, \(epoch) {
+      get_batch_metadata(epoch$evaluated)
+    })
+    waves <- lapply(seq_along(batches), function(i) {
+      lapply(batches[[i]]$waves, function(wave) {
+        if (epochs > 1L) {
+          wave$epoch <- i
+        }
+        wave
+      })
+    })
+    if (any(lengths(waves) > 0L)) {
+      attr(result, "dsprrr_batch_metadata") <- list(
+        backend = "ellmer",
+        waves = unlist(waves, recursive = FALSE)
+      )
+    }
   }
 
   structure(result, class = "dsprrr_evaluation")

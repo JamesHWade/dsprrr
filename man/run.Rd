@@ -38,7 +38,10 @@ with elements \code{output} (as above), \code{chat} (the ellmer Chat used) and
 error). When explicit history is supplied, the updated history is stored
 in \code{metadata$conversation_history}. A batch returns a list of these
 with class \code{dsprrr_batch_result}. Use \code{\link[=get_output]{get_output()}}, \code{\link[=get_metadata]{get_metadata()}},
-\code{\link[=get_history]{get_history()}} or \code{\link[=get_cost]{get_cost()}} to read them.
+\code{\link[=get_history]{get_history()}} or \code{\link[=get_cost]{get_cost()}} to read them. Native ellmer batches
+measure a group of concurrent requests (a wave) together. Read the
+elapsed milliseconds for each wave with \code{\link[=get_batch_metadata]{get_batch_metadata()}}. The
+\code{latency_ms} for an individual row is \code{NA} without a row measurement.
 }
 \description{
 \code{run()} calls a module with inputs named after its signature's input fields

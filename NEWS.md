@@ -67,6 +67,10 @@
 * In RLM actions, `search(..., locations = TRUE)` returns line numbers,
   character positions and UTF-8 byte offsets alongside each match (#225).
 
+* `get_batch_metadata()` reports elapsed milliseconds once for each native
+  ellmer wave, including each evaluation epoch. Unmeasured row latencies
+  are `NA` in results and traces (#202).
+
 * `SIMBA()` now samples another minibatch after a step fails to improve the
   score. It stops after three consecutive misses by default. Set
   `patience = 1L` to restore the previous stopping rule (#222).
