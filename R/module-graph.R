@@ -511,6 +511,133 @@ module_graph_clone_chat <- function(chat) {
   result
 }
 
+# Register each node before following its edges. This preserves both aliases
+# and back edges, even when the original exposes children through custom hooks.
+module_graph_copy <- function(program, leaf_deepcopy = TRUE) {
+  module_graph_check_program(program)
+  clones <- new.env(parent = emptyenv())
+  clone_value <- function(value) {
+    if (inherits(value, "Module")) {
+      return(clone_module(value))
+    }
+    if (is.list(value)) {
+      value[] <- lapply(value, clone_value)
+    }
+    value
+  }
+
+  clone_module <- function(module) {
+    id <- rlang::obj_address(module)
+    if (!is.null(clones[[id]])) {
+      return(clones[[id]])
+    }
+    children <- module_graph_child_adapter(module)$children
+    cloned <- module_graph_copy_node(
+      module,
+      deepcopy = leaf_deepcopy && !length(children)
+    )
+    clones[[id]] <- cloned
+    if (length(children)) {
+      adapter <- module_graph_child_adapter(cloned)
+      if (!is.function(adapter$set)) {
+        cli::cli_abort(
+          c(
+            "Cannot copy a module graph with read-only children",
+            "x" = "{.cls {class(module)[1]}} exposes children but no replacement hook."
+          ),
+          class = "dsprrr_module_graph_copy_error"
+        )
+      }
+      copied_children <- clone_value(children)
+      tryCatch(
+        adapter$set(copied_children),
+        error = function(error) {
+          cli::cli_abort(
+            "Cannot restore copied children for {.cls {class(module)[1]}}",
+            class = "dsprrr_module_graph_copy_error",
+            parent = error
+          )
+        }
+      )
+    }
+    cloned
+  }
+
+  cloned <- clone_module(program)
+  tryCatch(
+    module_graph_refresh_all(cloned),
+    error = function(error) {
+      cli::cli_abort(
+        "Cannot refresh the copied module graph",
+        class = "dsprrr_module_graph_copy_error",
+        parent = error
+      )
+    }
+  )
+  # Runtime bindings are path-based. Transfer them after wiring the graph.
+  artifact_copy_runtime(program, cloned)
+}
+
+module_graph_copy_node <- function(module, deepcopy) {
+  # Deep-copy individual leaves when possible. A subclass can inherit a
+  # deepcopy() method that constructs its parent class, losing its behavior.
+  cloned <- tryCatch(
+    {
+      if (deepcopy && is.function(module$deepcopy)) {
+        leaf <- module$deepcopy()
+        if (identical(class(leaf), class(module))) {
+          leaf
+        } else {
+          module$clone(deep = TRUE)
+        }
+      } else {
+        module$clone(deep = FALSE)
+      }
+    },
+    error = function(error) {
+      cli::cli_abort(
+        "Cannot copy {.cls {class(module)[1]}}",
+        class = c(
+          "dsprrr_module_graph_copy_clone",
+          "dsprrr_module_graph_copy_error"
+        ),
+        parent = error
+      )
+    }
+  )
+  if (!inherits(cloned, "Module") || identical(cloned, module)) {
+    cli::cli_abort(
+      "Module clone did not produce an independent program node",
+      class = c(
+        "dsprrr_module_graph_copy_clone",
+        "dsprrr_module_graph_copy_error"
+      )
+    )
+  }
+
+  # Lists use R's copy-on-modify semantics. Chats are mutable R6 instances.
+  if (is_ellmer_chat(cloned$chat)) {
+    cloned$chat <- module_graph_clone_chat(cloned$chat)
+  }
+  if (is_ellmer_chat(cloned$sub_lm)) {
+    cloned$sub_lm <- module_graph_clone_chat(cloned$sub_lm)
+  }
+  if (length(cloned$state$traces)) {
+    cloned$state$traces <- module_graph_copy_trace_chats(cloned$state$traces)
+  }
+  cloned
+}
+
+module_graph_copy_trace_chats <- function(value) {
+  if (is_ellmer_chat(value)) {
+    return(module_graph_clone_chat(value))
+  }
+  if (is.list(value) && !is.object(value)) {
+    return(lapply(value, module_graph_copy_trace_chats))
+  }
+  value
+}
+
 #' @rdname module-graph
 #' @export
 module_children <- function(module) {

@@ -386,3 +386,82 @@ test_that("runtime LM propagation can cross or respect graph boundaries", {
   expect_identical(compiled$chat, chat)
   expect_identical(leaf$chat, chat)
 })
+
+test_that("copy_module preserves graph identity and isolates mutable state", {
+  shared <- graph_test_module()
+  shared$chat <- new_test_chat(turns = list("initial"))
+  shared$state$traces <- list(list(
+    payload = list(value = 1),
+    chat = shared$chat
+  ))
+  program <- GraphTestProgram$new(list(
+    left = shared,
+    nested = list(NULL, shared)
+  ))
+  freeze_modules(program, "$/left", recursive = TRUE)
+
+  copied <- dsprrr:::copy_module(program)
+
+  expect_s3_class(copied, "GraphTestProgram")
+  expect_false(identical(copied, program))
+  expect_false(identical(copied$children$left, shared))
+  expect_null(copied$children$nested[[1]])
+  expect_identical(copied$children$left, copied$children$nested[[2]])
+  expect_true(is_module_frozen(copied$children$left))
+
+  copied$children$left$chat$set_turns(list())
+  copied$children$left$state$traces[[1]]$chat$set_turns(list())
+  expect_identical(shared$chat$get_turns(), list("initial"))
+  copied$children$left$state$traces[[1]]$payload$value <- 2
+  expect_identical(shared$state$traces[[1]]$payload$value, 1)
+
+  cyclic <- GraphTestProgram$new()
+  cyclic$children <- list(self = cyclic, null = NULL)
+  copied_cycle <- dsprrr:::copy_module(cyclic)
+  expect_identical(copied_cycle$children$self, copied_cycle)
+  expect_named(copied_cycle$children, c("self", "null"))
+  expect_null(copied_cycle$children$null)
+  expect_error(
+    copy_module(GraphReadOnlyProgram$new(list(shared))),
+    class = "dsprrr_module_graph_copy_error"
+  )
+})
+
+test_that("copy_module retains concrete leaf module subclasses", {
+  calls <- 0L
+  chat <- new_test_chat(chat_structured = function(...) {
+    calls <<- calls + 1L
+    list(answer = "unsupported")
+  })
+  retriever <- function(query, k) stop("retriever unavailable")
+  rag <- rag_module(
+    "question -> answer",
+    retriever = retriever,
+    chat = chat,
+    config = list(fail_on_retrieval_error = TRUE)
+  )
+
+  copied <- dsprrr:::copy_module(rag)
+
+  expect_s3_class(copied, "RAGModule")
+  expect_identical(copied$retriever, retriever)
+  expect_identical(copied$supplied_inputs(), "relevant_context")
+  expect_error(
+    run(copied, question = "outage", .cache = FALSE),
+    "Retriever failed"
+  )
+  expect_identical(calls, 0L)
+})
+
+test_that("copy_module keeps subclasses that inherit PredictModule$deepcopy()", {
+  CustomPredict <- R6::R6Class(
+    "CustomPredict",
+    inherit = dsprrr:::PredictModule,
+    public = list(forward = function(...) "custom prediction")
+  )
+  original <- CustomPredict$new(signature("text -> answer"))
+  copied <- dsprrr:::copy_module(original)
+
+  expect_s3_class(copied, "CustomPredict")
+  expect_identical(copied$forward(), "custom prediction")
+})

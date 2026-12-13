@@ -771,8 +771,7 @@ copy_module <- function(module) {
     cli::cli_abort("Can only copy Module objects")
   }
 
-  # Use the module's deepcopy method
-  artifact_copy_runtime(module, module$deepcopy())
+  module_graph_copy(module)
 }
 
 #' Unwrap tibble list column value

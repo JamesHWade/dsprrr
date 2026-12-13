@@ -18,6 +18,9 @@
   Metrics on the same candidate can reuse predictions. Set `reflection_temperature`
   to control rewrites independently of task evaluation (#213).
 
+* Optimizers now preserve shared predictors and custom graph children when
+  copying programs, while keeping chat histories independent (#196).
+
 * `run_dataset()` now gives a one-row Predict dataset its own chat, so
   evaluating a single example leaves the original history intact (#213).
 

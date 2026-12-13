@@ -409,84 +409,18 @@ gepa_failed_materialization <- function(candidate, failure_score, condition) {
 }
 
 gepa_clone_component_program <- function(program) {
-  module_graph_check_program(program)
-  clones <- new.env(parent = emptyenv(), hash = TRUE)
-  clone_value <- NULL
-
-  clone_module <- function(module) {
-    id <- rlang::obj_address(module)
-    if (exists(id, envir = clones, inherits = FALSE)) {
-      return(get(id, envir = clones, inherits = FALSE))
-    }
-    cloned <- tryCatch(
-      module$clone(deep = FALSE),
-      error = function(error) {
-        cli::cli_abort(
-          "Cannot copy {.cls {class(module)[1]}} for GEPA component evaluation",
-          class = "dsprrr_optimizer_invariant_error",
-          parent = error
-        )
-      }
-    )
-    if (!inherits(cloned, "Module") || identical(cloned, module)) {
-      cli::cli_abort(
-        "Module clone did not produce an independent program node",
-        class = "dsprrr_optimizer_invariant_error"
-      )
-    }
-    cloned <- artifact_copy_runtime(module, cloned)
-    assign(id, cloned, envir = clones)
-
-    original_adapter <- module_graph_child_adapter(module)
-    children <- original_adapter$children
-    if (length(children) > 0L) {
-      cloned_children <- clone_value(children)
-      cloned_adapter <- module_graph_child_adapter(cloned)
-      if (!is.function(cloned_adapter$set)) {
-        cli::cli_abort(
-          c(
-            "Cannot copy a module graph with read-only children",
-            "x" = "{.cls {class(module)[1]}} exposes children but no replacement hook."
-          ),
-          class = c(
-            "dsprrr_gepa_component_copy_error",
-            "dsprrr_optimizer_invariant_error"
-          )
-        )
-      }
-      tryCatch(
-        cloned_adapter$set(cloned_children),
-        error = function(error) {
-          cli::cli_abort(
-            "Cannot restore copied children for {.cls {class(module)[1]}}",
-            class = c(
-              "dsprrr_gepa_component_copy_error",
-              "dsprrr_optimizer_invariant_error"
-            ),
-            parent = error
-          )
-        }
-      )
-    }
-    cloned
-  }
-  clone_value <- function(value) {
-    if (inherits(value, "Module")) {
-      return(clone_module(value))
-    }
-    if (!is.list(value)) {
-      return(value)
-    }
-    lapply(value, clone_value) |>
-      stats::setNames(names(value))
-  }
-
-  cloned <- clone_module(program)
   tryCatch(
-    module_graph_refresh_all(cloned),
-    error = function(error) {
+    module_graph_copy(program, leaf_deepcopy = FALSE),
+    dsprrr_module_graph_copy_clone = function(error) {
       cli::cli_abort(
-        "Cannot refresh the copied module graph for GEPA component evaluation",
+        "Cannot copy a module for GEPA component evaluation",
+        class = "dsprrr_optimizer_invariant_error",
+        parent = error
+      )
+    },
+    dsprrr_module_graph_copy_error = function(error) {
+      cli::cli_abort(
+        "{conditionMessage(error)}",
         class = c(
           "dsprrr_gepa_component_copy_error",
           "dsprrr_optimizer_invariant_error"
@@ -495,7 +429,6 @@ gepa_clone_component_program <- function(program) {
       )
     }
   )
-  cloned
 }
 
 gepa_materialize_component_candidate <- function(
