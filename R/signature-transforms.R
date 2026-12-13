@@ -60,7 +60,7 @@ append_instructions <- function(x, instructions) {
 
 #' Coerce a signature-transform input
 #' @noRd
-signature_transform_input <- function(x) {
+signature_transform_input <- function(x, arg = "x") {
   if (S7::S7_inherits(x, Signature)) {
     return(x)
   }
@@ -70,11 +70,52 @@ signature_transform_input <- function(x) {
 
   cli::cli_abort(
     c(
-      "{.arg x} must be a Signature or one signature string",
+      "{.arg {arg}} must be a Signature or one signature string",
       "x" = "Received {.cls {class(x)[1]}}."
     ),
     class = "dsprrr_signature_transform_error"
   )
+}
+
+#' Compare two signatures
+#'
+#' `signature_equal()` compares instructions and ordered input and output
+#' fields, including descriptions, nested types, required flags and input
+#' metadata. Explicit input types enable validation, so declaring a string
+#' type differs from leaving it implicit. Names on the outer list of inputs
+#' and the order of named input metadata do not affect the comparison.
+#'
+#' For local storage, use [saveRDS()] and [readRDS()] with a trusted file
+#' and compatible package versions. Use [save_program()] and [load_program()]
+#' for versioned program artifacts.
+#'
+#' @param x,y Signatures from [signature()] or signature strings.
+#' @return A single logical value.
+#' @family signatures
+#' @export
+#' @examples
+#' sig <- signature("query -> answer")
+#' signature_equal(sig, "query -> answer")
+#' signature_equal(sig, with_instructions(sig, "Be brief."))
+signature_equal <- function(x, y) {
+  x <- signature_transform_input(x)
+  y <- signature_transform_input(y, "y")
+
+  # Compare the schema values independently of S7 class environments, which
+  # can change when a signature is read back from disk.
+  inputs <- function(sig) {
+    lapply(unname(sig@inputs), function(field) {
+      field$type <- cache_output_schema(field$type)
+      field[order(names(field), method = "radix")]
+    })
+  }
+
+  identical(x@instructions, y@instructions) &&
+    identical(inputs(x), inputs(y)) &&
+    identical(
+      cache_output_schema(x@output_type),
+      cache_output_schema(y@output_type)
+    )
 }
 
 #' Add a reasoning field to a signature

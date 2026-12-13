@@ -27,6 +27,7 @@ has_reasoning(with_reasoning(sig))
 Other signatures:
 \code{\link[=input]{input()}},
 \code{\link[=signature]{signature()}},
+\code{\link[=signature_equal]{signature_equal()}},
 \code{\link[=with_instructions]{with_instructions()}},
 \code{\link[=with_reasoning]{with_reasoning()}},
 \code{\link[=without_reasoning]{without_reasoning()}}

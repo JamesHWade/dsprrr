@@ -31,6 +31,7 @@ Other signatures:
 \code{\link[=has_reasoning]{has_reasoning()}},
 \code{\link[=input]{input()}},
 \code{\link[=signature]{signature()}},
+\code{\link[=signature_equal]{signature_equal()}},
 \code{\link[=with_instructions]{with_instructions()}},
 \code{\link[=with_reasoning]{with_reasoning()}}
 }

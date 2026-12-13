@@ -276,3 +276,54 @@ test_that("chain-of-thought roundtrip preserves structure", {
     names(original@output_type@properties)
   )
 })
+
+test_that("signature equality compares instructions, field order and validation", {
+  sig <- signature("query, context -> answer, evidence")
+  expect_true(signature_equal(sig, "query,context -> answer,evidence"))
+  expect_false(signature_equal(sig, with_instructions(sig, "Cite sources.")))
+  expect_false(signature_equal(sig, "context, query -> answer, evidence"))
+  expect_false(signature_equal(sig, "query, context -> evidence, answer"))
+  expect_false(signature_equal(sig, "query, context -> answer, quote"))
+
+  implicit <- input("query")
+  explicit <- input("query", "string")
+  make_sig <- function(field) {
+    signature(inputs = list(field), output_type = ellmer::type_string())
+  }
+  expect_false(signature_equal(make_sig(implicit), make_sig(explicit)))
+  expect_error(
+    signature_equal(sig, NULL),
+    "y.? must be",
+    class = "dsprrr_signature_transform_error"
+  )
+})
+
+test_that("signature equality handles nested types, metadata and RDS round trips", {
+  make_sig <- function(
+    required = FALSE,
+    choices = c("a", "b"),
+    description = "Category",
+    tag = 1
+  ) {
+    signature(
+      inputs = list(input("text", tag = tag, source = "review")),
+      output_type = ellmer::type_object(
+        labels = ellmer::type_array(
+          ellmer::type_enum(choices, description, required = required)
+        )
+      )
+    )
+  }
+  sig <- make_sig()
+  file <- withr::local_tempfile()
+  saveRDS(sig, file)
+  expect_true(signature_equal(sig, readRDS(file)))
+  other <- make_sig()
+  other@inputs <- list(alias = input("text", source = "review", tag = 1))
+  expect_true(signature_equal(sig, other))
+  expect_false(signature_equal(sig, make_sig(tag = 2)))
+  expect_false(signature_equal(sig, make_sig(required = TRUE)))
+  expect_false(signature_equal(sig, make_sig(choices = c("a", "c"))))
+  expect_false(signature_equal(sig, make_sig(description = "Label")))
+  expect_false(signature_equal(sig, "text -> labels"))
+})

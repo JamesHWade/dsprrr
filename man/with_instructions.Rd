@@ -43,6 +43,7 @@ Other signatures:
 \code{\link[=has_reasoning]{has_reasoning()}},
 \code{\link[=input]{input()}},
 \code{\link[=signature]{signature()}},
+\code{\link[=signature_equal]{signature_equal()}},
 \code{\link[=with_reasoning]{with_reasoning()}},
 \code{\link[=without_reasoning]{without_reasoning()}}
 }
