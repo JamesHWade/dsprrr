@@ -33,6 +33,7 @@ Other signatures:
 \code{\link[=signature]{signature()}},
 \code{\link[=signature_equal]{signature_equal()}},
 \code{\link[=with_instructions]{with_instructions()}},
-\code{\link[=with_reasoning]{with_reasoning()}}
+\code{\link[=with_reasoning]{with_reasoning()}},
+\code{\link[=with_updated_fields]{with_updated_fields()}}
 }
 \concept{signatures}

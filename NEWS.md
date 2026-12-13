@@ -74,6 +74,10 @@
 * `llm_predict()` supports `update()` so `tune_grid()` can apply candidate
   parameter values in a tidymodels workflow (#203).
 
+* `with_updated_fields()`, `append_input()`, `prepend_input()`, `append_output()`,
+  `prepend_output()` and `delete_field()` edit a signature without changing
+  the original (#197).
+
 * `SIMBA()` now samples another minibatch after a step fails to improve the
   score. It stops after three consecutive misses by default. Set
   `patience = 1L` to restore the previous stopping rule (#222).

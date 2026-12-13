@@ -145,6 +145,7 @@ Collate:
     'run-batch-mirai.R'
     'run-batch.R'
     'run.R'
+    'signature-fields.R'
     'signature-parser.R'
     'signature-transforms.R'
     'signature.R'
