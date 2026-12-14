@@ -1741,6 +1741,39 @@ new_predictor_trace_collector <- function(target_modules) {
   collector
 }
 
+#' Create a staged child collector that captures one attempt's traces
+#' @noRd
+new_staged_predictor_trace_collector <- function(parent) {
+  staged <- new.env(parent = emptyenv())
+  staged$targets <- parent$targets
+  staged$token <- parent$token
+  staged$records <- new.env(parent = emptyenv(), hash = TRUE)
+  for (path in ls(parent$records, all.names = TRUE)) {
+    assign(path, list(), envir = staged$records)
+  }
+  staged
+}
+
+#' Merge captured traces from a winning staged collector into its parent
+#' @noRd
+merge_predictor_trace_collector <- function(dest, staged) {
+  if (!is.environment(dest) || !is.environment(staged)) {
+    return(invisible(NULL))
+  }
+  for (path in ls(staged$records, all.names = TRUE)) {
+    added <- get(path, envir = staged$records, inherits = FALSE)
+    if (length(added) > 0L) {
+      existing <- if (exists(path, envir = dest$records, inherits = FALSE)) {
+        get(path, envir = dest$records, inherits = FALSE)
+      } else {
+        list()
+      }
+      assign(path, c(existing, added), envir = dest$records)
+    }
+  }
+  invisible(NULL)
+}
+
 #' Remove temporary trace tags attached by a predictor trace collector
 #' @noRd
 clear_predictor_trace_collector <- function(collector) {

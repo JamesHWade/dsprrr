@@ -407,7 +407,7 @@ bootstrap_pipeline_plan <- function(
     target_addrs <- vapply(targets, rlang::obj_address, character(1))
     step_indices_for_targets <- match(target_addrs, step_addrs)
   }
-  flat_pipeline <- is_pipeline && all(!is.na(step_indices_for_targets))
+  flat_pipeline <- is_pipeline && !anyNA(step_indices_for_targets)
 
   if (flat_pipeline) {
     demo_steps <- as.integer(step_indices_for_targets)
@@ -1011,23 +1011,10 @@ bootstrap_pipeline_execute <- function(plan) {
         for (key in target_keys) {
           path <- target_paths[[key]]
           records <- captured[[path]] %||% list()
-          rec <- NULL
-          if (length(records) == 1L) {
-            rec <- records[[1L]]
-          } else if (length(records) > 1L) {
-            if (inherits(teacher, "BestOfNModule")) {
-              matched <- Filter(
-                function(r) identical(r$output, final_output),
-                records
-              )
-              rec <- if (length(matched) > 0L) {
-                matched[[length(matched)]]
-              } else {
-                records[[length(records)]]
-              }
-            } else {
-              rec <- records[[length(records)]]
-            }
+          rec <- if (length(records) > 0L) {
+            records[[length(records)]]
+          } else {
+            NULL
           }
 
           if (

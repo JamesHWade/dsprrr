@@ -717,3 +717,86 @@ test_that("BootstrapFewShot captures predictor traces across attempt_temperature
   expect_null(compiled$module$config$.bootstrap_trace_tag)
   expect_null(wrapped$module$config$.bootstrap_trace_tag)
 })
+
+test_that("BootstrapFewShot harvests traces from the winning attempt of nested BestOfN wrappers", {
+  local_reset_cache()
+
+  # Nested BestOfN wrapping a two-stage pipeline, inside an outer pipeline:
+  # attempt 1 scores 0.9 (< threshold 1.0, so attempt 2 also runs!) and wins;
+  # attempt 2 scores 0.1 with wrong intermediate draft & output.
+  inner_pipe <- module(signature("question -> draft")) %>>%
+    module(signature("draft -> mid"))
+  wrapped_inner <- best_of_n(
+    inner_pipe,
+    N = 2L,
+    threshold = 1.0,
+    reward_fn = function(pred, inputs) {
+      if (identical(pred$mid, "WIN_MID")) 0.9 else 0.1
+    }
+  )
+  outer_pipe <- wrapped_inner %>>% module(signature("mid -> answer"))
+
+  attempt_calls <- 0L
+  chat <- make_graph_chat(function(prompt, type, ...) {
+    props <- names(type@properties)
+    if ("draft" %in% props) {
+      attempt_calls <<- attempt_calls + 1L
+      if (attempt_calls %% 2L == 1L) {
+        list(draft = "WIN_DRAFT")
+      } else {
+        list(draft = "LOSE_DRAFT")
+      }
+    } else if ("mid" %in% props) {
+      if (grepl("WIN_DRAFT", prompt, fixed = TRUE)) {
+        list(mid = "WIN_MID")
+      } else {
+        list(mid = "LOSE_MID")
+      }
+    } else {
+      if (grepl("WIN_MID", prompt, fixed = TRUE)) {
+        list(answer = "4")
+      } else {
+        list(answer = "wrong")
+      }
+    }
+  })
+
+  train <- data.frame(
+    question = c("2+2?", "3+1?"),
+    answer = c("4", "4"),
+    stringsAsFactors = FALSE
+  )
+
+  compiled <- compile(
+    outer_pipe,
+    BootstrapFewShot(
+      metric = metric_exact_match(field = "answer"),
+      max_labeled_demos = 0L,
+      max_bootstrapped_demos = 1L,
+      seed = 42L
+    ),
+    train,
+    .llm = chat
+  )
+
+  inner_compiled <- compiled$steps[[1L]]@module$module
+  expect_length(inner_compiled$steps[[1L]]@module$demos, 1L)
+  expect_length(inner_compiled$steps[[2L]]@module$demos, 1L)
+  expect_length(compiled$steps[[2L]]@module$demos, 1L)
+  expect_identical(
+    inner_compiled$steps[[1L]]@module$demos[[1L]]$output,
+    list(draft = "WIN_DRAFT")
+  )
+  expect_identical(
+    inner_compiled$steps[[2L]]@module$demos[[1L]]$inputs$draft,
+    "WIN_DRAFT"
+  )
+  expect_identical(
+    inner_compiled$steps[[2L]]@module$demos[[1L]]$output,
+    list(mid = "WIN_MID")
+  )
+  expect_identical(
+    compiled$steps[[2L]]@module$demos[[1L]]$inputs$mid,
+    "WIN_MID"
+  )
+})
