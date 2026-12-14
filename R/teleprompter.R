@@ -423,11 +423,22 @@ compile_labeled <- function(teleprompter, program, trainset, .llm = NULL, ...) {
     return(program)
   }
 
-  if (!inherits(program, "PredictModule")) {
+  mutable_nodes <- named_modules(
+    program,
+    include_root = TRUE,
+    boundaries = "respect"
+  )
+  ineligible_nodes <- names(mutable_nodes)[vapply(
+    mutable_nodes,
+    inherits,
+    logical(1),
+    what = c("RLMModule", "FlexModule")
+  )]
+  if (length(ineligible_nodes) > 0L) {
     cli::cli_abort(
       c(
         "LabeledFewShot cannot label nested predictors from root examples",
-        "x" = "The program is {.cls {class(program)[1]}}, not a Predict module.",
+        "x" = "Unsupported module path{?s}: {.path {ineligible_nodes}}.",
         "i" = paste(
           "Root examples can have a different signature from child predictors;",
           "attaching them would create invalid demonstrations."
@@ -441,8 +452,45 @@ compile_labeled <- function(teleprompter, program, trainset, .llm = NULL, ...) {
     )
   }
 
-  # Create a copy of the program
-  optimized <- copy_module(program)
+  targets <- graph_demo_targets(program, boundaries = "respect")
+  if (length(targets) == 0L) {
+    all_targets <- graph_demo_targets(program, boundaries = "cross")
+    if (length(all_targets) > 0L) {
+      cli::cli_warn(
+        "All demo-capable modules are frozen or protected; returning unmodified copy"
+      )
+      unchanged <- copy_module(program)
+      record_optimization_result(
+        unchanged,
+        optimizer = "LabeledFewShot",
+        best_params = list(k = 0L),
+        lineage = list(selected_rows = integer()),
+        stop_reason = "no_mutable_parameters",
+        extensions = list(
+          sample = teleprompter@sample,
+          seed = teleprompter@seed,
+          target_paths = character()
+        )
+      )
+      return(unchanged)
+    }
+    cli::cli_abort(
+      c(
+        "LabeledFewShot cannot label nested predictors from root examples",
+        "x" = "The program is {.cls {class(program)[1]}}, with no mutable demo-capable predictors.",
+        "i" = paste(
+          "Use an optimizer with predictor-local evidence, or compile each",
+          "predictor with examples matching its own signature."
+        )
+      ),
+      class = "dsprrr_labeled_graph_unsupported"
+    )
+  }
+
+  target_paths <- names(targets)
+  is_single_root <- length(target_paths) == 1L &&
+    identical(target_paths, "$") &&
+    inherits(program, "PredictModule")
 
   # Determine number of demos to use
   n_demos <- min(teleprompter@k, nrow(trainset))
@@ -460,17 +508,56 @@ compile_labeled <- function(teleprompter, program, trainset, .llm = NULL, ...) {
     demos_data <- trainset[seq_len(n_demos), , drop = FALSE]
   }
 
-  # Convert to demo format expected by the module
   # Use the metric's field attribute if available to determine the output column
   output_col <- get_metric_field(teleprompter@metric)
-  demos <- format_trainset_as_demos(
-    demos_data,
-    program$signature,
-    output_col = output_col
-  )
 
-  # Update the module's demos
-  optimized$demos <- demos
+  demos_by_path <- list()
+  if (is_single_root) {
+    demos_by_path[["$"]] <- format_trainset_as_demos(
+      demos_data,
+      program$signature,
+      output_col = output_col
+    )
+  } else {
+    for (path in target_paths) {
+      target_mod <- targets[[path]]
+      match_info <- graph_signature_matches_trainset(
+        target_mod$signature,
+        demos_data,
+        root_signature = program$signature,
+        output_col = output_col
+      )
+      if (!isTRUE(match_info$matched)) {
+        cli::cli_abort(
+          c(
+            "LabeledFewShot cannot label nested predictors from root examples",
+            "x" = "Module at {.path {path}} has a signature that does not match the training columns.",
+            "i" = paste(
+              "Root examples can have a different signature from child predictors;",
+              "attaching them would create invalid demonstrations."
+            ),
+            "i" = paste(
+              "Use an optimizer with predictor-local evidence (such as {.fn BootstrapFewShot}),",
+              "or compile each predictor with examples matching its own signature."
+            )
+          ),
+          class = "dsprrr_labeled_graph_unsupported"
+        )
+      }
+      demos_by_path[[path]] <- format_trainset_as_demos(
+        demos_data,
+        target_mod$signature,
+        output_col = match_info$output_col
+      )
+    }
+  }
+
+  # Create a copy of the program and update each mutable target module
+  optimized <- copy_module(program)
+  for (path in target_paths) {
+    target_mod <- graph_target_module(optimized, path)
+    target_mod$demos <- demos_by_path[[path]]
+  }
   optimized$config$compilation_k <- n_demos
   record_optimization_result(
     optimized,
@@ -478,7 +565,11 @@ compile_labeled <- function(teleprompter, program, trainset, .llm = NULL, ...) {
     best_params = list(k = n_demos),
     lineage = list(selected_rows = as.integer(selected_rows)),
     stop_reason = "completed",
-    extensions = list(sample = teleprompter@sample, seed = teleprompter@seed)
+    extensions = list(
+      sample = teleprompter@sample,
+      seed = teleprompter@seed,
+      target_paths = target_paths
+    )
   )
 
   optimized
@@ -662,6 +753,29 @@ compile_gridsearch <- function(
     return(copy_module(program))
   }
 
+  targets <- graph_optimizer_parameters(program, boundaries = "respect")
+  if (length(targets) == 0L) {
+    all_targets <- graph_optimizer_parameters(program, boundaries = "cross")
+    if (length(all_targets) > 0L) {
+      cli::cli_warn(
+        "All tunable modules are frozen or protected; returning unmodified copy"
+      )
+      unchanged <- copy_module(program)
+      record_optimization_result(
+        unchanged,
+        optimizer = "GridSearchTeleprompter",
+        best_params = list(),
+        stop_reason = "no_mutable_parameters",
+        extensions = list(target_paths = character())
+      )
+      return(unchanged)
+    }
+    cli::cli_abort(
+      "GridSearchTeleprompter requires at least one tunable module in the program graph",
+      class = "dsprrr_optimizer_ineligible_error"
+    )
+  }
+
   # Use validation set if provided, otherwise use a portion of trainset
   if (is.null(valset)) {
     n_val <- min(teleprompter@eval_sample_size, ceiling(nrow(trainset) * 0.2))
@@ -673,26 +787,19 @@ compile_gridsearch <- function(
     trainset_for_demos <- trainset
   }
 
-  # Prepare demos from training set
-  # Use the metric's field attribute if available to determine the output column
-  output_col <- get_metric_field(teleprompter@metric)
-  n_demos <- min(teleprompter@k, nrow(trainset_for_demos))
-  if (n_demos > 0) {
-    demo_indices <- sample(nrow(trainset_for_demos), n_demos)
-    demos_data <- trainset_for_demos[demo_indices, , drop = FALSE]
-    demos <- format_trainset_as_demos(
-      demos_data,
-      program$signature,
-      output_col = output_col
-    )
-  } else {
-    demos <- list()
-  }
-
   variants <- tibble::as_tibble(teleprompter@variants)
   variants$id <- as.character(variants$id)
 
-  base_instructions <- program$signature@instructions
+  instr_targets <- graph_instruction_targets(program, boundaries = "respect")
+  base_instructions <- if (
+    length(instr_targets) == 1L && identical(names(instr_targets), "$")
+  ) {
+    program$signature@instructions
+  } else if (length(instr_targets) > 0L) {
+    instr_targets[[1L]]$signature@instructions
+  } else {
+    program$signature@instructions
+  }
   if ("instructions_suffix" %in% names(variants)) {
     variants$instructions <- ifelse(
       !is.na(variants$instructions_suffix),
@@ -710,7 +817,45 @@ compile_gridsearch <- function(
   }
 
   optimized <- copy_module(program)
-  optimized$demos <- demos
+
+  # Prepare and assign demos across mutable demo-capable graph targets
+  output_col <- get_metric_field(teleprompter@metric)
+  n_demos <- min(teleprompter@k, nrow(trainset_for_demos))
+  demo_targets <- graph_demo_targets(optimized, boundaries = "respect")
+  is_single_demo_root <- length(demo_targets) == 1L &&
+    identical(names(demo_targets), "$") &&
+    inherits(optimized, "PredictModule")
+
+  if (n_demos > 0L && length(demo_targets) > 0L) {
+    demo_indices <- sample(nrow(trainset_for_demos), n_demos)
+    demos_data <- trainset_for_demos[demo_indices, , drop = FALSE]
+    if (is_single_demo_root) {
+      optimized$demos <- format_trainset_as_demos(
+        demos_data,
+        program$signature,
+        output_col = output_col
+      )
+    } else {
+      for (path in names(demo_targets)) {
+        target_mod <- demo_targets[[path]]
+        match_info <- graph_signature_matches_trainset(
+          target_mod$signature,
+          demos_data,
+          root_signature = program$signature,
+          output_col = output_col
+        )
+        if (isTRUE(match_info$matched)) {
+          target_mod$demos <- format_trainset_as_demos(
+            demos_data,
+            target_mod$signature,
+            output_col = match_info$output_col
+          )
+        }
+      }
+    }
+  } else if (is_single_demo_root) {
+    optimized$demos <- list()
+  }
 
   optimize_grid(
     optimized,

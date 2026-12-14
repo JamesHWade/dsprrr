@@ -201,7 +201,12 @@ FnModule <- R6::R6Class(
         config = list()
       )
       artifact_copy_runtime(self, new_module)
-    }
+    },
+
+    #' @description
+    #' Callable function modules are deterministic and not tunable parameters
+    #' @return `FALSE`
+    graph_is_parameter = function() FALSE
   )
 )
 

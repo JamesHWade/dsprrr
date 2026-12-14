@@ -43,6 +43,15 @@ KNNFewShotModule <- R6::R6Class(
     #' @field original_demos Original demos from the wrapped module (if any)
     original_demos = NULL,
 
+    #' @field target_paths Canonical graph paths inside `self$module` receiving dynamic demos
+    target_paths = NULL,
+
+    #' @field target_trainset_demos Named list of per-target trainset demos
+    target_trainset_demos = NULL,
+
+    #' @field target_original_demos Named list of per-target original demos when `merge_demos = TRUE`
+    target_original_demos = NULL,
+
     #' @description
     #' Initialize a KNNFewShot wrapper module
     #'
@@ -64,7 +73,9 @@ KNNFewShotModule <- R6::R6Class(
       trainset_demos,
       merge_demos = FALSE,
       config = list(),
-      chat = NULL
+      chat = NULL,
+      target_paths = NULL,
+      target_trainset_demos = NULL
     ) {
       # Validate module
       if (!inherits(module, "Module")) {
@@ -81,12 +92,8 @@ KNNFewShotModule <- R6::R6Class(
         chat = chat %||% module$chat
       )
 
-      # Create deep copy of module to avoid modifying original
-      self$module <- if (is.function(module$deepcopy)) {
-        module$deepcopy()
-      } else {
-        module$copy(deep = TRUE)
-      }
+      # Create graph-preserving deep copy of module to avoid modifying original
+      self$module <- copy_module(module)
       self$k <- as.integer(k)
       self$vectorizer <- vectorizer
       self$input_text <- input_text
@@ -94,8 +101,37 @@ KNNFewShotModule <- R6::R6Class(
       self$trainset_demos <- trainset_demos
       self$merge_demos <- merge_demos
 
-      # Store original demos if merge_demos is TRUE
-      if (merge_demos && !is.null(module$demos)) {
+      resolved_targets <- if (is.null(target_paths)) {
+        names(graph_demo_targets(self$module, boundaries = "respect"))
+      } else {
+        as.character(target_paths)
+      }
+      self$target_paths <- resolved_targets
+
+      if (is.null(target_trainset_demos)) {
+        self$target_trainset_demos <- stats::setNames(
+          rep(list(trainset_demos), length(resolved_targets)),
+          resolved_targets
+        )
+      } else {
+        self$target_trainset_demos <- target_trainset_demos
+      }
+
+      # Store original demos per target path if merge_demos is TRUE
+      self$target_original_demos <- stats::setNames(
+        lapply(resolved_targets, function(path) {
+          target_mod <- graph_target_module(self$module, path)
+          if (merge_demos && !is.null(target_mod$demos)) {
+            target_mod$demos
+          } else {
+            list()
+          }
+        }),
+        resolved_targets
+      )
+      if (merge_demos && "$" %in% resolved_targets) {
+        self$original_demos <- self$target_original_demos[["$"]]
+      } else if (merge_demos && !is.null(module$demos)) {
         self$original_demos <- module$demos
       } else {
         self$original_demos <- list()
@@ -170,7 +206,7 @@ KNNFewShotModule <- R6::R6Class(
     #' @return A new KNNFewShotModule with copied state
     deepcopy = function() {
       new_module <- KNNFewShotModule$new(
-        module = self$module$deepcopy(),
+        module = copy_module(self$module),
         k = self$k,
         vectorizer = self$vectorizer,
         input_text = self$input_text,
@@ -178,12 +214,15 @@ KNNFewShotModule <- R6::R6Class(
         trainset_demos = self$trainset_demos,
         merge_demos = self$merge_demos,
         config = self$config,
-        chat = self$chat
+        chat = self$chat,
+        target_paths = self$target_paths,
+        target_trainset_demos = self$target_trainset_demos
       )
 
       # Copy state
       new_module$state <- as.list(self$state)
       new_module$original_demos <- self$original_demos
+      new_module$target_original_demos <- self$target_original_demos
 
       artifact_copy_runtime(self, new_module)
     },
@@ -195,10 +234,10 @@ KNNFewShotModule <- R6::R6Class(
       inner_reset <- if (is.function(self$module$reset_copy)) {
         tryCatch(
           self$module$reset_copy(),
-          error = function(e) self$module$copy(deep = TRUE)
+          error = function(e) copy_module(self$module)
         )
       } else {
-        self$module$copy(deep = TRUE)
+        copy_module(self$module)
       }
       new_module <- KNNFewShotModule$new(
         module = inner_reset,
@@ -209,9 +248,12 @@ KNNFewShotModule <- R6::R6Class(
         trainset_demos = self$trainset_demos,
         merge_demos = self$merge_demos,
         config = list(),
-        chat = self$chat
+        chat = self$chat,
+        target_paths = self$target_paths,
+        target_trainset_demos = self$target_trainset_demos
       )
       new_module$original_demos <- self$original_demos
+      new_module$target_original_demos <- self$target_original_demos
       artifact_copy_runtime(self, new_module)
     },
 
@@ -260,25 +302,41 @@ KNNFewShotModule <- R6::R6Class(
       nn_indices <- neighbors$indices
       nn_scores <- neighbors$scores
 
-      # Select demos from training set
+      # Select demos from training set and apply across mutable graph targets
       selected_demos <- self$trainset_demos[nn_indices]
+      n_demos_applied <- length(selected_demos)
 
-      # Merge with original demos if requested
-      if (self$merge_demos && length(self$original_demos) > 0) {
-        all_demos <- c(self$original_demos, selected_demos)
-      } else {
-        all_demos <- selected_demos
+      if (length(self$target_paths) > 0L) {
+        for (path in self$target_paths) {
+          path_pool <- self$target_trainset_demos[[path]] %||%
+            self$trainset_demos
+          path_selected <- path_pool[nn_indices]
+          orig <- if (
+            identical(path, "$") && length(self$original_demos) > 0L
+          ) {
+            self$original_demos
+          } else {
+            self$target_original_demos[[path]] %||% list()
+          }
+          all_demos <- if (self$merge_demos && length(orig) > 0L) {
+            c(orig, path_selected)
+          } else {
+            path_selected
+          }
+          target_mod <- graph_target_module(self$module, path)
+          target_mod$demos <- all_demos
+          n_demos_applied <- length(all_demos)
+        }
+      } else if (self$merge_demos && length(self$original_demos) > 0L) {
+        n_demos_applied <- length(self$original_demos) + length(selected_demos)
       }
-
-      # Set demos on the wrapped module
-      self$module$demos <- all_demos
 
       # Record selection for debugging/inspection
       selection_info <- list(
         query_text = query_text,
         indices = nn_indices,
         scores = nn_scores,
-        n_demos = length(all_demos)
+        n_demos = n_demos_applied
       )
       self$state$demo_selections <- c(
         self$state$demo_selections,
@@ -293,7 +351,7 @@ KNNFewShotModule <- R6::R6Class(
         result$metadata <- lapply(result$metadata, function(m) {
           m$knn_indices <- nn_indices
           m$knn_scores <- nn_scores
-          m$knn_n_demos <- length(all_demos)
+          m$knn_n_demos <- n_demos_applied
           m
         })
       }

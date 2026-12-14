@@ -66,8 +66,10 @@ program's score improves. Each step works on a random mini-batch, which is
 where the name (stochastic introspective mini-batch ascent) comes from.
 }
 \details{
-Use this optimizer on a single module without child modules. To optimize
-a pipeline, use \code{\link[=BootstrapFewShot]{BootstrapFewShot()}}, \code{\link[=MIPROv2]{MIPROv2()}} or \code{\link[=GEPA]{GEPA()}}.
+Works on single modules as well as composite programs (pipelines, parallel
+modules, wrappers, ensembles, and custom \code{\link[=module_graph]{module_graph()}} composites),
+updating unfrozen parameter modules across the graph while respecting
+\code{\link[=freeze_modules]{freeze_modules()}}.
 
 The program is first scored on \code{valset} (or \code{trainset}). Each of up to
 \code{max_steps} steps then:

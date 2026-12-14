@@ -35,7 +35,11 @@ bootstrap_validate_inputs <- function(teleprompter, program, trainset) {
     )
   }
 
-  list(empty = FALSE, pipeline = inherits(program, "PipelineModule"))
+  list(
+    empty = FALSE,
+    pipeline = inherits(program, "PipelineModule"),
+    composite = length(module_graph_child_edges(program, "$")) > 0L
+  )
 }
 
 bootstrap_begin_checkpoint <- function(
@@ -268,6 +272,20 @@ bootstrap_module_plan <- function(
     return(common)
   }
 
+  targets <- graph_demo_targets(program, boundaries = "respect")
+  if (length(targets) == 0L) {
+    cli::cli_warn(c(
+      "No mutable module supports demonstrations",
+      "i" = "The module is frozen or does not expose a {.field demos} field.",
+      "!" = "Returning unmodified program"
+    ))
+    return(list(
+      complete = TRUE,
+      program = common$student,
+      checkpoint_context = common$checkpoint_context
+    ))
+  }
+
   n_labeled <- min(teleprompter@max_labeled_demos, nrow(common$trainset))
   labeled_demos <- bootstrap_format_labeled_demos(
     common$trainset,
@@ -357,16 +375,19 @@ bootstrap_pipeline_plan <- function(
     return(common)
   }
 
-  n_steps <- length(program$steps)
-  demo_steps <- which(vapply(
-    program$steps,
-    function(step) "demos" %in% names(step@module),
-    logical(1)
-  ))
-  if (length(demo_steps) == 0) {
+  is_pipeline <- inherits(program, "PipelineModule")
+  n_steps <- if (is_pipeline) length(program$steps) else 0L
+  targets <- graph_demo_targets(program, boundaries = "respect")
+
+  if (length(targets) == 0L) {
+    msg <- if (is_pipeline) {
+      "No pipeline step supports demonstrations"
+    } else {
+      "No mutable module in the program graph supports demonstrations"
+    }
     cli::cli_warn(c(
-      "No pipeline step supports demonstrations",
-      "i" = "BootstrapFewShot requires at least one step module with a {.field demos} field",
+      msg,
+      "i" = "BootstrapFewShot requires at least one mutable module with a {.field demos} field",
       "!" = "Returning unmodified program"
     ))
     return(list(
@@ -376,29 +397,80 @@ bootstrap_pipeline_plan <- function(
     ))
   }
 
+  step_indices_for_targets <- rep(NA_integer_, length(targets))
+  if (is_pipeline && n_steps > 0L) {
+    step_addrs <- vapply(
+      program$steps,
+      function(step) rlang::obj_address(step@module),
+      character(1)
+    )
+    target_addrs <- vapply(targets, rlang::obj_address, character(1))
+    step_indices_for_targets <- match(target_addrs, step_addrs)
+  }
+  flat_pipeline <- is_pipeline && all(!is.na(step_indices_for_targets))
+
+  if (flat_pipeline) {
+    demo_steps <- as.integer(step_indices_for_targets)
+    target_keys <- as.character(demo_steps)
+    all_keys <- as.character(seq_len(n_steps))
+    target_paths <- stats::setNames(names(targets), target_keys)
+    step_index_by_key <- stats::setNames(demo_steps, target_keys)
+  } else {
+    demo_steps <- integer()
+    target_keys <- names(targets)
+    all_keys <- target_keys
+    target_paths <- stats::setNames(target_keys, target_keys)
+    step_index_by_key <- stats::setNames(
+      rep(NA_integer_, length(target_keys)),
+      target_keys
+    )
+  }
+
   labeled_demos <- stats::setNames(
-    rep(list(list()), n_steps),
-    as.character(seq_len(n_steps))
+    rep(list(list()), length(all_keys)),
+    all_keys
   )
-  final_step <- n_steps
+  final_step <- if (flat_pipeline) n_steps else NA_integer_
   n_labeled <- 0L
-  if (teleprompter@max_labeled_demos > 0 && final_step %in% demo_steps) {
-    final_module <- program$steps[[final_step]]@module
-    final_inputs <- get_input_names(final_module$signature)
-    if (all(final_inputs %in% names(common$trainset))) {
-      n_labeled <- min(teleprompter@max_labeled_demos, nrow(common$trainset))
-      labeled_demos[[as.character(
-        final_step
-      )]] <- bootstrap_format_labeled_demos(
-        common$trainset,
-        final_module$signature,
-        output_col = common$output_col,
-        n_labeled = n_labeled
-      )
+  if (teleprompter@max_labeled_demos > 0L) {
+    if (flat_pipeline && final_step %in% demo_steps) {
+      final_module <- program$steps[[final_step]]@module
+      final_inputs <- get_input_names(final_module$signature)
+      if (all(final_inputs %in% names(common$trainset))) {
+        n_labeled <- min(teleprompter@max_labeled_demos, nrow(common$trainset))
+        labeled_demos[[as.character(
+          final_step
+        )]] <- bootstrap_format_labeled_demos(
+          common$trainset,
+          final_module$signature,
+          output_col = common$output_col,
+          n_labeled = n_labeled
+        )
+      }
+    } else if (!flat_pipeline) {
+      for (key in target_keys) {
+        target_mod <- targets[[target_paths[[key]]]]
+        match_info <- graph_signature_matches_trainset(
+          target_mod$signature,
+          common$trainset,
+          root_signature = program$signature,
+          output_col = common$output_col
+        )
+        if (isTRUE(match_info$matched)) {
+          k_lab <- min(teleprompter@max_labeled_demos, nrow(common$trainset))
+          n_labeled <- max(n_labeled, k_lab)
+          labeled_demos[[key]] <- bootstrap_format_labeled_demos(
+            common$trainset,
+            target_mod$signature,
+            output_col = match_info$output_col,
+            n_labeled = k_lab
+          )
+        }
+      }
     }
   }
   bootstrap_indices <- if (n_labeled < nrow(common$trainset)) {
-    seq(n_labeled + 1, nrow(common$trainset))
+    seq(n_labeled + 1L, nrow(common$trainset))
   } else {
     integer(0)
   }
@@ -419,11 +491,11 @@ bootstrap_pipeline_plan <- function(
   step_demos <- checkpoint_state$step_demos
   if (is.null(step_demos) || length(step_demos) == 0L) {
     step_demos <- stats::setNames(
-      rep(list(list()), n_steps),
-      as.character(seq_len(n_steps))
+      rep(list(list()), length(all_keys)),
+      all_keys
     )
   }
-  if (!identical(names(step_demos), as.character(seq_len(n_steps)))) {
+  if (!identical(names(step_demos), all_keys)) {
     cli::cli_abort(
       "Bootstrap pipeline checkpoint step state is incompatible",
       class = "dsprrr_optimizer_checkpoint_malformed",
@@ -452,9 +524,14 @@ bootstrap_pipeline_plan <- function(
     pipeline_inputs = common$input_names,
     metric_field = common$metric_field,
     output_col = common$output_col,
+    is_pipeline = is_pipeline,
+    flat_pipeline = flat_pipeline,
     n_steps = n_steps,
     demo_steps = demo_steps,
     final_step = final_step,
+    target_keys = target_keys,
+    target_paths = target_paths,
+    step_index_by_key = step_index_by_key,
     labeled_demos = labeled_demos,
     n_labeled = n_labeled,
     bootstrap_indices = bootstrap_indices,
@@ -471,6 +548,8 @@ bootstrap_write_checkpoint <- function(
   bootstrapped_demos = NULL,
   step_demos = NULL,
   demo_steps = integer(),
+  target_keys = NULL,
+  target_paths = NULL,
   bootstrap_lineage,
   checkpoint_context,
   checkpoint_callback,
@@ -486,12 +565,19 @@ bootstrap_write_checkpoint <- function(
       lineage = bootstrap_lineage
     )
   } else {
-    for (i in demo_steps) {
-      key <- as.character(i)
-      partial$steps[[i]]@module$demos <- c(
-        labeled_demos[[key]],
-        step_demos[[key]]
-      )
+    if (!is.null(target_keys) && !is.null(target_paths)) {
+      for (key in target_keys) {
+        target <- graph_target_module(partial, target_paths[[key]])
+        target$demos <- c(labeled_demos[[key]], step_demos[[key]])
+      }
+    } else {
+      for (i in demo_steps) {
+        key <- as.character(i)
+        partial$steps[[i]]@module$demos <- c(
+          labeled_demos[[key]],
+          step_demos[[key]]
+        )
+      }
     }
     state <- list(
       kind = "pipeline",
@@ -531,11 +617,11 @@ bootstrap_threshold_pass <- function(teleprompter, score) {
 }
 
 bootstrap_pipeline_all_steps_full <- function(plan, step_demos) {
+  keys <- plan$target_keys %||% as.character(plan$demo_steps)
   all(vapply(
-    plan$demo_steps,
-    function(i) {
-      length(step_demos[[as.character(i)]]) >=
-        plan$teleprompter@max_bootstrapped_demos
+    keys,
+    function(key) {
+      length(step_demos[[key]]) >= plan$teleprompter@max_bootstrapped_demos
     },
     logical(1)
   ))
@@ -849,6 +935,11 @@ bootstrap_module_execute <- function(plan) {
 }
 
 bootstrap_pipeline_execute <- function(plan) {
+  target_keys <- plan$target_keys %||% as.character(plan$demo_steps)
+  target_paths <- plan$target_paths %||%
+    stats::setNames(paste0("$/steps/", target_keys), target_keys)
+  active_collector <- NULL
+
   out <- bootstrap_execute_loop(
     plan = plan,
     demos = plan$step_demos,
@@ -860,29 +951,49 @@ bootstrap_pipeline_execute <- function(plan) {
         bootstrap_pipeline_all_steps_full(plan, demos)
       },
       prepare_teacher = function(teacher, demos) {
-        for (i in plan$demo_steps) {
-          key <- as.character(i)
-          teacher$steps[[i]]@module$demos <- c(
-            plan$labeled_demos[[key]],
-            demos[[key]]
-          )
+        for (key in target_keys) {
+          target <- graph_target_module(teacher, target_paths[[key]])
+          target$demos <- c(plan$labeled_demos[[key]], demos[[key]])
         }
       },
-      before_run = function(teacher) NULL,
+      before_run = function(teacher) {
+        teacher_targets <- stats::setNames(
+          lapply(
+            unname(target_paths),
+            function(path) graph_target_module(teacher, path)
+          ),
+          unname(target_paths)
+        )
+        active_collector <<- new_predictor_trace_collector(teacher_targets)
+        list(collector = active_collector)
+      },
       run_teacher = function(teacher, example_inputs) {
-        teacher$forward(
-          example_inputs,
-          .llm = bootstrap_teacher_chat(plan),
-          trace = TRUE
+        with_dsprrr_context_sync(
+          list(bootstrap_trace_collector = active_collector),
+          teacher$forward(
+            example_inputs,
+            .llm = bootstrap_teacher_chat(plan),
+            trace = TRUE
+          )
         )
       },
       extract = function(teacher, result, before_run, idx, round) {
+        captured <- collect_predictor_traces(
+          before_run$collector,
+          unname(target_paths)
+        )
         trace_entry <- if (length(teacher$state$traces) > 0L) {
           teacher$state$traces[[length(teacher$state$traces)]]
         } else {
           NULL
         }
-        teacher$state$traces <- list()
+        for (node in named_modules(
+          teacher,
+          include_root = TRUE,
+          boundaries = "cross"
+        )) {
+          node$state$traces <- list()
+        }
         final_output <- result$output[[1]]
         result_metadata <- result$metadata[[1L]] %||% list()
         program_trace <- new_program_trace(
@@ -891,10 +1002,81 @@ bootstrap_pipeline_execute <- function(plan) {
           row_id = idx,
           epoch = round
         )
+
+        target_traces <- stats::setNames(
+          vector("list", length(target_keys)),
+          target_keys
+        )
+        for (key in target_keys) {
+          path <- target_paths[[key]]
+          records <- captured[[path]] %||% list()
+          rec <- NULL
+          if (length(records) == 1L) {
+            rec <- records[[1L]]
+          } else if (length(records) > 1L) {
+            if (inherits(teacher, "BestOfNModule")) {
+              matched <- Filter(
+                function(r) identical(r$output, final_output),
+                records
+              )
+              rec <- if (length(matched) > 0L) {
+                matched[[length(matched)]]
+              } else {
+                records[[length(records)]]
+              }
+            } else {
+              rec <- records[[length(records)]]
+            }
+          }
+
+          if (
+            is.null(rec) &&
+              isTRUE(plan$flat_pipeline) &&
+              !is.null(trace_entry$step_inputs)
+          ) {
+            step_i <- plan$step_index_by_key[[key]]
+            if (
+              !is.na(step_i) &&
+                step_i <= length(trace_entry$step_inputs) &&
+                step_i <= length(trace_entry$step_outputs)
+            ) {
+              step_in <- trace_entry$step_inputs[[step_i]]
+              step_out <- trace_entry$step_outputs[[step_i]]
+              if (!is.null(step_in) && !is.null(step_out)) {
+                rec <- list(inputs = step_in, output = step_out)
+              }
+            }
+          }
+
+          if (
+            is.null(rec) &&
+              inherits(teacher, "ParallelModule") &&
+              !is.null(trace_entry$branch_outputs) &&
+              startsWith(path, "$/modules/") &&
+              !grepl("/", sub("^\\$/modules/", "", path), fixed = TRUE)
+          ) {
+            branch_name <- sub("^\\$/modules/", "", path)
+            branch_out <- trace_entry$branch_outputs[[branch_name]]
+            branch_mod <- teacher$modules[[branch_name]]
+            if (!is.null(branch_mod) && !is.null(branch_out)) {
+              rec <- list(
+                inputs = parallel_branch_inputs(
+                  branch_mod,
+                  trace_entry$inputs
+                ),
+                output = branch_out
+              )
+            }
+          }
+
+          target_traces[key] <- list(rec)
+        }
+
         list(
           metric_prediction = final_output,
           program_trace = program_trace,
-          trace_entry = trace_entry
+          trace_entry = trace_entry,
+          target_traces = target_traces
         )
       },
       accept = function(
@@ -907,28 +1089,31 @@ bootstrap_pipeline_execute <- function(plan) {
         unit_id,
         idx
       ) {
-        for (i in plan$demo_steps) {
-          key <- as.character(i)
+        for (key in target_keys) {
           if (
             length(demos[[key]]) >= plan$teleprompter@max_bootstrapped_demos
           ) {
             next
           }
-          step_in <- extracted$trace_entry$step_inputs[[i]]
-          step_out <- extracted$trace_entry$step_outputs[[i]]
-          if (is.null(step_in) || is.null(step_out)) {
+          rec <- extracted$target_traces[[key]]
+          if (is.null(rec) || is.null(rec$inputs) || is.null(rec$output)) {
             next
           }
           demo <- list(
-            inputs = step_in,
-            output = step_out,
+            inputs = rec$inputs,
+            output = rec$output,
             source = "bootstrapped",
             score = score,
             round = round
           )
           demos[[key]] <- append(demos[[key]], list(demo))
+          child_prefix <- if (isTRUE(plan$flat_pipeline)) {
+            paste0("step:", key)
+          } else {
+            paste0("module:", key)
+          }
           lineage[[length(lineage) + 1L]] <- list(
-            child = paste0("step:", i, ":demo:", length(demos[[key]])),
+            child = paste0(child_prefix, ":demo:", length(demos[[key]])),
             parent = unit_id,
             round = as.integer(round),
             row = as.integer(idx)
@@ -943,6 +1128,8 @@ bootstrap_pipeline_execute <- function(plan) {
           labeled_demos = plan$labeled_demos,
           step_demos = demos,
           demo_steps = plan$demo_steps,
+          target_keys = target_keys,
+          target_paths = target_paths,
           bootstrap_lineage = lineage,
           checkpoint_context = plan$checkpoint_context,
           checkpoint_callback = plan$checkpoint_callback(),
@@ -1027,6 +1214,8 @@ bootstrap_finalize_common <- function(
     bootstrapped_demos = bootstrapped_demos,
     step_demos = step_demos,
     demo_steps = plan$demo_steps %||% integer(),
+    target_keys = plan$target_keys,
+    target_paths = plan$target_paths,
     bootstrap_lineage = state$bootstrap_lineage,
     checkpoint_context = plan$checkpoint_context,
     checkpoint_callback = plan$checkpoint_callback(),
@@ -1074,38 +1263,56 @@ bootstrap_finalize_module <- function(plan, state) {
 
 bootstrap_finalize_pipeline <- function(plan, state) {
   step_demos <- state$step_demos
+  target_keys <- plan$target_keys %||% as.character(plan$demo_steps)
+  target_paths <- plan$target_paths %||%
+    stats::setNames(paste0("$/steps/", target_keys), target_keys)
   n_bootstrapped_total <- 0L
-  for (i in plan$demo_steps) {
-    key <- as.character(i)
+  for (key in target_keys) {
     demos_i <- bootstrap_trim_top_demos(
       step_demos[[key]],
       plan$teleprompter@max_bootstrapped_demos
     )
     n_bootstrapped_total <- n_bootstrapped_total + length(demos_i)
-    plan$student$steps[[i]]@module$demos <- c(
-      plan$labeled_demos[[key]],
-      demos_i
-    )
+    target <- graph_target_module(plan$student, target_paths[[key]])
+    target$demos <- c(plan$labeled_demos[[key]], demos_i)
+  }
+
+  demos_per_module <- stats::setNames(
+    lapply(target_keys, function(key) {
+      length(graph_target_module(plan$student, target_paths[[key]])$demos)
+    }),
+    unname(target_paths)
+  )
+  n_labeled_demos <- if (
+    isTRUE(plan$flat_pipeline) && !is.na(plan$final_step)
+  ) {
+    length(plan$labeled_demos[[as.character(plan$final_step)]])
+  } else {
+    sum(lengths(plan$labeled_demos))
   }
 
   details <- list(
-    joint_pipeline = TRUE,
-    n_steps = plan$n_steps,
-    demo_steps = plan$demo_steps,
-    n_labeled_demos = length(
-      plan$labeled_demos[[as.character(plan$final_step)]]
-    ),
+    joint_graph = TRUE,
+    joint_pipeline = isTRUE(plan$is_pipeline),
+    target_paths = unname(target_paths),
+    demos_per_module = demos_per_module,
+    n_labeled_demos = n_labeled_demos,
     n_bootstrapped_demos = n_bootstrapped_total,
-    demos_per_step = stats::setNames(
+    max_rounds = plan$teleprompter@max_rounds
+  )
+  if (isTRUE(plan$flat_pipeline)) {
+    details$n_steps <- plan$n_steps
+    details$demo_steps <- plan$demo_steps
+    details$demos_per_step <- stats::setNames(
       lapply(plan$demo_steps, function(i) {
         length(plan$student$steps[[i]]@module$demos)
       }),
       as.character(plan$demo_steps)
-    ),
-    max_rounds = plan$teleprompter@max_rounds
-  )
+    )
+  }
   log_params <- list(
-    joint_pipeline = TRUE,
+    joint_graph = TRUE,
+    joint_pipeline = isTRUE(plan$is_pipeline),
     max_bootstrapped_demos = plan$teleprompter@max_bootstrapped_demos,
     max_labeled_demos = plan$teleprompter@max_labeled_demos,
     max_rounds = plan$teleprompter@max_rounds,

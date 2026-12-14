@@ -130,6 +130,96 @@ compile_knn <- function(teleprompter, program, trainset, .llm = NULL, ...) {
     return(program)
   }
 
+  mutable_nodes <- named_modules(
+    program,
+    include_root = TRUE,
+    boundaries = "respect"
+  )
+  ineligible_nodes <- names(mutable_nodes)[vapply(
+    mutable_nodes,
+    inherits,
+    logical(1),
+    what = c("RLMModule", "FlexModule")
+  )]
+  if (length(ineligible_nodes) > 0L) {
+    cli::cli_abort(
+      c(
+        "KNNFewShot cannot dynamically label nested predictors from root examples",
+        "x" = "Unsupported module path{?s}: {.path {ineligible_nodes}}.",
+        "i" = paste(
+          "Root examples can have a different signature from child predictors;",
+          "attaching them would create invalid demonstrations."
+        )
+      ),
+      class = "dsprrr_knn_graph_unsupported"
+    )
+  }
+
+  demo_targets <- graph_demo_targets(program, boundaries = "respect")
+  target_paths <- names(demo_targets)
+  is_single_root <- length(target_paths) == 1L &&
+    identical(target_paths, "$") &&
+    inherits(program, "PredictModule")
+
+  output_col <- get_metric_field(teleprompter@metric)
+  target_trainset_demos <- list()
+  if (is_single_root) {
+    demos_data <- format_trainset_as_demos(
+      trainset,
+      program$signature,
+      output_col = output_col
+    )
+    target_trainset_demos[["$"]] <- demos_data
+  } else if (length(target_paths) == 0L) {
+    all_targets <- graph_demo_targets(program, boundaries = "cross")
+    if (length(all_targets) == 0L) {
+      cli::cli_abort(
+        c(
+          "KNNFewShot requires at least one demo-capable predictor",
+          "x" = "The program is {.cls {class(program)[1]}}, with no demo-capable predictors."
+        ),
+        class = "dsprrr_knn_graph_unsupported"
+      )
+    }
+    cli::cli_warn(
+      "All demo-capable modules are frozen or protected; KNNFewShot will leave frozen predictors unchanged at runtime"
+    )
+    demos_data <- format_trainset_as_demos(
+      trainset,
+      program$signature,
+      output_col = output_col
+    )
+  } else {
+    for (path in target_paths) {
+      target_mod <- demo_targets[[path]]
+      match_info <- graph_signature_matches_trainset(
+        target_mod$signature,
+        trainset,
+        root_signature = program$signature,
+        output_col = output_col
+      )
+      if (!isTRUE(match_info$matched)) {
+        cli::cli_abort(
+          c(
+            "KNNFewShot cannot dynamically label nested predictors from root examples",
+            "x" = "Module at {.path {path}} has a signature that does not match the training columns.",
+            "i" = paste(
+              "Root examples can have a different signature from child predictors;",
+              "attaching them would create invalid demonstrations."
+            )
+          ),
+          class = "dsprrr_knn_graph_unsupported"
+        )
+      }
+      target_trainset_demos[[path]] <- format_trainset_as_demos(
+        trainset,
+        target_mod$signature,
+        output_col = match_info$output_col
+      )
+    }
+    demos_data <- target_trainset_demos[[1L]]
+  }
+
   # Get input names from signature
   input_names <- get_input_names(program$signature)
 
@@ -181,15 +271,6 @@ compile_knn <- function(teleprompter, program, trainset, .llm = NULL, ...) {
     ))
   }
 
-  # Format trainset as demos (for reference structure)
-  # Use the metric's field attribute if available to determine the output column
-  output_col <- get_metric_field(teleprompter@metric)
-  demos_data <- format_trainset_as_demos(
-    trainset,
-    program$signature,
-    output_col = output_col
-  )
-
   # Create the KNN wrapper module
   knn_module <- KNNFewShotModule$new(
     module = program,
@@ -198,7 +279,9 @@ compile_knn <- function(teleprompter, program, trainset, .llm = NULL, ...) {
     input_text = input_text_fn,
     train_embeddings = train_embeddings,
     trainset_demos = demos_data,
-    merge_demos = teleprompter@merge_demos
+    merge_demos = teleprompter@merge_demos,
+    target_paths = target_paths,
+    target_trainset_demos = target_trainset_demos
   )
 
   knn_module$config$compilation_k <- teleprompter@k
@@ -209,7 +292,10 @@ compile_knn <- function(teleprompter, program, trainset, .llm = NULL, ...) {
     best_params = list(k = teleprompter@k),
     lineage = list(n_train_examples = nrow(trainset)),
     stop_reason = "completed",
-    extensions = list(merge_demos = teleprompter@merge_demos)
+    extensions = list(
+      merge_demos = teleprompter@merge_demos,
+      target_paths = target_paths
+    )
   )
 
   knn_module

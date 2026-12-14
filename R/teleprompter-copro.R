@@ -13,8 +13,10 @@
 #' one. It changes instructions only, never demonstrations.
 #'
 #' @details
-#' Use this optimizer on a single module without child modules. To optimize
-#' a pipeline, use [BootstrapFewShot()], [MIPROv2()] or [GEPA()].
+#' Works on single modules as well as composite programs (pipelines, parallel
+#' modules, wrappers, ensembles, and custom [module_graph()] composites),
+#' optimizing each unfrozen instruction-bearing module by coordinate ascent
+#' while respecting [freeze_modules()].
 #'
 #' Before the search, COPRO scores up to 20 random training rows and keeps the
 #' rows scoring below 0.5 as failures; up to three of them are shown in every
@@ -121,7 +123,9 @@ compile_copro <- function(
   control = NULL,
   ...
 ) {
-  check_single_module_optimizer(program, "COPRO")
+  if (!inherits(program, "Module")) {
+    cli::cli_abort("COPRO currently only supports Module objects")
+  }
 
   if (!is.data.frame(trainset)) {
     cli::cli_abort("{.arg trainset} must be a data frame")
@@ -135,6 +139,43 @@ compile_copro <- function(
   if (is.null(teleprompter@metric)) {
     cli::cli_abort("COPRO requires a metric function")
   }
+
+  targets <- graph_instruction_targets(program, boundaries = "respect")
+  if (length(targets) == 0L) {
+    all_targets <- graph_instruction_targets(program, boundaries = "cross")
+    if (length(all_targets) > 0L) {
+      cli::cli_warn(
+        "All instruction-bearing modules in the program graph are frozen or protected; returning unmodified copy"
+      )
+      unchanged <- copy_module(program)
+      record_optimization_result(
+        unchanged,
+        optimizer = "COPRO",
+        status = "completed",
+        baseline_score = NA_real_,
+        best_score = NA_real_,
+        best_trial = NULL,
+        best_params = list(),
+        trials = tibble::tibble(),
+        lineage = list(iterations_completed = 0L),
+        stop_reason = "no_mutable_parameters",
+        extensions = list(
+          breadth = teleprompter@breadth,
+          depth = teleprompter@depth,
+          init_temperature = teleprompter@init_temperature,
+          target_paths = character()
+        )
+      )
+      return(unchanged)
+    }
+    cli::cli_abort(
+      "COPRO requires at least one mutable instruction-bearing module in the program graph",
+      class = "dsprrr_optimizer_ineligible_error"
+    )
+  }
+
+  target_paths <- names(targets)
+  is_single_root <- length(target_paths) == 1L && identical(target_paths, "$")
 
   evalset <- valset %||% trainset
 
@@ -169,11 +210,22 @@ compile_copro <- function(
     unit_id = "copro:failure_scan:initial"
   )
 
-  # Initialize with current instructions
-  current_instructions <- program$signature@instructions
-  if (!nzchar(current_instructions)) {
-    current_instructions <- "Complete the task based on the given inputs."
-  }
+  # Initialize per-target instructions
+  best_instructions_by_path <- stats::setNames(
+    vapply(
+      target_paths,
+      function(path) {
+        instr <- targets[[path]]$signature@instructions
+        if (!nzchar(instr)) {
+          "Complete the task based on the given inputs."
+        } else {
+          instr
+        }
+      },
+      character(1)
+    ),
+    target_paths
+  )
 
   # Evaluate baseline
   best_program <- copy_module(program)
@@ -190,13 +242,13 @@ compile_copro <- function(
   )
   best_score <- best_eval@mean_score
   best_complete <- optimizer_budget_unit_completed(budget, "copro:baseline")
-  best_instructions <- current_instructions
 
   # Track history
   instruction_history <- list(
     list(
       iteration = 0L,
-      instructions = current_instructions,
+      module_path = if (is_single_root) "$" else NA_character_,
+      instructions = best_instructions_by_path[[1L]],
       score = best_score,
       complete = best_complete,
       is_best = best_complete
@@ -210,196 +262,225 @@ compile_copro <- function(
       break
     }
     iterations_completed <- iteration
+    iteration_improved <- FALSE
 
     cli::cli_alert_info(
       "COPRO iteration {iteration}/{teleprompter@depth}: generating {teleprompter@breadth} candidates"
     )
 
-    # Generate candidate instructions
-    candidates <- generate_copro_candidates(
-      current_instructions = best_instructions,
-      failed_examples = failed_examples,
-      input_names = input_names,
-      output_col = output_col,
-      breadth = teleprompter@breadth,
-      prompt_model = teleprompter@prompt_model,
-      .llm = .llm,
-      temperature = teleprompter@init_temperature,
-      budget = budget,
-      stage = "copro_generation"
-    )
-
-    if (optimizer_budget_stopped(budget)) {
-      break
-    }
-
-    if (length(candidates) == 0) {
-      cli::cli_warn(
-        "No instruction candidates generated at iteration {iteration}"
-      )
-      next
-    }
-
-    # Evaluate each candidate
-    iteration_best_score <- if (best_complete) best_score else NA_real_
-    iteration_best_instructions <- best_instructions
-    iteration_best_program <- NULL
-    iteration_best_complete <- best_complete
-
-    for (i in seq_along(candidates)) {
-      candidate_instructions <- candidates[[i]]
-
-      # Skip if same as current best
-      if (identical(candidate_instructions, best_instructions)) {
-        next
+    for (path in target_paths) {
+      if (optimizer_budget_stopped(budget)) {
+        break
       }
 
-      # Create candidate program with new instructions
-      candidate_program <- copy_module(program)
-      candidate_program$signature <- Signature(
-        inputs = candidate_program$signature@inputs,
-        output_type = candidate_program$signature@output_type,
-        instructions = candidate_instructions
-      )
+      current_path_instructions <- best_instructions_by_path[[path]]
+      target_mod <- graph_target_module(best_program, path)
 
-      # Evaluate candidate
-      eval_condition <- NULL
-      candidate_unit_id <- paste0(
-        "copro:iteration:",
-        iteration,
-        ":candidate:",
-        i
-      )
-      eval_result <- tryCatch(
-        {
-          optimizer_eval_candidate(
-            candidate_program,
-            evalset,
-            metric = teleprompter@metric,
-            .llm = .llm,
-            control = control,
-            budget = budget,
-            stage = "copro_evaluation",
-            unit_id = candidate_unit_id,
-            ...
-          )
+      # Generate candidate instructions for this graph target
+      candidates <- generate_copro_candidates(
+        current_instructions = current_path_instructions,
+        failed_examples = failed_examples,
+        input_names = input_names,
+        output_col = output_col,
+        breadth = teleprompter@breadth,
+        prompt_model = teleprompter@prompt_model,
+        .llm = .llm,
+        temperature = teleprompter@init_temperature,
+        budget = budget,
+        stage = "copro_generation",
+        unit_prefix = if (is_single_root) {
+          "copro_generation"
+        } else {
+          paste0("copro_generation:", iteration, ":", path)
         },
-        error = function(e) {
-          eval_condition <<- e
-          cli::cli_warn(
-            c(
-              "COPRO candidate {i}/{length(candidates)} evaluation failed",
-              "x" = conditionMessage(e)
-            ),
-            class = "dsprrr_copro_eval_warning"
-          )
-          NULL
-        }
+        module_path = if (is_single_root) NULL else path,
+        module_signature = if (is_single_root) NULL else target_mod$signature
       )
-
-      if (is.null(eval_result)) {
-        record_optimizer_outcome(
-          budget,
-          success = FALSE,
-          stage = "copro_evaluation",
-          condition = eval_condition
-        )
-        if (optimizer_budget_stopped(budget)) {
-          break
-        }
-        next
-      }
-
-      score <- eval_result@mean_score
-      candidate_complete <- optimizer_budget_unit_completed(
-        budget,
-        candidate_unit_id
-      )
-
-      # Track in history
-      if (teleprompter@track_stats) {
-        instruction_history[[length(instruction_history) + 1L]] <- list(
-          iteration = iteration,
-          candidate = i,
-          instructions = candidate_instructions,
-          score = score,
-          complete = candidate_complete,
-          is_best = FALSE
-        )
-      }
-
-      # Log trial if logging enabled
-      if (!is.null(trial_log) && candidate_complete) {
-        trial <- create_trial(
-          optimizer_name = "COPRO",
-          params = list(
-            iteration = iteration,
-            candidate = i,
-            instructions = substr(candidate_instructions, 1, 200)
-          )
-        )
-        trial <- complete_trial(trial, eval_result)
-        trial_log$add_trial(trial)
-      }
-
-      # Check if this is the best in this iteration
-      if (
-        candidate_complete &&
-          !is.na(score) &&
-          (!iteration_best_complete ||
-            is.na(iteration_best_score) ||
-            score > iteration_best_score)
-      ) {
-        iteration_best_score <- score
-        iteration_best_instructions <- candidate_instructions
-        iteration_best_program <- candidate_program
-        iteration_best_complete <- TRUE
-      }
 
       if (optimizer_budget_stopped(budget)) {
         break
       }
-    }
 
-    # Update best if improved
-    if (
-      iteration_best_complete &&
-        !is.na(iteration_best_score) &&
-        (!best_complete ||
-          is.na(best_score) ||
-          iteration_best_score > best_score)
-    ) {
-      prev_best_score <- best_score
-      best_score <- iteration_best_score
-      best_complete <- TRUE
-      best_instructions <- iteration_best_instructions
-      best_program <- iteration_best_program %||% best_program
+      if (length(candidates) == 0) {
+        cli::cli_warn(
+          "No instruction candidates generated at iteration {iteration}"
+        )
+        next
+      }
 
-      # Mark as best in history
-      if (teleprompter@track_stats) {
-        for (j in seq_along(instruction_history)) {
-          if (
-            identical(
-              instruction_history[[j]]$instructions,
-              best_instructions
-            ) &&
-              instruction_history[[j]]$iteration == iteration
-          ) {
-            instruction_history[[j]]$is_best <- TRUE
+      # Evaluate each candidate for this path
+      path_best_score <- if (best_complete) best_score else NA_real_
+      path_best_instructions <- current_path_instructions
+      path_best_program <- NULL
+      path_best_complete <- best_complete
+
+      for (i in seq_along(candidates)) {
+        candidate_instructions <- candidates[[i]]
+
+        # Skip if same as current best for this path
+        if (identical(candidate_instructions, current_path_instructions)) {
+          next
+        }
+
+        # Create candidate program with new instructions on this graph target
+        candidate_program <- copy_module(best_program)
+        candidate_target <- graph_target_module(candidate_program, path)
+        graph_set_module_instructions(candidate_target, candidate_instructions)
+        if (!is_single_root) {
+          module_graph_refresh_all(candidate_program)
+        }
+
+        # Evaluate candidate
+        eval_condition <- NULL
+        candidate_unit_id <- if (is_single_root) {
+          paste0("copro:iteration:", iteration, ":candidate:", i)
+        } else {
+          paste0(
+            "copro:iteration:",
+            iteration,
+            ":path:",
+            path,
+            ":candidate:",
+            i
+          )
+        }
+        eval_result <- tryCatch(
+          {
+            optimizer_eval_candidate(
+              candidate_program,
+              evalset,
+              metric = teleprompter@metric,
+              .llm = .llm,
+              control = control,
+              budget = budget,
+              stage = "copro_evaluation",
+              unit_id = candidate_unit_id,
+              ...
+            )
+          },
+          error = function(e) {
+            eval_condition <<- e
+            cli::cli_warn(
+              c(
+                "COPRO candidate {i}/{length(candidates)} evaluation failed",
+                "x" = conditionMessage(e)
+              ),
+              class = "dsprrr_copro_eval_warning"
+            )
+            NULL
+          }
+        )
+
+        if (is.null(eval_result)) {
+          record_optimizer_outcome(
+            budget,
+            success = FALSE,
+            stage = "copro_evaluation",
+            condition = eval_condition
+          )
+          if (optimizer_budget_stopped(budget)) {
             break
           }
+          next
+        }
+
+        score <- eval_result@mean_score
+        candidate_complete <- optimizer_budget_unit_completed(
+          budget,
+          candidate_unit_id
+        )
+
+        # Track in history
+        if (teleprompter@track_stats) {
+          instruction_history[[length(instruction_history) + 1L]] <- list(
+            iteration = iteration,
+            candidate = i,
+            module_path = path,
+            instructions = candidate_instructions,
+            score = score,
+            complete = candidate_complete,
+            is_best = FALSE
+          )
+        }
+
+        # Log trial if logging enabled
+        if (!is.null(trial_log) && candidate_complete) {
+          trial <- create_trial(
+            optimizer_name = "COPRO",
+            params = list(
+              iteration = iteration,
+              candidate = i,
+              module_path = path,
+              instructions = substr(candidate_instructions, 1, 200)
+            )
+          )
+          trial <- complete_trial(trial, eval_result)
+          trial_log$add_trial(trial)
+        }
+
+        # Check if this is the best for this coordinate step
+        if (
+          candidate_complete &&
+            !is.na(score) &&
+            (!path_best_complete ||
+              is.na(path_best_score) ||
+              score > path_best_score)
+        ) {
+          path_best_score <- score
+          path_best_instructions <- candidate_instructions
+          path_best_program <- candidate_program
+          path_best_complete <- TRUE
+        }
+
+        if (optimizer_budget_stopped(budget)) {
+          break
         }
       }
 
-      from_score <- if (is.na(prev_best_score)) {
-        best_eval@mean_score
-      } else {
-        prev_best_score
-      }
-      cli::cli_alert_success(
-        "COPRO iteration {iteration}: improved score from {round(from_score, 4)} to {round(best_score, 4)}"
-      )
+      # Update best if this path improved the program
+      if (
+        path_best_complete &&
+          !is.na(path_best_score) &&
+          (!best_complete ||
+            is.na(best_score) ||
+            path_best_score > best_score)
+      ) {
+        prev_best_score <- best_score
+        best_score <- path_best_score
+        best_complete <- TRUE
+        best_instructions_by_path[[path]] <- path_best_instructions
+        best_program <- path_best_program %||% best_program
+        iteration_improved <- TRUE
 
+        # Mark as best in history
+        if (teleprompter@track_stats) {
+          for (j in seq_along(instruction_history)) {
+            if (
+              identical(
+                instruction_history[[j]]$instructions,
+                path_best_instructions
+              ) &&
+                identical(instruction_history[[j]]$module_path, path) &&
+                instruction_history[[j]]$iteration == iteration
+            ) {
+              instruction_history[[j]]$is_best <- TRUE
+              break
+            }
+          }
+        }
+
+        from_score <- if (is.na(prev_best_score)) {
+          best_eval@mean_score
+        } else {
+          prev_best_score
+        }
+        cli::cli_alert_success(
+          "COPRO iteration {iteration}: improved score from {round(from_score, 4)} to {round(best_score, 4)}"
+        )
+      }
+    }
+
+    if (iteration_improved && !optimizer_budget_stopped(budget)) {
       # Re-identify failed examples for next iteration
       failed_examples <- identify_failed_examples(
         program = best_program,
@@ -413,7 +494,7 @@ compile_copro <- function(
         stage = "copro_failure_scan",
         unit_id = paste0("copro:failure_scan:iteration:", iteration)
       )
-    } else {
+    } else if (!iteration_improved) {
       cli::cli_alert_info(
         "COPRO iteration {iteration}: no improvement (best: {round(best_score, 4)})"
       )
@@ -429,12 +510,14 @@ compile_copro <- function(
     best_program <- copy_module(program)
   }
 
-  # Update signature with best instructions
-  best_program$signature <- Signature(
-    inputs = best_program$signature@inputs,
-    output_type = best_program$signature@output_type,
-    instructions = best_instructions
-  )
+  # Ensure single-root default fallback instructions are applied when initial
+  # instructions were empty, preserving existing single-module COPRO behavior
+  if (is_single_root) {
+    root_target <- graph_target_module(best_program, "$")
+    graph_set_module_instructions(root_target, best_instructions_by_path[["$"]])
+  } else {
+    module_graph_refresh_all(best_program)
+  }
 
   budget_summary <- optimizer_budget_summary(budget)
   history <- instruction_history
@@ -445,6 +528,11 @@ compile_copro <- function(
       history,
       function(x) x$candidate %||% NA_integer_,
       integer(1)
+    ),
+    module_path = vapply(
+      history,
+      function(x) x$module_path %||% NA_character_,
+      character(1)
     ),
     instructions = vapply(history, `[[`, character(1), "instructions"),
     score = vapply(history, `[[`, numeric(1), "score"),
@@ -480,6 +568,7 @@ compile_copro <- function(
       breadth = teleprompter@breadth,
       depth = teleprompter@depth,
       init_temperature = teleprompter@init_temperature,
+      target_paths = target_paths,
       best_complete = best_complete,
       baseline_complete = optimizer_budget_unit_completed(
         budget,
@@ -504,7 +593,10 @@ generate_copro_candidates <- function(
   .llm = NULL,
   temperature = 1.4,
   budget = NULL,
-  stage = "copro_generation"
+  stage = "copro_generation",
+  unit_prefix = stage,
+  module_path = NULL,
+  module_signature = NULL
 ) {
   candidates <- list()
 
@@ -516,10 +608,32 @@ generate_copro_candidates <- function(
     max_examples = 3L
   )
 
+  component_context <- if (!is.null(module_path)) {
+    sig_info <- if (S7::S7_inherits(module_signature, Signature)) {
+      paste0(
+        "Inputs: ",
+        paste(get_input_names(module_signature), collapse = ", "),
+        " -> Outputs: ",
+        paste(output_field_names(module_signature@output_type), collapse = ", ")
+      )
+    } else {
+      ""
+    }
+    paste(
+      paste0("Target component path: ", module_path),
+      if (nzchar(sig_info)) paste0("Component signature: ", sig_info) else NULL,
+      "",
+      sep = "\n"
+    )
+  } else {
+    ""
+  }
+
   # Build the instruction generation prompt
   generation_prompt <- paste(
     "You are optimizing instructions for an LLM program.",
     "",
+    component_context,
     "Current instructions:",
     "---",
     current_instructions,
@@ -563,7 +677,7 @@ generate_copro_candidates <- function(
         budget = budget,
         model = model,
         stage = stage,
-        unit_id = paste0(stage, ":", i),
+        unit_id = paste0(unit_prefix, ":", i),
         call = generate,
         success = function(value, condition) {
           is.null(condition) && !is.null(value) && nzchar(value)

@@ -1454,3 +1454,298 @@ module_leaf_nodes <- function(program, cycles = c("error", "record")) {
   )
   graph[leaf, , drop = FALSE]
 }
+
+# Shared optimizer graph helpers ------------------------------------------
+
+#' Discover mutable tunable parameter modules for an optimizer
+#'
+#' Respects frozen and compiled child boundaries while allowing explicit
+#' recompilation of an already-compiled, unfrozen root program (such as
+#' chained stages in `BetterTogether()`).
+#' @noRd
+graph_optimizer_parameters <- function(
+  program,
+  boundaries = c("respect", "cross"),
+  allow_compiled_root = TRUE
+) {
+  boundaries <- match.arg(boundaries)
+  params <- named_parameters(
+    program,
+    include_root = TRUE,
+    boundaries = boundaries
+  )
+  if (
+    length(params) > 0L ||
+      identical(boundaries, "cross") ||
+      !isTRUE(allow_compiled_root)
+  ) {
+    return(params)
+  }
+
+  if (
+    is_module_compiled_internal(program) &&
+      !is_module_frozen_internal(program)
+  ) {
+    walk <- module_graph_walk(
+      program,
+      boundaries = "cross",
+      cycles = "record"
+    )
+    frozen_roots <- module_graph_dedupe_modules(lapply(
+      walk$rows[vapply(walk$rows, `[[`, logical(1), "frozen")],
+      `[[`,
+      "module"
+    ))
+    frozen_ids <- unique(unlist(
+      lapply(frozen_roots, function(mod) {
+        vapply(
+          module_graph_unique_modules(mod),
+          rlang::obj_address,
+          character(1)
+        )
+      }),
+      use.names = FALSE
+    ))
+    keep <- vapply(
+      walk$rows,
+      function(row) {
+        !row$shared &&
+          !row$cycle &&
+          !(row$id %in% frozen_ids) &&
+          module_graph_is_parameter(row$module)
+      },
+      logical(1)
+    )
+    rows <- walk$rows[keep]
+    out <- lapply(rows, `[[`, "module")
+    names(out) <- vapply(rows, `[[`, character(1), "path")
+    return(out)
+  }
+
+  params
+}
+
+#' Discover mutable instruction-bearing parameter modules in a program graph
+#' @noRd
+graph_instruction_targets <- function(
+  program,
+  boundaries = c("respect", "cross"),
+  allow_compiled_root = TRUE
+) {
+  params <- graph_optimizer_parameters(
+    program,
+    boundaries = boundaries,
+    allow_compiled_root = allow_compiled_root
+  )
+  params[vapply(
+    params,
+    function(mod) {
+      !inherits(mod, c("FnModule", "FlexModule")) &&
+        S7::S7_inherits(mod$signature, Signature)
+    },
+    logical(1)
+  )]
+}
+
+#' Discover mutable demo-capable parameter modules in a program graph
+#' @noRd
+graph_demo_targets <- function(
+  program,
+  boundaries = c("respect", "cross"),
+  allow_compiled_root = TRUE
+) {
+  params <- graph_optimizer_parameters(
+    program,
+    boundaries = boundaries,
+    allow_compiled_root = allow_compiled_root
+  )
+  params[vapply(
+    params,
+    function(mod) {
+      !inherits(mod, c("FnModule", "FlexModule", "RLMModule")) &&
+        "demos" %in% names(mod)
+    },
+    logical(1)
+  )]
+}
+
+#' Resolve a module at a canonical graph path
+#' @noRd
+graph_target_module <- function(program, path) {
+  modules <- named_modules(program, include_root = TRUE, boundaries = "cross")
+  if (!path %in% names(modules)) {
+    cli::cli_abort(
+      "Unknown module graph path {.val {path}}",
+      class = "dsprrr_module_graph_unknown_path"
+    )
+  }
+  modules[[path]]
+}
+
+#' Update instructions on a single graph target module
+#' @noRd
+graph_set_module_instructions <- function(module, instructions) {
+  if (inherits(module, "PredictModule")) {
+    module$apply_optimization_params(list(instructions = instructions))
+  } else {
+    module$signature <- with_instructions(module$signature, instructions)
+  }
+  invisible(module)
+}
+
+#' Check whether a child predictor's signature can be labeled directly from trainset
+#' @noRd
+graph_signature_matches_trainset <- function(
+  signature,
+  trainset,
+  root_signature = signature,
+  output_col = NULL
+) {
+  input_names <- get_input_names(signature)
+  if (length(input_names) > 0L && !all(input_names %in% names(trainset))) {
+    return(list(matched = FALSE, output_col = NULL))
+  }
+
+  fields <- output_field_names(signature@output_type)
+  root_fields <- output_field_names(root_signature@output_type)
+
+  if (length(fields) > 0L && all(fields %in% names(trainset))) {
+    return(list(matched = TRUE, output_col = fields))
+  }
+
+  same_output_schema <- identical(fields, root_fields)
+  if (same_output_schema) {
+    resolved_col <- output_col %||% find_output_column(trainset, input_names)
+    if (
+      !is.null(resolved_col) &&
+        length(resolved_col) > 0L &&
+        all(resolved_col %in% names(trainset))
+    ) {
+      return(list(matched = TRUE, output_col = resolved_col))
+    }
+  }
+
+  list(matched = FALSE, output_col = NULL)
+}
+
+#' Apply optimization parameters cleanly across a module graph
+#' @noRd
+graph_apply_optimization_params <- function(
+  program,
+  params,
+  boundaries = c("respect", "cross"),
+  allow_compiled_root = TRUE
+) {
+  boundaries <- match.arg(boundaries)
+  has_children <- length(module_graph_child_edges(program, "$")) > 0L
+
+  if (!has_children) {
+    targets <- graph_optimizer_parameters(
+      program,
+      boundaries = boundaries,
+      allow_compiled_root = allow_compiled_root
+    )
+    if (length(targets) == 0L) {
+      return(invisible(program))
+    }
+    program$config <- utils::modifyList(
+      program$config,
+      params,
+      keep.null = TRUE
+    )
+    if (is.function(program$apply_optimization_params)) {
+      program$apply_optimization_params(params)
+    }
+    return(invisible(program))
+  }
+
+  wrapper_keys <- if (inherits(program, c("BestOfNModule", "RefineModule"))) {
+    c("N", "threshold")
+  } else if (inherits(program, "AssertModule")) {
+    "max_retries"
+  } else if (inherits(program, "MultiChainComparisonModule")) {
+    c("M", "comparison_template")
+  } else {
+    character()
+  }
+
+  wrapper_params <- params[intersect(names(params), wrapper_keys)]
+  inner_params <- params[setdiff(names(params), wrapper_keys)]
+
+  if (
+    length(wrapper_params) > 0L &&
+      (identical(boundaries, "cross") || !is_module_frozen_internal(program))
+  ) {
+    program$config <- utils::modifyList(
+      program$config,
+      wrapper_params,
+      keep.null = TRUE
+    )
+    if (is.function(program$apply_optimization_params)) {
+      program$apply_optimization_params(wrapper_params)
+    }
+  }
+
+  if (length(inner_params) > 0L) {
+    targets <- graph_optimizer_parameters(
+      program,
+      boundaries = boundaries,
+      allow_compiled_root = allow_compiled_root
+    )
+    for (target in targets) {
+      target$config <- utils::modifyList(
+        target$config,
+        inner_params,
+        keep.null = TRUE
+      )
+      if (is.function(target$apply_optimization_params)) {
+        target$apply_optimization_params(inner_params)
+      }
+    }
+  }
+
+  module_graph_refresh_all(program)
+  invisible(program)
+}
+
+#' Create a task-local predictor trace collector for graph compilation
+#' @noRd
+new_predictor_trace_collector <- function(target_modules) {
+  collector <- new.env(parent = emptyenv())
+  collector$targets <- new.env(parent = emptyenv(), hash = TRUE)
+  collector$records <- new.env(parent = emptyenv(), hash = TRUE)
+  for (path in names(target_modules)) {
+    addr <- rlang::obj_address(target_modules[[path]])
+    assign(addr, path, envir = collector$targets)
+    assign(path, list(), envir = collector$records)
+  }
+  collector
+}
+
+#' Record a predictor invocation into an active task-local trace collector
+#' @noRd
+graph_record_predictor_trace <- function(collector, module, inputs, output) {
+  addr <- rlang::obj_address(module)
+  if (!exists(addr, envir = collector$targets, inherits = FALSE)) {
+    return(invisible(NULL))
+  }
+  path <- get(addr, envir = collector$targets, inherits = FALSE)
+  existing <- get(path, envir = collector$records, inherits = FALSE)
+  existing[[length(existing) + 1L]] <- list(inputs = inputs, output = output)
+  assign(path, existing, envir = collector$records)
+  invisible(NULL)
+}
+
+#' Extract captured predictor (inputs, output) traces from a collector
+#' @noRd
+collect_predictor_traces <- function(collector, target_paths) {
+  out <- stats::setNames(vector("list", length(target_paths)), target_paths)
+  for (path in target_paths) {
+    if (exists(path, envir = collector$records, inherits = FALSE)) {
+      out[[path]] <- get(path, envir = collector$records, inherits = FALSE)
+    } else {
+      out[[path]] <- list()
+    }
+  }
+  out
+}

@@ -115,24 +115,51 @@ test_that("PipelineModule deepcopy creates independent step modules", {
   expect_length(p2$steps[[2]]@module$demos, 1)
 })
 
-test_that("root-only optimizers reject composites before evaluation", {
+test_that("COPRO and SIMBA optimize composite graphs without mutating the original", {
   program <- make_qa_pipeline()
   wrapped <- best_of_n(program$steps[[1]]@module, N = 2L)
-  for (optimizer in list(
-    SIMBA(metric = qa_metric()),
-    COPRO(metric = qa_metric())
-  )) {
-    error <- expect_error(
-      compile(program, optimizer, qa_trainset()),
-      class = "dsprrr_optimizer_composite_unsupported"
-    )
-    expect_match(conditionMessage(error), "BootstrapFewShot.*MIPROv2.*GEPA")
-    expect_error(
-      compile(wrapped, optimizer, qa_trainset()),
-      class = "dsprrr_optimizer_composite_unsupported"
-    )
-  }
+  prompt_chat <- new_test_chat(
+    chat = function(...) "Improved step instruction."
+  )
+
+  copro_pipe <- compile(
+    program,
+    COPRO(
+      metric = qa_metric(),
+      breadth = 1L,
+      depth = 1L,
+      prompt_model = prompt_chat,
+      seed = 1L
+    ),
+    qa_trainset()
+  )
+  expect_s3_class(copro_pipe, "PipelineModule")
+  expect_identical(
+    optimization_result(copro_pipe)$extensions$copro$target_paths,
+    c("$/steps/1", "$/steps/2")
+  )
   expect_length(program$state$traces, 0L)
+
+  simba_wrapped <- compile(
+    wrapped,
+    SIMBA(
+      metric = function(pred, expected) {
+        as.numeric(identical(pred$draft, expected$question))
+      },
+      bsize = 2L,
+      num_candidates = 1L,
+      max_steps = 1L,
+      max_demos = 1L,
+      prompt_model = prompt_chat,
+      seed = 1L
+    ),
+    qa_trainset()
+  )
+  expect_s3_class(simba_wrapped, "BestOfNModule")
+  expect_identical(
+    optimization_result(simba_wrapped)$extensions$simba$target_paths,
+    "$/module"
+  )
 })
 
 test_that("BootstrapFewShot compiles pipelines jointly with per-step demos", {

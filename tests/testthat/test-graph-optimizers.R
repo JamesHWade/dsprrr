@@ -1,0 +1,622 @@
+# Regression tests for module-graph optimizer migration (#196)
+
+make_graph_chat <- function(fn) {
+  new_test_chat(
+    model = "graph-opt-model",
+    chat_structured = fn
+  )
+}
+
+CustomComposite <- R6::R6Class(
+  "CustomComposite",
+  inherit = dsprrr:::Module,
+  public = list(
+    extract = NULL,
+    answer = NULL,
+    initialize = function(extract, answer) {
+      super$initialize(
+        signature = Signature(
+          inputs = extract$signature@inputs,
+          output_type = answer$signature@output_type,
+          instructions = "Custom two-stage composite"
+        )
+      )
+      self$extract <- extract
+      self$answer <- answer
+    },
+    forward = function(batch, .llm = NULL, trace = TRUE, .cache = NULL, ...) {
+      inputs <- if (is.data.frame(batch)) {
+        as.list(batch[1L, , drop = FALSE])
+      } else {
+        batch
+      }
+      r1 <- self$extract$forward(
+        inputs,
+        .llm = .llm,
+        trace = FALSE,
+        .cache = .cache,
+        ...
+      )
+      r2 <- self$answer$forward(
+        r1$output[[1L]],
+        .llm = .llm,
+        trace = FALSE,
+        .cache = .cache,
+        ...
+      )
+      tibble::tibble(
+        output = r2$output,
+        chat = r2$chat,
+        metadata = r2$metadata
+      )
+    },
+    graph_children = function() {
+      list(extract = self$extract, answer = self$answer)
+    },
+    set_graph_children = function(children) {
+      self$extract <- children$extract
+      self$answer <- children$answer
+      invisible(self)
+    }
+  )
+)
+
+test_that("FnModule is excluded from named_parameters()", {
+  fn_mod <- module_fn("text -> upper", function(text) {
+    list(upper = toupper(text))
+  })
+  pred_mod <- module(signature("text -> sentiment"))
+  par_mod <- parallel(helper = fn_mod, model = pred_mod)
+
+  expect_identical(names(named_parameters(par_mod)), "$/modules/model")
+})
+
+test_that("BootstrapFewShot jointly compiles ParallelModule, fan-out/fan-in pipelines, wrappers, and custom graph_children()", {
+  local_reset_cache()
+
+  # 1. ParallelModule with two PredictModule branches + one FnModule branch
+  m_sent <- module(signature("text -> sentiment"))
+  m_topic <- module(signature("text -> topic"))
+  m_len <- module_fn("text -> n: integer", function(text) {
+    list(n = nchar(text))
+  })
+  par_mod <- parallel(sentiment = m_sent, topic = m_topic, len = m_len)
+
+  par_chat <- make_graph_chat(function(prompt, type, ...) {
+    props <- names(type@properties)
+    if ("sentiment" %in% props) {
+      list(sentiment = "positive")
+    } else {
+      list(topic = "R")
+    }
+  })
+
+  train_par <- data.frame(
+    text = c("Great R pkg", "Love R tools", "Nice R code"),
+    expected = c("positive", "positive", "positive"),
+    stringsAsFactors = FALSE
+  )
+  par_metric <- function(pred, expected) {
+    as.numeric(identical(pred$sentiment$sentiment, expected$expected))
+  }
+  attr(par_metric, "field") <- "expected"
+
+  compiled_par <- compile(
+    par_mod,
+    BootstrapFewShot(
+      metric = par_metric,
+      max_labeled_demos = 0L,
+      max_bootstrapped_demos = 2L,
+      seed = 42L
+    ),
+    train_par,
+    .llm = par_chat
+  )
+
+  expect_s3_class(compiled_par, "ParallelModule")
+  expect_length(compiled_par$modules$sentiment$demos, 2L)
+  expect_length(compiled_par$modules$topic$demos, 2L)
+  expect_identical(
+    compiled_par$modules$sentiment$demos[[1L]]$output,
+    list(sentiment = "positive")
+  )
+  expect_identical(
+    compiled_par$modules$topic$demos[[1L]]$output,
+    list(topic = "R")
+  )
+  # Original untouched
+  expect_length(par_mod$modules$sentiment$demos, 0L)
+  expect_length(par_mod$modules$topic$demos, 0L)
+
+  # 2. Fan-out/fan-in pipeline: parallel(a, b) %>>% synth
+  synth <- module(signature("sentiment, topic -> summary"))
+  fan_pipe <- parallel(sentiment = m_sent, topic = m_topic) %>>% synth
+  fan_chat <- make_graph_chat(function(prompt, type, ...) {
+    props <- names(type@properties)
+    if ("sentiment" %in% props) {
+      list(sentiment = "positive")
+    } else if ("topic" %in% props) {
+      list(topic = "R")
+    } else {
+      list(summary = "positive:R")
+    }
+  })
+  train_fan <- data.frame(
+    text = c("a", "b", "c"),
+    summary = c("positive:R", "positive:R", "positive:R"),
+    stringsAsFactors = FALSE
+  )
+
+  compiled_fan <- compile(
+    fan_pipe,
+    BootstrapFewShot(
+      metric = metric_exact_match(field = "summary"),
+      max_labeled_demos = 0L,
+      max_bootstrapped_demos = 2L,
+      seed = 42L
+    ),
+    train_fan,
+    .llm = fan_chat
+  )
+
+  expect_length(compiled_fan$steps[[1L]]@module$modules$sentiment$demos, 2L)
+  expect_length(compiled_fan$steps[[1L]]@module$modules$topic$demos, 2L)
+  expect_length(compiled_fan$steps[[2L]]@module$demos, 2L)
+
+  # 3. Custom graph_children() composite module
+  custom_prog <- CustomComposite$new(
+    extract = module(signature("question -> fact")),
+    answer = module(signature("fact -> answer"))
+  )
+  custom_chat <- make_graph_chat(function(prompt, type, ...) {
+    props <- names(type@properties)
+    if ("fact" %in% props) {
+      list(fact = "2+2=4")
+    } else {
+      list(answer = "4")
+    }
+  })
+  train_custom <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("4", "4", "4"),
+    stringsAsFactors = FALSE
+  )
+
+  compiled_custom <- compile(
+    custom_prog,
+    BootstrapFewShot(
+      metric = metric_exact_match(field = "answer"),
+      max_labeled_demos = 0L,
+      max_bootstrapped_demos = 2L,
+      seed = 42L
+    ),
+    train_custom,
+    .llm = custom_chat
+  )
+  expect_length(compiled_custom$extract$demos, 2L)
+  expect_length(compiled_custom$answer$demos, 2L)
+  expect_length(custom_prog$extract$demos, 0L)
+
+  # 4. BestOfNModule wrapper
+  wrapped <- best_of_n(
+    module(signature("question -> answer")),
+    N = 2L,
+    reward_fn = function(pred, inputs) as.numeric(identical(pred$answer, "4"))
+  )
+  compiled_wrapped <- compile(
+    wrapped,
+    BootstrapFewShot(
+      metric = metric_exact_match(field = "answer"),
+      max_labeled_demos = 0L,
+      max_bootstrapped_demos = 2L,
+      seed = 42L
+    ),
+    train_custom,
+    .llm = custom_chat
+  )
+  expect_length(compiled_wrapped$module$demos, 2L)
+  expect_length(wrapped$module$demos, 0L)
+})
+
+test_that("BootstrapFewShot respects freeze_modules() on pipelines and single modules", {
+  local_reset_cache()
+
+  s1 <- module(signature("question -> draft"))
+  s2 <- module(signature("draft -> answer"))
+  pipe <- s1 %>>% s2
+  freeze_modules(pipe, "$/steps/1")
+
+  chat <- make_graph_chat(function(prompt, type, ...) {
+    if ("draft" %in% names(type@properties)) {
+      list(draft = "4")
+    } else {
+      list(answer = "4")
+    }
+  })
+  train <- data.frame(
+    question = c("q1", "q2"),
+    answer = c("4", "4"),
+    stringsAsFactors = FALSE
+  )
+
+  compiled <- compile(
+    pipe,
+    BootstrapFewShot(
+      metric = metric_exact_match(field = "answer"),
+      max_labeled_demos = 0L,
+      max_bootstrapped_demos = 2L,
+      seed = 42L
+    ),
+    train,
+    .llm = chat
+  )
+  expect_length(compiled$steps[[1L]]@module$demos, 0L)
+  expect_length(compiled$steps[[2L]]@module$demos, 2L)
+
+  # Single frozen module does not call teacher
+  single <- module(signature("question -> answer"))
+  freeze_modules(single, "$")
+  calls <- 0L
+  fail_chat <- make_graph_chat(function(...) {
+    calls <<- calls + 1L
+    stop("frozen module must not call teacher")
+  })
+  compiled_frozen <- NULL
+  expect_warning(
+    {
+      compiled_frozen <- compile(
+        single,
+        BootstrapFewShot(
+          metric = metric_exact_match(field = "answer"),
+          max_labeled_demos = 1L,
+          max_bootstrapped_demos = 1L
+        ),
+        train,
+        .llm = fail_chat
+      )
+    },
+    "No mutable module"
+  )
+  expect_identical(calls, 0L)
+  expect_s3_class(compiled_frozen, "PredictModule")
+  expect_length(compiled_frozen$demos, 0L)
+})
+
+test_that("COPRO coordinate-ascends composite graphs and respects freeze_modules()", {
+  local_reset_cache()
+
+  s1 <- module(signature("question -> draft", instructions = "initial-1"))
+  s2 <- module(signature("draft -> answer", instructions = "initial-2"))
+  pipe <- s1 %>>% s2
+  freeze_modules(pipe, "$/steps/1")
+
+  task_chat <- make_graph_chat(function(prompt, type, ...) {
+    if ("draft" %in% names(type@properties)) {
+      list(draft = "intermediate")
+    } else if (grepl("BETTER_STEP2", prompt, fixed = TRUE)) {
+      list(answer = "4")
+    } else {
+      list(answer = "wrong")
+    }
+  })
+  prompt_chat <- new_test_chat(
+    chat = function(...) "BETTER_STEP2: output the exact answer"
+  )
+  train <- data.frame(
+    question = c("2+2?", "3+1?"),
+    answer = c("4", "4"),
+    stringsAsFactors = FALSE
+  )
+
+  compiled <- compile(
+    pipe,
+    COPRO(
+      metric = metric_exact_match(field = "answer"),
+      breadth = 1L,
+      depth = 1L,
+      prompt_model = prompt_chat,
+      seed = 1L
+    ),
+    train,
+    .llm = task_chat
+  )
+
+  expect_identical(
+    compiled$steps[[1L]]@module$signature@instructions,
+    "initial-1"
+  )
+  expect_match(
+    compiled$steps[[2L]]@module$signature@instructions,
+    "BETTER_STEP2",
+    fixed = TRUE
+  )
+  expect_equal(optimization_result(compiled)$best_score, 1)
+  expect_identical(
+    optimization_result(compiled)$extensions$copro$target_paths,
+    "$/steps/2"
+  )
+  # Original untouched
+  expect_identical(pipe$steps[[2L]]@module$signature@instructions, "initial-2")
+
+  # Fully frozen graph skips all provider calls
+  freeze_modules(pipe, "$/steps/2")
+  provider_calls <- 0L
+  guard_chat <- make_graph_chat(function(...) {
+    provider_calls <<- provider_calls + 1L
+    stop("should not be called")
+  })
+  frozen_res <- NULL
+  expect_warning(
+    {
+      frozen_res <- compile(
+        pipe,
+        COPRO(
+          metric = metric_exact_match(field = "answer"),
+          breadth = 1L,
+          depth = 1L,
+          prompt_model = prompt_chat
+        ),
+        train,
+        .llm = guard_chat
+      )
+    },
+    "frozen or protected"
+  )
+  expect_identical(provider_calls, 0L)
+  expect_s3_class(frozen_res, "PipelineModule")
+  expect_identical(
+    optimization_result(frozen_res)$stop_reason,
+    "no_mutable_parameters"
+  )
+})
+
+test_that("SIMBA optimizes composite graphs, propagates variability temperature, and respects freeze_modules()", {
+  local_reset_cache()
+
+  b1 <- module(signature("text -> sentiment", instructions = "init-sent"))
+  b2 <- module(signature("text -> summary", instructions = "init-sum"))
+  par_mod <- parallel(sentiment = b1, summary = b2)
+  freeze_modules(par_mod, "$/modules/summary")
+
+  task_chat <- make_graph_chat(function(prompt, type, ...) {
+    if ("sentiment" %in% names(type@properties)) {
+      if (grepl("RULE_POS", prompt, fixed = TRUE)) {
+        list(sentiment = "positive")
+      } else {
+        list(sentiment = "negative")
+      }
+    } else {
+      list(summary = "ok")
+    }
+  })
+  prompt_chat <- new_test_chat(
+    chat = function(...) "RULE_POS: classify positive texts accurately"
+  )
+  train <- data.frame(
+    text = c("great", "awesome"),
+    sentiment = c("positive", "positive"),
+    summary = c("ok", "ok"),
+    stringsAsFactors = FALSE
+  )
+  par_metric <- function(pred, expected) {
+    as.numeric(identical(pred$sentiment$sentiment, expected$sentiment))
+  }
+  attr(par_metric, "field") <- "sentiment"
+
+  compiled <- compile(
+    par_mod,
+    SIMBA(
+      metric = par_metric,
+      bsize = 2L,
+      num_candidates = 1L,
+      max_steps = 1L,
+      max_demos = 1L,
+      prompt_model = prompt_chat,
+      variability_temperature = 0.7,
+      seed = 42L
+    ),
+    train,
+    .llm = task_chat
+  )
+
+  expect_match(
+    compiled$modules$sentiment$signature@instructions,
+    "RULE_POS",
+    fixed = TRUE
+  )
+  expect_length(compiled$modules$sentiment$demos, 1L)
+  # Frozen branch untouched
+  expect_identical(compiled$modules$summary$signature@instructions, "init-sum")
+  expect_length(compiled$modules$summary$demos, 0L)
+  expect_equal(optimization_result(compiled)$best_score, 1)
+  expect_identical(
+    optimization_result(compiled)$extensions$simba$target_paths,
+    "$/modules/sentiment"
+  )
+})
+
+test_that("LabeledFewShot labels compatible composites, respects freeze_modules(), and rejects mismatched graphs", {
+  local_reset_cache()
+
+  # 1. Wrapper BestOfNModule
+  m <- module(signature("text -> sentiment"))
+  wrapped <- best_of_n(m, N = 2L)
+  train <- data.frame(
+    text = c("good", "bad", "great"),
+    sentiment = c("pos", "neg", "pos"),
+    stringsAsFactors = FALSE
+  )
+
+  compiled_wrap <- compile(
+    wrapped,
+    LabeledFewShot(k = 2L, sample = FALSE),
+    train
+  )
+  expect_length(compiled_wrap$module$demos, 2L)
+  expect_length(wrapped$module$demos, 0L)
+
+  # 2. Ensemble with one frozen member
+  e1 <- module(signature("text -> sentiment"))
+  e2 <- module(signature("text -> sentiment"))
+  ens <- ensemble(list(e1, e2))
+  freeze_modules(ens, "$/modules/1")
+
+  compiled_ens <- compile(ens, LabeledFewShot(k = 2L, sample = FALSE), train)
+  expect_length(compiled_ens$modules[[1L]]$demos, 0L)
+  expect_length(compiled_ens$modules[[2L]]$demos, 2L)
+
+  # 3. Compatible ParallelModule with columns matching both branches
+  p_sent <- module(signature("text -> sentiment"))
+  p_sum <- module(signature("text -> summary"))
+  par_mod <- parallel(sent = p_sent, sum = p_sum)
+  train_par <- data.frame(
+    text = c("good", "bad"),
+    sentiment = c("pos", "neg"),
+    summary = c("short-g", "short-b"),
+    stringsAsFactors = FALSE
+  )
+  compiled_par <- compile(
+    par_mod,
+    LabeledFewShot(k = 2L, sample = FALSE),
+    train_par
+  )
+  expect_length(compiled_par$modules$sent$demos, 2L)
+  expect_length(compiled_par$modules$sum$demos, 2L)
+  expect_identical(
+    compiled_par$modules$sent$demos[[1L]]$output,
+    "pos"
+  )
+  expect_identical(
+    compiled_par$modules$sum$demos[[1L]]$output,
+    "short-g"
+  )
+
+  # 4. Multi-step pipeline with intermediate fields is rejected cleanly
+  pipe <- module(signature("question -> draft")) %>>%
+    module(signature("draft -> answer"))
+  expect_error(
+    compile(
+      pipe,
+      LabeledFewShot(k = 1L),
+      data.frame(question = "q", answer = "a")
+    ),
+    class = "dsprrr_labeled_graph_unsupported"
+  )
+})
+
+test_that("GridSearchTeleprompter and optimize_grid() operate cleanly on composites without mutating originals", {
+  local_reset_cache()
+
+  m <- module(signature("text -> sentiment", instructions = "base"))
+  wrapped <- best_of_n(m, N = 2L)
+
+  chat <- make_graph_chat(function(prompt, type, ...) {
+    if (grepl("SHARP", prompt, fixed = TRUE)) {
+      list(sentiment = "pos")
+    } else {
+      list(sentiment = "neg")
+    }
+  })
+
+  train <- data.frame(
+    text = c("a", "b", "c", "d"),
+    sentiment = c("pos", "pos", "pos", "pos"),
+    stringsAsFactors = FALSE
+  )
+  variants <- data.frame(
+    id = c("v1", "v2"),
+    instructions = c("dull", "SHARP"),
+    stringsAsFactors = FALSE
+  )
+
+  compiled <- compile(
+    wrapped,
+    GridSearchTeleprompter(
+      metric = metric_exact_match(field = "sentiment"),
+      variants = variants,
+      k = 1L,
+      verbose = FALSE,
+      seed = 1L
+    ),
+    train,
+    .llm = chat
+  )
+
+  expect_s3_class(compiled, "BestOfNModule")
+  expect_identical(compiled$module$signature@instructions, "SHARP")
+  expect_length(compiled$module$demos, 1L)
+  # Original module and wrapper untouched
+  expect_identical(wrapped$module$signature@instructions, "base")
+  expect_length(wrapped$module$demos, 0L)
+  expect_equal(optimization_result(compiled)$best_score, 1)
+})
+
+test_that("KNNFewShot dynamically labels compatible composites, respects freeze_modules(), and rejects mismatched pipelines", {
+  local_reset_cache()
+
+  toy_vec <- function(texts) {
+    cbind(
+      as.numeric(grepl("cat", texts, fixed = TRUE)),
+      as.numeric(grepl("dog", texts, fixed = TRUE))
+    )
+  }
+
+  # 1. Compatible wrapper BestOfNModule
+  m <- module(signature("text -> animal"))
+  wrapped <- best_of_n(m, N = 1L)
+  train <- data.frame(
+    text = c("a cat purrs", "a dog barks"),
+    animal = c("cat", "dog"),
+    stringsAsFactors = FALSE
+  )
+  knn_wrap <- compile(wrapped, KNNFewShot(k = 1L, vectorizer = toy_vec), train)
+
+  seen_prompt <- NULL
+  chat <- make_graph_chat(function(prompt, type, ...) {
+    seen_prompt <<- prompt
+    list(animal = "cat")
+  })
+  res <- run(knn_wrap, text = "my cat sleeps", .llm = chat, .cache = FALSE)
+  expect_identical(res$animal, "cat")
+  expect_length(knn_wrap$module$module$demos, 1L)
+  expect_identical(
+    knn_wrap$module$module$demos[[1L]]$inputs$text,
+    "a cat purrs"
+  )
+  expect_match(seen_prompt, "a cat purrs", fixed = TRUE)
+
+  # 2. Ensemble with frozen first member only updates unfrozen second member
+  e1 <- module(signature("text -> animal"))
+  e2 <- module(signature("text -> animal"))
+  ens <- ensemble(list(e1, e2))
+  freeze_modules(ens, "$/modules/1")
+
+  knn_ens <- compile(ens, KNNFewShot(k = 1L, vectorizer = toy_vec), train)
+  run(knn_ens, text = "my dog runs", .llm = chat, .cache = FALSE)
+  expect_length(knn_ens$module$modules[[1L]]$demos, 0L)
+  expect_length(knn_ens$module$modules[[2L]]$demos, 1L)
+  expect_identical(
+    knn_ens$module$modules[[2L]]$demos[[1L]]$inputs$text,
+    "a dog barks"
+  )
+
+  # 3. Incompatible multi-step pipeline is rejected before vectorization
+  vec_calls <- 0L
+  pipe <- module(signature("question -> draft")) %>>%
+    module(signature("draft -> answer"))
+  expect_error(
+    compile(
+      pipe,
+      KNNFewShot(
+        k = 1L,
+        vectorizer = function(x) {
+          vec_calls <<- vec_calls + 1L
+          toy_vec(x)
+        }
+      ),
+      data.frame(question = "q", answer = "a")
+    ),
+    class = "dsprrr_knn_graph_unsupported"
+  )
+  expect_identical(vec_calls, 0L)
+})
