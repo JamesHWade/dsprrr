@@ -1,5 +1,14 @@
 # dsprrr (development version)
 
+* Added a unified lifecycle event protocol with `lifecycle_listener()`,
+  `with_lifecycle_listener()`, `local_lifecycle_listener()`,
+  `lifecycle_stream_status_listener()`, and per-module `$add_listener()` /
+  `$remove_listener()` / `$get_listeners()` / `$clear_listeners()` methods.
+  Events carry stable `call_id` / `parent_id` nesting across sync, async, and
+  parallel execution for modules, pipeline steps, provider calls, tools, cache
+  activity, evaluations, optimizer trials, and stream statuses, with opt-in
+  redacted payloads and isolated callback errors (#195).
+
 * `with_lm()` keeps a scoped chat across promise callbacks. `local_lm()`
   and `local_prompt_history()` keep their settings private while a
   `coro::async()` task waits. New `with_prompt_history()` and `local_prompt_history()`

@@ -340,6 +340,7 @@ ReactModule <- R6::R6Class(
 
       # ellmer's callback fires before executing a tool. The returned remover
       # keeps this per-run guard from leaking into subsequent conversations.
+      active_tool_spans <- new.env(parent = emptyenv())
       if (is.function(llm$on_tool_request)) {
         remove_iteration_guard <- llm$on_tool_request(function(request) {
           current_turns <- get_turns_safe(llm)
@@ -355,10 +356,79 @@ ReactModule <- R6::R6Class(
               class = "dsprrr_react_iteration_limit"
             )
           }
+          tool_name <- tryCatch(request@name, error = function(e) "tool")
+          tool_id <- tryCatch(request@id, error = function(e) NULL)
+          tool_args <- tryCatch(request@arguments, error = function(e) NULL)
+          tool_span <- lifecycle_start_span(
+            component_kind = "tool",
+            component_name = tool_name,
+            attributes = list(
+              tool_name = tool_name,
+              tool_id = tool_id,
+              iteration = iteration_count
+            ),
+            payload = list(arguments = tool_args)
+          )
+          key <- if (
+            is.character(tool_id) && length(tool_id) == 1L && nzchar(tool_id)
+          ) {
+            tool_id
+          } else {
+            tool_span$call_id
+          }
+          assign(key, tool_span, envir = active_tool_spans)
           invisible(NULL)
         })
         if (is.function(remove_iteration_guard)) {
           on.exit(remove_iteration_guard(), add = TRUE)
+        }
+      }
+      if (is.function(llm$on_tool_result)) {
+        remove_tool_result_observer <- llm$on_tool_result(function(result) {
+          request <- tryCatch(result@request, error = function(e) NULL)
+          tool_id <- tryCatch(request@id, error = function(e) NULL)
+          tool_name <- tryCatch(request@name, error = function(e) "tool")
+          tool_error <- tryCatch(result@error, error = function(e) NULL)
+          tool_value <- tryCatch(result@value, error = function(e) NULL)
+          tool_span <- if (
+            is.character(tool_id) &&
+              length(tool_id) == 1L &&
+              exists(tool_id, envir = active_tool_spans, inherits = FALSE)
+          ) {
+            sp <- get(tool_id, envir = active_tool_spans, inherits = FALSE)
+            rm(list = tool_id, envir = active_tool_spans)
+            sp
+          } else {
+            NULL
+          }
+          if (!is.null(tool_span)) {
+            if (!is.null(tool_error)) {
+              lifecycle_error_span(
+                tool_span,
+                error = tool_error,
+                payload = list(result = tool_value)
+              )
+            } else {
+              lifecycle_end_span(
+                tool_span,
+                payload = list(result = tool_value)
+              )
+            }
+          } else {
+            lifecycle_emit(
+              component_kind = "tool",
+              component_name = tool_name,
+              phase = if (is.null(tool_error)) "end" else "error",
+              status = if (is.null(tool_error)) "ok" else "error",
+              error = tool_error,
+              attributes = list(tool_name = tool_name, tool_id = tool_id),
+              payload = list(result = tool_value)
+            )
+          }
+          invisible(NULL)
+        })
+        if (is.function(remove_tool_result_observer)) {
+          on.exit(remove_tool_result_observer(), add = TRUE)
         }
       }
 
@@ -369,9 +439,24 @@ ReactModule <- R6::R6Class(
 
       tryCatch(
         {
-          do.call(
-            llm$chat,
-            c(prompt_parts(request$payload), list(echo = "none"))
+          lifecycle_with_span(
+            component_kind = "provider",
+            component_name = "chat",
+            expr = do.call(
+              llm$chat,
+              c(prompt_parts(request$payload), list(echo = "none"))
+            ),
+            attributes = list(
+              model = tryCatch(llm$get_model(), error = function(e) {
+                NA_character_
+              }),
+              provider = tryCatch(
+                detect_provider_name(llm),
+                error = function(e) NA_character_
+              ),
+              react = TRUE
+            ),
+            payload = list(prompt = request$payload)
           )
         },
         dsprrr_react_submit_completed = function(error) {

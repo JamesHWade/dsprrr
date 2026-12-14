@@ -185,9 +185,19 @@ compile_with_trace_context <- function(
   previous_trace_context <- trace_context_enter(context)
   on.exit(trace_context_restore(previous_trace_context), add = TRUE)
 
-  do.call(
-    compiler_name %||% compiler,
-    c(list(teleprompter, program, trainset, .llm = .llm), dots),
-    envir = environment(compiler) %||% parent.frame()
+  lifecycle_with_span(
+    component_kind = "optimizer",
+    component_name = class(teleprompter)[1L],
+    expr = do.call(
+      compiler_name %||% compiler,
+      c(list(teleprompter, program, trainset, .llm = .llm), dots),
+      envir = environment(compiler) %||% parent.frame()
+    ),
+    attributes = list(
+      optimizer = class(teleprompter)[1L],
+      program_class = class(program)[1L],
+      n_train = nrow(trainset)
+    ),
+    module = if (inherits(program, "Module")) program else NULL
   )
 }

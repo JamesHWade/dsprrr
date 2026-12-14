@@ -519,79 +519,121 @@ run.PredictModule <- function(
   input_contract <- module_input_contract(module, inputs)
   assert_explicit_history_scalar(.history, input_contract, "run()")
 
-  if (identical(input_contract$kind, "batch")) {
-    assert_native_reasoning_batch_supported(module)
-  }
+  trace_cursor <- evaluation_trace_cursor(module)
 
-  if (identical(input_contract$kind, "empty")) {
-    return(empty_batch_result(.return_format))
-  }
-
-  if (identical(input_contract$kind, "batch")) {
-    if (!identical(class(module)[1], "PredictModule")) {
-      cli::cli_abort(
-        c(
-          "Batch execution is not yet supported for specialized Predict modules",
-          "x" = "{.cls {class(module)[1]}} overrides the row execution contract.",
-          "i" = "Run scalar inputs so the module's specialized {.fn forward} method is preserved."
-        ),
-        class = "dsprrr_batch_unsupported_module",
-        module_class = class(module)[1]
-      )
+  execute_predict_run <- function() {
+    if (identical(input_contract$kind, "batch")) {
+      assert_native_reasoning_batch_supported(module)
     }
 
-    runtime_chat <- .llm %||% module$chat %||% get_default_chat(create = FALSE)
-    concurrency <- normalize_concurrency_runtime(
-      concurrency,
-      .llm = .llm,
-      .chat = runtime_chat
-    )
+    if (identical(input_contract$kind, "empty")) {
+      return(empty_batch_result(.return_format))
+    }
 
-    # Expand scalar inputs to match batch size
-    inputs <- lapply(inputs, batch_recycle_input, size = input_contract$size)
+    if (identical(input_contract$kind, "batch")) {
+      if (!identical(class(module)[1], "PredictModule")) {
+        cli::cli_abort(
+          c(
+            "Batch execution is not yet supported for specialized Predict modules",
+            "x" = "{.cls {class(module)[1]}} overrides the row execution contract.",
+            "i" = "Run scalar inputs so the module's specialized {.fn forward} method is preserved."
+          ),
+          class = "dsprrr_batch_unsupported_module",
+          module_class = class(module)[1]
+        )
+      }
 
-    # Process batch
-    return(trace_context_annotate_result(
-      run_batch(
-        module,
-        inputs,
-        input_contract$size,
-        .llm,
-        .verbose,
-        .progress,
-        .return_format,
-        .cache,
-        concurrency
-      ),
-      fields = invocation_trace_fields
-    ))
-  }
+      runtime_chat <- .llm %||%
+        module$chat %||%
+        get_default_chat(create = FALSE)
+      concurrency <- normalize_concurrency_runtime(
+        concurrency,
+        .llm = .llm,
+        .chat = runtime_chat
+      )
 
-  if (!identical(class(module)[1], "PredictModule")) {
-    return(trace_context_annotate_result(
-      run_predict_forward(
+      # Expand scalar inputs to match batch size
+      inputs <- lapply(inputs, batch_recycle_input, size = input_contract$size)
+
+      # Process batch
+      return(trace_context_annotate_result(
+        run_batch(
+          module,
+          inputs,
+          input_contract$size,
+          .llm,
+          .verbose,
+          .progress,
+          .return_format,
+          .cache,
+          concurrency
+        ),
+        fields = invocation_trace_fields
+      ))
+    }
+
+    if (!identical(class(module)[1], "PredictModule")) {
+      return(trace_context_annotate_result(
+        run_predict_forward(
+          module = module,
+          inputs = inputs,
+          .llm = .llm,
+          .verbose = .verbose,
+          .return_format = .return_format,
+          .cache = .cache,
+          .history = .history
+        ),
+        fields = invocation_trace_fields
+      ))
+    }
+
+    trace_context_annotate_result(
+      run_predict_scalar(
         module = module,
         inputs = inputs,
         .llm = .llm,
         .verbose = .verbose,
         .return_format = .return_format,
-        .cache = .cache,
-        .history = .history
+        .cache = .cache
       ),
       fields = invocation_trace_fields
-    ))
+    )
   }
 
-  trace_context_annotate_result(
-    run_predict_scalar(
-      module = module,
-      inputs = inputs,
-      .llm = .llm,
-      .verbose = .verbose,
-      .return_format = .return_format,
-      .cache = .cache
+  lifecycle_with_span(
+    component_kind = "module",
+    component_name = class(module)[1L],
+    expr = execute_predict_run(),
+    attributes = list(
+      module_class = class(module)[1L],
+      return_format = .return_format,
+      input_kind = input_contract$kind
     ),
-    fields = invocation_trace_fields
+    payload = list(inputs = inputs),
+    module = module,
+    on_end = function(value) {
+      usage <- if (inherits(value, "dsprrr_result")) {
+        lifecycle_build_usage(metadata = value$metadata, chat = value$chat)
+      } else {
+        new_traces <- new_evaluation_trace_events(module, trace_cursor)
+        if (length(new_traces) > 0L) {
+          last_trace <- new_traces[[length(new_traces)]]
+          lifecycle_build_usage(metadata = last_trace$metadata)
+        } else {
+          NULL
+        }
+      }
+      list(
+        usage = usage,
+        payload = list(
+          output = if (inherits(value, "dsprrr_result")) {
+            value$output
+          } else {
+            value
+          }
+        )
+      )
+    }
   )
 }
 

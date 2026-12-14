@@ -762,6 +762,65 @@ schedule_mirai_batch <- function(
       }
 
       results[[index]] <- result
+      if (has_active_lifecycle_listeners(module)) {
+        row_call_id <- next_lifecycle_id("call")
+        row_meta <- if (inherits(result, "dsprrr_result")) {
+          result$metadata
+        } else {
+          attr(result, "dsprrr_run_trace", exact = TRUE)$metadata %||% list()
+        }
+        row_err <- row_meta$error %||%
+          attr(result, "error_message", exact = TRUE)
+        row_started <- task_started_at[[index]] %||% batch_started_at
+        row_ended <- Sys.time()
+        row_dur <- row_meta$latency_ms %||%
+          (as.numeric(difftime(row_ended, row_started, units = "secs")) * 1000)
+        lifecycle_emit(
+          component_kind = "provider",
+          component_name = "chat_structured",
+          phase = "start",
+          status = "running",
+          call_id = row_call_id,
+          timestamp = row_started,
+          attributes = list(
+            backend = "mirai",
+            batch_index = as.integer(index)
+          ),
+          payload = list(prompt = requests[[index]]$payload),
+          module = module
+        )
+        lifecycle_emit(
+          component_kind = "provider",
+          component_name = "chat_structured",
+          phase = if (!is.null(row_err) && nzchar(as.character(row_err))) {
+            "error"
+          } else {
+            "end"
+          },
+          status = if (!is.null(row_err) && nzchar(as.character(row_err))) {
+            "error"
+          } else {
+            "ok"
+          },
+          call_id = row_call_id,
+          timestamp = row_ended,
+          duration_ms = row_dur,
+          error = if (!is.null(row_err) && nzchar(as.character(row_err))) {
+            row_err
+          } else {
+            NULL
+          },
+          usage = lifecycle_build_usage(
+            metadata = row_meta,
+            chat = llm_template
+          ),
+          attributes = list(
+            backend = "mirai",
+            batch_index = as.integer(index)
+          ),
+          module = module
+        )
+      }
       completed <- completed + 1L
       if (concurrency_row_failed(result, .return_format)) {
         error_count <- error_count + 1L

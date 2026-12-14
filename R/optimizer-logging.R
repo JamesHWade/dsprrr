@@ -1291,7 +1291,7 @@ create_trial <- function(
 #' @return Updated Trial object with status "running".
 #' @noRd
 start_trial <- function(trial) {
-  Trial(
+  started <- Trial(
     trial_id = trial@trial_id,
     optimizer_name = trial@optimizer_name,
     params = trial@params,
@@ -1307,6 +1307,19 @@ start_trial <- function(trial) {
     ),
     status = "running"
   )
+  lifecycle_emit(
+    component_kind = "optimizer_trial",
+    component_name = paste0(trial@optimizer_name, ":", trial@trial_id),
+    phase = "start",
+    status = "running",
+    call_id = paste0("trial_", trial@trial_id),
+    timestamp = started@start_time,
+    attributes = list(
+      trial_id = trial@trial_id,
+      optimizer_name = trial@optimizer_name
+    )
+  )
+  started
 }
 
 #' Record evaluation results on a trial
@@ -1357,7 +1370,7 @@ complete_trial <- function(
     latency_ms = eval_result@total_latency_ms
   )
 
-  Trial(
+  completed <- Trial(
     trial_id = trial@trial_id,
     optimizer_name = trial@optimizer_name,
     params = trial@params,
@@ -1373,6 +1386,35 @@ complete_trial <- function(
     ),
     status = "completed"
   )
+  duration_ms <- if (inherits(trial@start_time, "POSIXct")) {
+    as.numeric(difftime(completed@end_time, trial@start_time, units = "secs")) *
+      1000
+  } else {
+    eval_result@total_latency_ms %||% NA_real_
+  }
+  lifecycle_emit(
+    component_kind = "optimizer_trial",
+    component_name = paste0(trial@optimizer_name, ":", trial@trial_id),
+    phase = "end",
+    status = "ok",
+    call_id = paste0("trial_", trial@trial_id),
+    timestamp = completed@end_time,
+    duration_ms = duration_ms,
+    usage = lifecycle_build_usage(
+      tokens_in = eval_result@input_tokens,
+      tokens_out = eval_result@output_tokens,
+      cost = eval_result@total_cost,
+      provider_calls = eval_result@provider_calls
+    ),
+    attributes = list(
+      trial_id = trial@trial_id,
+      optimizer_name = trial@optimizer_name,
+      mean_score = eval_result@mean_score,
+      n_evaluated = eval_result@n_evaluated,
+      n_errors = eval_result@n_errors
+    )
+  )
+  completed
 }
 
 #' Fail a Trial
@@ -1386,7 +1428,7 @@ complete_trial <- function(
 #' @return Updated Trial object with status "failed".
 #' @noRd
 fail_trial <- function(trial, error_message) {
-  Trial(
+  failed <- Trial(
     trial_id = trial@trial_id,
     optimizer_name = trial@optimizer_name,
     params = trial@params,
@@ -1402,6 +1444,27 @@ fail_trial <- function(trial, error_message) {
     ),
     status = "failed"
   )
+  duration_ms <- if (inherits(trial@start_time, "POSIXct")) {
+    as.numeric(difftime(failed@end_time, trial@start_time, units = "secs")) *
+      1000
+  } else {
+    NA_real_
+  }
+  lifecycle_emit(
+    component_kind = "optimizer_trial",
+    component_name = paste0(trial@optimizer_name, ":", trial@trial_id),
+    phase = "error",
+    status = "error",
+    call_id = paste0("trial_", trial@trial_id),
+    timestamp = failed@end_time,
+    duration_ms = duration_ms,
+    error = error_message,
+    attributes = list(
+      trial_id = trial@trial_id,
+      optimizer_name = trial@optimizer_name
+    )
+  )
+  failed
 }
 
 trial_log_best <- function(trials, objective = "maximize") {

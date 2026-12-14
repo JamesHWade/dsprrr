@@ -222,7 +222,28 @@ react_run_async <- function(
     }
     invisible(NULL)
   }
-  invocation_context <- capture_async_execution_context(trace_fields)
+  invocation_context <- capture_async_execution_context(
+    trace_fields,
+    module = module
+  )
+  module_span <- lifecycle_start_span(
+    component_kind = "module",
+    component_name = class(module)[1L],
+    attributes = list(
+      module_class = class(module)[1L],
+      return_format = return_format,
+      backend = "async"
+    ),
+    payload = list(inputs = inputs),
+    module = module,
+    parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
+    listeners = invocation_context$lifecycle_listeners %||% list()
+  )
+  invocation_context$lifecycle_call_id <- module_span$call_id
+  if (length(module_span$listeners) > 0L) {
+    invocation_context$lifecycle_listeners <- module_span$listeners
+  }
+  active_tool_spans <- new.env(parent = emptyenv())
   with_context <- function(code) {
     with_dsprrr_context_sync(invocation_context, code())
   }
@@ -380,6 +401,11 @@ react_run_async <- function(
     metadata
   }
   record_failure <- function(error, stage) {
+    lifecycle_error_span(
+      module_span,
+      error = error,
+      attributes = list(error_stage = stage)
+    )
     if (isTRUE(trace_recorded$value)) {
       return(invisible(NULL))
     }
@@ -462,6 +488,12 @@ react_run_async <- function(
       rlang::cnd_signal(trace_result$error)
     }
     trace_recorded$value <- isTRUE(trace_result$committed)
+    lifecycle_end_span(
+      module_span,
+      usage = lifecycle_build_usage(metadata = metadata, chat = llm),
+      attributes = list(termination_reason = termination),
+      payload = list(output = output)
+    )
     result
   }
 
@@ -630,6 +662,31 @@ react_run_async <- function(
           ),
           "tool execution"
         )
+        tool_span <- lifecycle_start_span(
+          component_kind = "tool",
+          component_name = request@name,
+          attributes = list(
+            tool_name = request@name,
+            tool_id = request@id,
+            iteration = runtime$iterations,
+            request_index = runtime$request_index
+          ),
+          payload = list(
+            arguments = tryCatch(request@arguments, error = function(e) NULL)
+          ),
+          parent_id = module_span$call_id,
+          listeners = module_span$listeners
+        )
+        tool_key <- if (
+          is.character(request@id) &&
+            length(request@id) == 1L &&
+            nzchar(request@id)
+        ) {
+          request@id
+        } else {
+          tool_span$call_id
+        }
+        assign(tool_key, tool_span, envir = active_tool_spans)
         if (identical(runtime$phase, "tool")) {
           runtime$phase <- "tool_loop"
         }
@@ -661,6 +718,33 @@ react_run_async <- function(
           ),
           "tool result"
         )
+        tool_id <- tryCatch(request@id, error = function(error) NULL)
+        tool_span <- if (
+          is.character(tool_id) &&
+            length(tool_id) == 1L &&
+            exists(tool_id, envir = active_tool_spans, inherits = FALSE)
+        ) {
+          sp <- get(tool_id, envir = active_tool_spans, inherits = FALSE)
+          rm(list = tool_id, envir = active_tool_spans)
+          sp
+        } else {
+          NULL
+        }
+        if (!is.null(tool_span)) {
+          tool_value <- tryCatch(result@value, error = function(e) NULL)
+          if (isTRUE(result_error)) {
+            lifecycle_error_span(
+              tool_span,
+              error = tryCatch(result@error, error = function(e) "Tool failed"),
+              payload = list(result = tool_value)
+            )
+          } else {
+            lifecycle_end_span(
+              tool_span,
+              payload = list(result = tool_value)
+            )
+          }
+        }
         invisible(NULL)
       })
     }

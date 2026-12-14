@@ -103,6 +103,7 @@ Collate:
     'history.R'
     'input.R'
     'inspect.R'
+    'lifecycle.R'
     'mcp-repl-runner.R'
     'metrics.R'
     'module-assert.R'

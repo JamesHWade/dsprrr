@@ -450,347 +450,432 @@ evaluate.Module <- function(
     ))
   }
 
-  # Run evaluation for each epoch
-  epoch_results <- vector("list", epochs)
+  run_evaluation_body <- function() {
+    # Run evaluation for each epoch
+    epoch_results <- vector("list", epochs)
 
-  for (epoch in seq_len(epochs)) {
-    # Show progress for multi-epoch runs
-    if (epochs > 1 && .progress) {
-      cli::cli_alert_info("Running epoch {epoch}/{epochs}")
-    }
+    for (epoch in seq_len(epochs)) {
+      # Show progress for multi-epoch runs
+      if (epochs > 1 && .progress) {
+        cli::cli_alert_info("Running epoch {epoch}/{epochs}")
+      }
 
-    # Execute module with error handling. Epochs after the first use their own
-    # cache partition, so they sample fresh responses instead of replaying
-    # epoch 1 from the cache.
-    trace_count_before <- evaluation_trace_cursor(module)
-    epoch_scope <- if (epoch > 1) paste0("epoch-", epoch) else NULL
-    evaluated <- with_rollout_scope(
-      epoch_scope,
-      tryCatch(
-        {
-          evaluated <- do.call(
-            run_dataset,
-            c(
-              list(
-                module = module,
-                data = data,
-                .llm = .llm,
-                .concurrency = .concurrency,
-                .progress = .progress && epochs == 1,
-                .return_format = "structured"
-              ),
-              list(...)
+      epoch_results[[epoch]] <- lifecycle_with_span(
+        component_kind = "evaluation_epoch",
+        component_name = paste0("epoch_", epoch),
+        attributes = list(
+          epoch = as.integer(epoch),
+          n_epochs = as.integer(epochs),
+          n_examples = nrow(data)
+        ),
+        module = module,
+        expr = {
+          # Execute module with error handling. Epochs after the first use
+          # their own cache partition, so they sample fresh responses instead
+          # of replaying epoch 1 from the cache.
+          trace_count_before <- evaluation_trace_cursor(module)
+          epoch_scope <- if (epoch > 1) paste0("epoch-", epoch) else NULL
+          evaluated <- with_rollout_scope(
+            epoch_scope,
+            tryCatch(
+              {
+                evaluated <- do.call(
+                  run_dataset,
+                  c(
+                    list(
+                      module = module,
+                      data = data,
+                      .llm = .llm,
+                      .concurrency = .concurrency,
+                      .progress = .progress && epochs == 1,
+                      .return_format = "structured"
+                    ),
+                    list(...)
+                  )
+                )
+                if (isTRUE(.propagate_provider_errors)) {
+                  conditions <- attr(
+                    evaluated,
+                    "dsprrr_error_conditions",
+                    exact = TRUE
+                  ) %||%
+                    list()
+                  for (condition in conditions) {
+                    provider_condition <- run_provider_error_condition(
+                      condition
+                    )
+                    if (!is.null(provider_condition)) {
+                      stop(provider_condition)
+                    }
+                  }
+                }
+                evaluated
+              },
+              error = function(e) {
+                provider_condition <- run_provider_error_condition(e)
+                if (!is.null(provider_condition)) {
+                  stop(provider_condition)
+                }
+                cli::cli_abort(c(
+                  "Epoch {epoch}/{epochs} failed during module execution",
+                  "x" = conditionMessage(e),
+                  "i" = "Successfully completed {epoch - 1} epoch(s) before failure",
+                  "i" = "Consider reducing dataset size or using sequential execution"
+                ))
+              }
             )
           )
-          if (isTRUE(.propagate_provider_errors)) {
-            conditions <- attr(
-              evaluated,
-              "dsprrr_error_conditions",
-              exact = TRUE
-            ) %||%
-              list()
-            for (condition in conditions) {
-              provider_condition <- run_provider_error_condition(condition)
-              if (!is.null(provider_condition)) {
-                stop(provider_condition)
+
+          predictions <- evaluated$result
+          metadata <- if (".metadata" %in% names(evaluated)) {
+            evaluated$.metadata
+          } else {
+            replicate(nrow(evaluated), list(), simplify = FALSE)
+          }
+          row_trace_events <- attr(
+            evaluated,
+            "dsprrr_row_trace_events",
+            exact = TRUE
+          )
+          if (
+            !is.list(row_trace_events) ||
+              length(row_trace_events) != nrow(evaluated)
+          ) {
+            row_trace_events <- align_evaluation_trace_events(
+              new_evaluation_trace_events(module, trace_count_before),
+              nrow(evaluated)
+            )
+          }
+
+          scores <- numeric(nrow(evaluated))
+          run_errors <- vapply(
+            metadata,
+            function(item) {
+              error <- item$error %||% ""
+              if (length(error) == 0 || is.na(error[[1]])) {
+                ""
+              } else {
+                as.character(error[[1]])
               }
+            },
+            character(1)
+          )
+          metric_errors <- character(nrow(evaluated))
+          errors <- run_errors
+          feedbacks <- rep(NA_character_, nrow(evaluated))
+          traces <- vector("list", nrow(evaluated))
+          total_cost <- sum_cost_values(vapply(
+            metadata,
+            function(item) item$cost %||% NA_real_,
+            numeric(1)
+          ))
+
+          for (i in seq_len(nrow(evaluated))) {
+            expected_row <- data[i, , drop = FALSE]
+            prediction <- predictions[[i]]
+            program_trace <- new_program_trace(
+              events = row_trace_events[[i]] %||% list(),
+              metadata = metadata[[i]],
+              row_id = .trace_row_ids[[i]],
+              epoch = epoch
+            )
+            traces[[i]] <- program_trace
+
+            # Preserve the primary module/provider failure. Calling the metric
+            # with an NA prediction would replace the useful run error with a
+            # secondary one.
+            if (nzchar(run_errors[i])) {
+              scores[i] <- NA_real_
+              lifecycle_emit(
+                component_kind = "evaluation_example",
+                component_name = paste0("example_", .trace_row_ids[[i]]),
+                phase = "error",
+                status = "error",
+                error = run_errors[i],
+                usage = lifecycle_build_usage(metadata = metadata[[i]]),
+                attributes = list(
+                  example_index = as.integer(i),
+                  row_id = .trace_row_ids[[i]],
+                  epoch = as.integer(epoch),
+                  score = NA_real_
+                ),
+                module = module
+              )
+              next
+            }
+
+            scores[i] <- tryCatch(
+              {
+                normalized <- normalize_metric_result(
+                  invoke_metric(
+                    metric,
+                    prediction,
+                    expected_row,
+                    program_trace
+                  )
+                )
+                feedbacks[i] <- normalized$feedback
+                normalized$score
+              },
+              error = function(e) {
+                metric_errors[i] <<- e$message
+                errors[i] <<- e$message
+
+                # Include epoch context in error message
+                epoch_context <- if (epochs > 1) {
+                  paste0(" (epoch ", epoch, "/", epochs, ")")
+                } else {
+                  ""
+                }
+
+                cli::cli_warn(
+                  c(
+                    "Metric evaluation failed for row {i}{epoch_context}",
+                    "x" = e$message
+                  ),
+                  class = "dsprrr_metric_error"
+                )
+                NA_real_
+              }
+            )
+            example_failed <- nzchar(metric_errors[i])
+            lifecycle_emit(
+              component_kind = "evaluation_example",
+              component_name = paste0("example_", .trace_row_ids[[i]]),
+              phase = if (example_failed) "error" else "event",
+              status = if (example_failed) "error" else "ok",
+              error = if (example_failed) metric_errors[i] else NULL,
+              usage = lifecycle_build_usage(metadata = metadata[[i]]),
+              attributes = list(
+                example_index = as.integer(i),
+                row_id = .trace_row_ids[[i]],
+                epoch = as.integer(epoch),
+                score = scores[i]
+              ),
+              payload = list(prediction = prediction),
+              module = module
+            )
+          }
+
+          list(
+            scores = scores,
+            predictions = predictions,
+            metadata = metadata,
+            errors = errors,
+            run_errors = run_errors,
+            metric_errors = metric_errors,
+            total_cost = total_cost,
+            feedbacks = feedbacks,
+            traces = traces,
+            evaluated = evaluated
+          )
+        },
+        on_end = function(ep) {
+          list(
+            usage = lifecycle_build_usage(cost = ep$total_cost),
+            attributes = list(
+              mean_score = failure_adjusted_mean(ep$scores),
+              n_evaluated = sum(!is.na(ep$scores)),
+              n_errors = sum(is.na(ep$scores))
+            )
+          )
+        }
+      )
+    }
+
+    # Aggregate across epochs
+    # For single epoch, use the epoch 1 results directly
+    # For multiple epochs, aggregate scores and use last epoch's predictions/metadata
+    if (epochs == 1) {
+      scores <- epoch_results[[1]]$scores
+      predictions <- epoch_results[[1]]$predictions
+      metadata <- epoch_results[[1]]$metadata
+      errors <- epoch_results[[1]]$errors
+      run_errors <- epoch_results[[1]]$run_errors
+      metric_errors <- epoch_results[[1]]$metric_errors
+      feedbacks <- epoch_results[[1]]$feedbacks
+      traces <- epoch_results[[1]]$traces
+      evaluated <- epoch_results[[1]]$evaluated
+    } else {
+      # Extract scores from all epochs (computed once, reused later)
+      all_epoch_scores <- lapply(epoch_results, function(x) x$scores)
+
+      # Validate all epochs have same length
+      epoch_lengths <- lengths(all_epoch_scores)
+      if (length(unique(epoch_lengths)) > 1) {
+        cli::cli_abort(c(
+          "Epochs produced inconsistent result lengths",
+          "x" = "Expected all epochs to evaluate {nrow(data)} examples",
+          "i" = "Epoch lengths: {paste(epoch_lengths, collapse = ', ')}",
+          "i" = "This indicates a bug in run_dataset() or data corruption"
+        ))
+      }
+
+      # Compute mean score per example across epochs
+      # Mark as NA if ANY epoch failed (conservative approach to not hide intermittent failures)
+      scores <- vapply(
+        seq_len(nrow(data)),
+        function(i) {
+          epoch_scores_i <- vapply(
+            all_epoch_scores,
+            function(s) s[i],
+            numeric(1)
+          )
+          # If any epoch failed, mark this row as failed
+          if (anyNA(epoch_scores_i)) {
+            NA_real_
+          } else {
+            mean(epoch_scores_i)
+          }
+        },
+        numeric(1)
+      )
+
+      # Aggregate error channels across all epochs. A row has an error if it
+      # failed in any epoch, while preserving whether execution or scoring failed.
+      aggregate_epoch_errors <- function(field) {
+        all_errors <- character(nrow(data))
+        for (i in seq_len(nrow(data))) {
+          epoch_errors_i <- character(0)
+          for (epoch_idx in seq_along(epoch_results)) {
+            err <- epoch_results[[epoch_idx]][[field]][i]
+            if (!is.na(err) && err != "") {
+              epoch_errors_i <- c(
+                epoch_errors_i,
+                paste0("Epoch ", epoch_idx, ": ", err)
+              )
             }
           }
-          evaluated
-        },
-        error = function(e) {
-          provider_condition <- run_provider_error_condition(e)
-          if (!is.null(provider_condition)) {
-            stop(provider_condition)
+          if (length(epoch_errors_i) > 0) {
+            all_errors[i] <- paste(epoch_errors_i, collapse = "; ")
           }
-          cli::cli_abort(c(
-            "Epoch {epoch}/{epochs} failed during module execution",
-            "x" = conditionMessage(e),
-            "i" = "Successfully completed {epoch - 1} epoch(s) before failure",
-            "i" = "Consider reducing dataset size or using sequential execution"
-          ))
         }
-      )
-    )
+        all_errors
+      }
+      errors <- aggregate_epoch_errors("errors")
+      run_errors <- aggregate_epoch_errors("run_errors")
+      metric_errors <- aggregate_epoch_errors("metric_errors")
 
-    predictions <- evaluated$result
-    metadata <- if (".metadata" %in% names(evaluated)) {
-      evaluated$.metadata
-    } else {
-      replicate(nrow(evaluated), list(), simplify = FALSE)
-    }
-    row_trace_events <- attr(
-      evaluated,
-      "dsprrr_row_trace_events",
-      exact = TRUE
-    )
-    if (
-      !is.list(row_trace_events) || length(row_trace_events) != nrow(evaluated)
-    ) {
-      row_trace_events <- align_evaluation_trace_events(
-        new_evaluation_trace_events(module, trace_count_before),
-        nrow(evaluated)
-      )
+      # Use last epoch's predictions, metadata, and feedback for the result
+      predictions <- epoch_results[[epochs]]$predictions
+      metadata <- epoch_results[[epochs]]$metadata
+      feedbacks <- epoch_results[[epochs]]$feedbacks
+      traces <- epoch_results[[epochs]]$traces
+      evaluated <- epoch_results[[epochs]]$evaluated
     }
 
-    scores <- numeric(nrow(evaluated))
-    run_errors <- vapply(
-      metadata,
-      function(item) {
-        error <- item$error %||% ""
-        if (length(error) == 0 || is.na(error[[1]])) {
-          ""
-        } else {
-          as.character(error[[1]])
-        }
-      },
-      character(1)
-    )
-    metric_errors <- character(nrow(evaluated))
-    errors <- run_errors
-    feedbacks <- rep(NA_character_, nrow(evaluated))
-    traces <- vector("list", nrow(evaluated))
     total_cost <- sum_cost_values(vapply(
-      metadata,
-      function(item) item$cost %||% NA_real_,
+      epoch_results,
+      function(result) result$total_cost,
       numeric(1)
     ))
 
-    for (i in seq_len(nrow(evaluated))) {
-      expected_row <- data[i, , drop = FALSE]
-      prediction <- predictions[[i]]
-      program_trace <- new_program_trace(
-        events = row_trace_events[[i]] %||% list(),
-        metadata = metadata[[i]],
-        row_id = .trace_row_ids[[i]],
-        epoch = epoch
-      )
-      traces[[i]] <- program_trace
-
-      # Preserve the primary module/provider failure. Calling the metric with an
-      # NA prediction would replace the useful run error with a secondary one.
-      if (nzchar(run_errors[i])) {
-        scores[i] <- NA_real_
-        next
-      }
-
-      scores[i] <- tryCatch(
-        {
-          normalized <- normalize_metric_result(
-            invoke_metric(
-              metric,
-              prediction,
-              expected_row,
-              program_trace
-            )
-          )
-          feedbacks[i] <- normalized$feedback
-          normalized$score
-        },
-        error = function(e) {
-          metric_errors[i] <<- e$message
-          errors[i] <<- e$message
-
-          # Include epoch context in error message
-          epoch_context <- if (epochs > 1) {
-            paste0(" (epoch ", epoch, "/", epochs, ")")
-          } else {
-            ""
-          }
-
-          cli::cli_warn(
-            c(
-              "Metric evaluation failed for row {i}{epoch_context}",
-              "x" = e$message
-            ),
-            class = "dsprrr_metric_error"
-          )
-          NA_real_
-        }
-      )
+    epoch_summary <- if (epochs > 1) {
+      summarize_epoch_scores(all_epoch_scores)
+    } else {
+      NULL
     }
 
-    # Store this epoch's results
-    epoch_results[[epoch]] <- list(
+    # Optimizers select on `mean_score`, so failures must contribute zero instead
+    # of disappearing. For multiple epochs, use the same row-epoch estimand as
+    # the uncertainty statistics rather than the diagnostic per-row `scores`.
+    mean_score <- if (epochs > 1) {
+      epoch_summary$mean_score
+    } else {
+      failure_adjusted_mean(scores)
+    }
+    n_evaluated <- sum(!is.na(scores))
+    n_errors <- sum(is.na(scores))
+    n_run_errors <- sum(nzchar(run_errors))
+    n_metric_errors <- sum(nzchar(metric_errors))
+
+    # Build result based on return format
+    result <- list(
+      mean_score = mean_score,
       scores = scores,
       predictions = predictions,
-      metadata = metadata,
-      errors = errors,
-      run_errors = run_errors,
-      metric_errors = metric_errors,
+      n_evaluated = n_evaluated,
+      n_errors = n_errors,
+      errors = errors[errors != ""],
+      n_run_errors = n_run_errors,
+      run_errors = run_errors[run_errors != ""],
+      n_metric_errors = n_metric_errors,
+      metric_errors = metric_errors[metric_errors != ""],
       total_cost = total_cost,
       feedbacks = feedbacks,
-      traces = traces,
-      evaluated = evaluated
-    )
-  }
-
-  # Aggregate across epochs
-  # For single epoch, use the epoch 1 results directly
-  # For multiple epochs, aggregate scores and use last epoch's predictions/metadata
-  if (epochs == 1) {
-    scores <- epoch_results[[1]]$scores
-    predictions <- epoch_results[[1]]$predictions
-    metadata <- epoch_results[[1]]$metadata
-    errors <- epoch_results[[1]]$errors
-    run_errors <- epoch_results[[1]]$run_errors
-    metric_errors <- epoch_results[[1]]$metric_errors
-    feedbacks <- epoch_results[[1]]$feedbacks
-    traces <- epoch_results[[1]]$traces
-    evaluated <- epoch_results[[1]]$evaluated
-  } else {
-    # Extract scores from all epochs (computed once, reused later)
-    all_epoch_scores <- lapply(epoch_results, function(x) x$scores)
-
-    # Validate all epochs have same length
-    epoch_lengths <- lengths(all_epoch_scores)
-    if (length(unique(epoch_lengths)) > 1) {
-      cli::cli_abort(c(
-        "Epochs produced inconsistent result lengths",
-        "x" = "Expected all epochs to evaluate {nrow(data)} examples",
-        "i" = "Epoch lengths: {paste(epoch_lengths, collapse = ', ')}",
-        "i" = "This indicates a bug in run_dataset() or data corruption"
-      ))
-    }
-
-    # Compute mean score per example across epochs
-    # Mark as NA if ANY epoch failed (conservative approach to not hide intermittent failures)
-    scores <- vapply(
-      seq_len(nrow(data)),
-      function(i) {
-        epoch_scores_i <- vapply(all_epoch_scores, function(s) s[i], numeric(1))
-        # If any epoch failed, mark this row as failed
-        if (anyNA(epoch_scores_i)) {
-          NA_real_
-        } else {
-          mean(epoch_scores_i)
-        }
-      },
-      numeric(1)
+      program_artifact_id = current_trace_program_artifact_id(),
+      trace_context = current_trace_context()
     )
 
-    # Aggregate error channels across all epochs. A row has an error if it
-    # failed in any epoch, while preserving whether execution or scoring failed.
-    aggregate_epoch_errors <- function(field) {
-      all_errors <- character(nrow(data))
-      for (i in seq_len(nrow(data))) {
-        epoch_errors_i <- character(0)
-        for (epoch_idx in seq_along(epoch_results)) {
-          err <- epoch_results[[epoch_idx]][[field]][i]
-          if (!is.na(err) && err != "") {
-            epoch_errors_i <- c(
-              epoch_errors_i,
-              paste0("Epoch ", epoch_idx, ": ", err)
-            )
-          }
-        }
-        if (length(epoch_errors_i) > 0) {
-          all_errors[i] <- paste(epoch_errors_i, collapse = "; ")
-        }
-      }
-      all_errors
-    }
-    errors <- aggregate_epoch_errors("errors")
-    run_errors <- aggregate_epoch_errors("run_errors")
-    metric_errors <- aggregate_epoch_errors("metric_errors")
-
-    # Use last epoch's predictions, metadata, and feedback for the result
-    predictions <- epoch_results[[epochs]]$predictions
-    metadata <- epoch_results[[epochs]]$metadata
-    feedbacks <- epoch_results[[epochs]]$feedbacks
-    traces <- epoch_results[[epochs]]$traces
-    evaluated <- epoch_results[[epochs]]$evaluated
-  }
-
-  total_cost <- sum_cost_values(vapply(
-    epoch_results,
-    function(result) result$total_cost,
-    numeric(1)
-  ))
-
-  epoch_summary <- if (epochs > 1) {
-    summarize_epoch_scores(all_epoch_scores)
-  } else {
-    NULL
-  }
-
-  # Optimizers select on `mean_score`, so failures must contribute zero instead
-  # of disappearing. For multiple epochs, use the same row-epoch estimand as
-  # the uncertainty statistics rather than the diagnostic per-row `scores`.
-  mean_score <- if (epochs > 1) {
-    epoch_summary$mean_score
-  } else {
-    failure_adjusted_mean(scores)
-  }
-  n_evaluated <- sum(!is.na(scores))
-  n_errors <- sum(is.na(scores))
-  n_run_errors <- sum(nzchar(run_errors))
-  n_metric_errors <- sum(nzchar(metric_errors))
-
-  # Build result based on return format
-  result <- list(
-    mean_score = mean_score,
-    scores = scores,
-    predictions = predictions,
-    n_evaluated = n_evaluated,
-    n_errors = n_errors,
-    errors = errors[errors != ""],
-    n_run_errors = n_run_errors,
-    run_errors = run_errors[run_errors != ""],
-    n_metric_errors = n_metric_errors,
-    metric_errors = metric_errors[metric_errors != ""],
-    total_cost = total_cost,
-    feedbacks = feedbacks,
-    program_artifact_id = current_trace_program_artifact_id(),
-    trace_context = current_trace_context()
-  )
-
-  # Add epoch-specific statistics when epochs > 1
-  if (epochs > 1) {
-    # Use all_epoch_scores already computed during aggregation
-    result$epoch_scores <- all_epoch_scores
-    result$score_std <- epoch_summary$score_std
-    result$ci_95 <- epoch_summary$ci_95
-
-    degrees_freedom <- epochs - 1L
-    if (degrees_freedom < 3L && !is.na(result$score_std)) {
-      cli::cli_warn(c(
-        "Confidence intervals computed with only {epochs} epochs (df={degrees_freedom})",
-        "i" = "Consider using epochs >= 5 for reliable statistical inference",
-        "i" = "Current CI may be extremely wide and unreliable"
-      ))
-    }
-  }
-
-  # Add metadata and data for structured format
-  if (.return_format == "structured") {
-    result$metadata <- metadata
-    result$traces <- traces
+    # Add epoch-specific statistics when epochs > 1
     if (epochs > 1) {
-      result$epoch_traces <- lapply(epoch_results, `[[`, "traces")
-    }
-    result$data <- evaluated
+      # Use all_epoch_scores already computed during aggregation
+      result$epoch_scores <- all_epoch_scores
+      result$score_std <- epoch_summary$score_std
+      result$ci_95 <- epoch_summary$ci_95
 
-    batches <- lapply(epoch_results, \(epoch) {
-      get_batch_metadata(epoch$evaluated)
-    })
-    waves <- lapply(seq_along(batches), function(i) {
-      lapply(batches[[i]]$waves, function(wave) {
-        if (epochs > 1L) {
-          wave$epoch <- i
-        }
-        wave
+      degrees_freedom <- epochs - 1L
+      if (degrees_freedom < 3L && !is.na(result$score_std)) {
+        cli::cli_warn(c(
+          "Confidence intervals computed with only {epochs} epochs (df={degrees_freedom})",
+          "i" = "Consider using epochs >= 5 for reliable statistical inference",
+          "i" = "Current CI may be extremely wide and unreliable"
+        ))
+      }
+    }
+
+    # Add metadata and data for structured format
+    if (.return_format == "structured") {
+      result$metadata <- metadata
+      result$traces <- traces
+      if (epochs > 1) {
+        result$epoch_traces <- lapply(epoch_results, `[[`, "traces")
+      }
+      result$data <- evaluated
+
+      batches <- lapply(epoch_results, \(epoch) {
+        get_batch_metadata(epoch$evaluated)
       })
-    })
-    if (any(lengths(waves) > 0L)) {
-      attr(result, "dsprrr_batch_metadata") <- list(
-        backend = "ellmer",
-        waves = unlist(waves, recursive = FALSE)
+      waves <- lapply(seq_along(batches), function(i) {
+        lapply(batches[[i]]$waves, function(wave) {
+          if (epochs > 1L) {
+            wave$epoch <- i
+          }
+          wave
+        })
+      })
+      if (any(lengths(waves) > 0L)) {
+        attr(result, "dsprrr_batch_metadata") <- list(
+          backend = "ellmer",
+          waves = unlist(waves, recursive = FALSE)
+        )
+      }
+    }
+
+    structure(result, class = "dsprrr_evaluation")
+  }
+
+  lifecycle_with_span(
+    component_kind = "evaluation",
+    component_name = class(module)[1L],
+    expr = run_evaluation_body(),
+    attributes = list(
+      module_class = class(module)[1L],
+      n_examples = nrow(data),
+      n_epochs = as.integer(epochs)
+    ),
+    module = module,
+    on_end = function(res) {
+      list(
+        usage = lifecycle_build_usage(cost = res$total_cost),
+        attributes = list(
+          mean_score = res$mean_score,
+          n_evaluated = res$n_evaluated,
+          n_errors = res$n_errors
+        )
       )
     }
-  }
-
-  structure(result, class = "dsprrr_evaluation")
+  )
 }
 
 #' Print method for dsprrr_evaluation
