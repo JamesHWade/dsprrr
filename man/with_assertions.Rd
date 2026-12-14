@@ -10,7 +10,8 @@ with_assertions(
   max_retries = 3L,
   on_failure = c("error", "warn"),
   feedback_template = NULL,
-  ...
+  ...,
+  attempt_temperature = NULL
 )
 }
 \arguments{
@@ -32,6 +33,11 @@ lists them, and asks for a new response that satisfies all of them.}
 
 \item{...}{Passed to the wrapper: \code{chat} (an ellmer Chat, which defaults to
 the wrapped module's chat) or \code{config}.}
+
+\item{attempt_temperature}{Optional finite, non-negative numeric temperature
+for each attempt. A scalar applies to every attempt. A vector must have
+one value for each of the \code{max_retries + 1} possible attempts. \code{NULL} leaves
+the wrapped module's temperature unchanged.}
 }
 \value{
 A module (an R6 object of class \code{AssertModule}) with the same

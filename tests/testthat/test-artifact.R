@@ -1652,6 +1652,26 @@ test_that("graph records require canonical node and edge order", {
   expect_artifact_manifest_rejected(reversed_nodes, "reversed nodes")
 })
 
+test_that("restored retry wrappers apply their saved temperature schedules", {
+  reward <- function(prediction, inputs) 0
+  registry <- list(reward = reward)
+  best <- best_of_n(
+    artifact_leaf(),
+    N = 2L,
+    reward_fn = reward,
+    attempt_temperature = c(0, 0.7)
+  )
+  restored <- restore_module_config(
+    program_artifact(best, registry = registry),
+    registry = registry
+  )
+  observed <- local_chat_temperatures()
+
+  run(restored, text = "hi", .llm = new_test_chat(), .cache = FALSE)
+  expect_equal(observed$temperatures, c(0, 0.7))
+  expect_null(restored$module$config$params$temperature)
+})
+
 test_that("composite signatures are validated without resolving runtimes", {
   reward <- function(prediction, inputs) 1
   program <- best_of_n(artifact_leaf(), reward_fn = reward)

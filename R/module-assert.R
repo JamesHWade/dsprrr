@@ -51,6 +51,8 @@ AssertModule <- R6::R6Class(
     #'   Uses glue syntax with {failures} for failure messages.
     #' @param config Optional configuration list
     #' @param chat Optional ellmer Chat object
+    #' @param attempt_temperature Optional finite non-negative temperature
+    #'   scalar or one value for each possible attempt
     initialize = function(
       module,
       assertions,
@@ -58,7 +60,8 @@ AssertModule <- R6::R6Class(
       on_failure = c("error", "warn"),
       feedback_template = NULL,
       config = list(),
-      chat = NULL
+      chat = NULL,
+      attempt_temperature = NULL
     ) {
       # Validate module
       if (!inherits(module, "Module")) {
@@ -81,6 +84,12 @@ AssertModule <- R6::R6Class(
       }
 
       on_failure <- match.arg(on_failure)
+
+      config <- wrapper_attempt_config(
+        config,
+        attempt_temperature,
+        as.integer(max_retries) + 1L
+      )
 
       # Validate module's signature exists
       if (is.null(module$signature)) {
@@ -142,6 +151,10 @@ AssertModule <- R6::R6Class(
       rollout_id = NULL,
       ...
     ) {
+      wrapper_validate_attempt_temperature(
+        self$config$attempt_temperature,
+        total_attempts = self$max_retries + 1L
+      )
       inputs <- single_row_forward_inputs(batch, self)
 
       start_time <- Sys.time()
@@ -176,7 +189,8 @@ AssertModule <- R6::R6Class(
         # any inherited id so nesting stays unique.
         result <- tryCatch(
           {
-            self$module$forward(
+            attempt_module <- wrapper_module_for_attempt(self, i)
+            attempt_module$forward(
               current_batch,
               .llm = .llm,
               trace = FALSE,
@@ -429,7 +443,7 @@ AssertModule <- R6::R6Class(
           max_retries = self$max_retries,
           on_failure = self$on_failure,
           feedback_template = self$feedback_template,
-          config = list(),
+          config = wrapper_attempt_temperature_config(self),
           chat = self$chat
         )
       )
@@ -440,7 +454,12 @@ AssertModule <- R6::R6Class(
     apply_optimization_params = function(params) {
       # Pass through to wrapped module
       if (!is.null(params$max_retries)) {
-        self$max_retries <- as.integer(params$max_retries)
+        new_max_retries <- as.integer(params$max_retries)
+        wrapper_validate_attempt_temperature(
+          self$config$attempt_temperature,
+          total_attempts = new_max_retries + 1L
+        )
+        self$max_retries <- new_max_retries
       }
       # Forward other params to wrapped module
       wrapped_params <- params[!names(params) %in% c("max_retries")]
@@ -492,6 +511,10 @@ AssertModule <- R6::R6Class(
 #'   lists them, and asks for a new response that satisfies all of them.
 #' @param ... Passed to the wrapper: `chat` (an ellmer Chat, which defaults to
 #'   the wrapped module's chat) or `config`.
+#' @param attempt_temperature Optional finite, non-negative numeric temperature
+#'   for each attempt. A scalar applies to every attempt. A vector must have
+#'   one value for each of the `max_retries + 1` possible attempts. `NULL` leaves
+#'   the wrapped module's temperature unchanged.
 #'
 #' @details
 #' Direct calls to `$forward()` take a named list or a one-row data frame.
@@ -543,7 +566,8 @@ with_assertions <- function(
   max_retries = 3L,
   on_failure = c("error", "warn"),
   feedback_template = NULL,
-  ...
+  ...,
+  attempt_temperature = NULL
 ) {
   on_failure <- match.arg(on_failure)
 
@@ -553,6 +577,7 @@ with_assertions <- function(
     max_retries = max_retries,
     on_failure = on_failure,
     feedback_template = feedback_template,
-    ...
+    ...,
+    attempt_temperature = attempt_temperature
   )
 }

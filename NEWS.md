@@ -21,6 +21,10 @@
 * Optimizers now preserve shared predictors and custom graph children when
   copying programs, while keeping chat histories independent (#196).
 
+* `best_of_n()`, `refine()`, and `with_assertions()` accept an optional
+  `attempt_temperature` for all attempts or a separate value for each one.
+  The wrapped module keeps its original settings (#213).
+
 * `run_dataset()` now gives a one-row Predict dataset its own chat, so
   evaluating a single example leaves the original history intact (#213).
 

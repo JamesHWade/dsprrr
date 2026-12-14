@@ -12,7 +12,8 @@ refine(
   fail_count = NULL,
   feedback_template = NULL,
   feedback_field = "feedback",
-  ...
+  ...,
+  attempt_temperature = NULL
 )
 }
 \arguments{
@@ -39,8 +40,13 @@ default is "Previous attempt scored \{score\}. The answer was:
 
 \item{feedback_field}{Name of the input that carries the feedback.}
 
-\item{...}{Passed to the wrapper: \code{chat} (an ellmer Chat, which defaults
-to the wrapped module's chat) or \code{config}.}
+\item{...}{Passed to the wrapper: \code{chat} (an ellmer Chat, which defaults to
+the wrapped module's chat) or \code{config}.}
+
+\item{attempt_temperature}{Optional finite, non-negative numeric temperature
+for each attempt. A scalar applies to every attempt. A vector must have
+one value for each of the \code{N} possible attempts. \code{NULL} leaves the wrapped
+module's temperature unchanged.}
 }
 \value{
 A module (an R6 object of class \code{RefineModule}) with the same

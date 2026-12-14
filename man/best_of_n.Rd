@@ -10,7 +10,8 @@ best_of_n(
   reward_fn = NULL,
   threshold = 1,
   fail_count = NULL,
-  ...
+  ...,
+  attempt_temperature = NULL
 )
 }
 \arguments{
@@ -34,6 +35,11 @@ give up with an error. Defaults to \code{N}.}
 
 \item{...}{Passed to the wrapper: \code{chat} (an ellmer Chat, which defaults
 to the wrapped module's chat) or \code{config}.}
+
+\item{attempt_temperature}{Optional finite, non-negative numeric temperature
+for each attempt. A scalar applies to every attempt. A vector must have
+one value for each of the \code{N} possible attempts. \code{NULL} leaves the wrapped
+module's temperature unchanged.}
 }
 \value{
 A module (an R6 object of class \code{BestOfNModule}) with the same
