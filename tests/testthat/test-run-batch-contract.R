@@ -312,6 +312,30 @@ test_that("one-row datasets keep a simple result list-column", {
   expect_match(result$result[[1]]$answer, "one", fixed = TRUE)
 })
 
+test_that("one-row Predict datasets leave the original chat history intact", {
+  baseline <- list(
+    ellmer::UserTurn(contents = list(ellmer::ContentText("prior question"))),
+    ellmer::AssistantTurn(contents = list(ellmer::ContentText("prior answer")))
+  )
+  chat <- batch_contract_chat(initial_turns = baseline)
+  mod <- module(signature("text -> answer"), chat = chat)
+  data <- data.frame(text = "one")
+  result <- run_dataset(
+    mod,
+    data,
+    .return_format = "structured",
+    .cache = FALSE
+  )
+  expect_identical(chat$get_turns(), baseline)
+  expect_identical(result$.chat[[1]]$get_turns()[1:2], baseline)
+  expect_length(result$.chat[[1]]$get_turns(), 4L)
+
+  override <- batch_contract_chat()
+  run_dataset(mod, data, .llm = override, .cache = FALSE)
+  expect_length(override$get_turns(), 0L)
+  expect_identical(chat$get_turns(), baseline)
+})
+
 test_that("no-input signatures preserve zero-row dataset shape", {
   sig <- Signature(
     inputs = list(),

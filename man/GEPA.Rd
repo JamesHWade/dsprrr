@@ -21,7 +21,8 @@ GEPA(
   log_dir = NULL,
   verbose = TRUE,
   track_stats = TRUE,
-  track_best_outputs = FALSE
+  track_best_outputs = FALSE,
+  reflection_temperature = NULL
 )
 }
 \arguments{
@@ -80,6 +81,10 @@ optimization result (default \code{TRUE}).}
 
 \item{track_best_outputs}{Whether to retain each validation row's
 highest-scoring output. Requires \code{track_stats = TRUE}.}
+
+\item{reflection_temperature}{Optional temperature for the initial rewrites
+and subsequent reflection calls. The default \code{NULL} keeps the reflection
+chat's settings. Task evaluation keeps its own settings.}
 }
 \value{
 A \code{GEPA} object to pass to \code{\link[=compile]{compile()}}.
@@ -124,6 +129,9 @@ instruction or a Flex source) from one of two parents with probability
 \code{trainset}. The best candidate over all generations is returned; the
 candidates, their scores and lineage are stored in
 \code{optimization_result(compiled)$extensions$gepa}.
+
+When response caching is enabled, each candidate in each generation has a
+separate cache entry. Metrics for the same candidate can reuse predictions.
 }
 
 \subsection{Differences from DSPy's GEPA}{

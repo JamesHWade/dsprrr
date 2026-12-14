@@ -94,6 +94,114 @@ test_that("best_of_n uses default threshold of 1.0", {
   expect_equal(wrapper$threshold, 1.0)
 })
 
+test_that("attempt_temperature validates and is retained by reset_copy", {
+  mod <- module(signature("q -> a"))
+
+  scalar <- best_of_n(mod, N = 3, attempt_temperature = 0.4)
+  expect_identical(scalar$config$attempt_temperature, 0.4)
+  expect_identical(
+    scalar$reset_copy()$config$attempt_temperature,
+    0.4
+  )
+  expect_no_error(scalar$apply_optimization_params(list(N = 5L)))
+  expect_equal(scalar$N, 5L)
+
+  vector <- refine(mod, N = 3, attempt_temperature = c(0, 0.2, 0.4))
+  expect_identical(vector$config$attempt_temperature, c(0, 0.2, 0.4))
+  expect_error(
+    vector$apply_optimization_params(list(N = 4L)),
+    class = "dsprrr_attempt_temperature_error"
+  )
+  expect_equal(vector$N, 3L)
+
+  expect_error(
+    best_of_n(mod, N = 3, attempt_temperature = c(0.1, 0.2)),
+    class = "dsprrr_attempt_temperature_error"
+  )
+  expect_error(
+    best_of_n(mod, N = 3, attempt_temperature = c(0, NA_real_, 0.2)),
+    class = "dsprrr_attempt_temperature_error"
+  )
+  expect_error(
+    best_of_n(mod, N = 3, attempt_temperature = -0.1),
+    class = "dsprrr_attempt_temperature_error"
+  )
+
+  checked <- with_assertions(
+    mod,
+    list(assert_output(~TRUE, "OK")),
+    max_retries = 2,
+    attempt_temperature = c(0.1, 0.2, 0.3)
+  )
+  expect_identical(checked$config$attempt_temperature, c(0.1, 0.2, 0.3))
+  expect_identical(
+    checked$reset_copy()$config$attempt_temperature,
+    c(0.1, 0.2, 0.3)
+  )
+})
+
+test_that("BestOfN uses isolated per-attempt temperatures", {
+  observed <- local_chat_temperatures()
+  chat <- new_test_chat()
+  mod <- module(
+    signature("question -> answer"),
+    chat = chat,
+    config = list(temperature = 0)
+  )
+  wrapper <- best_of_n(
+    mod,
+    N = 3,
+    threshold = 99,
+    attempt_temperature = c(0, 0.25, 0.75)
+  )
+
+  wrapper$forward(list(question = "test"), .cache = FALSE)
+
+  expect_equal(observed$temperatures, c(0, 0.25, 0.75))
+  expect_identical(mod$config$params$temperature, 0)
+  expect_null(chat$get_model_object()@params$temperature)
+})
+
+test_that("Refine uses isolated per-attempt temperatures", {
+  observed <- local_chat_temperatures()
+  chat <- new_test_chat()
+  mod <- module(
+    signature("question -> answer"),
+    chat = chat,
+    config = list(temperature = 0)
+  )
+  wrapper <- refine(
+    mod,
+    N = 2,
+    threshold = 99,
+    attempt_temperature = c(0.1, 0.9)
+  )
+
+  wrapper$forward(list(question = "test"), .cache = FALSE)
+
+  expect_equal(observed$temperatures, c(0.1, 0.9))
+  expect_identical(mod$config$params$temperature, 0)
+  expect_null(chat$get_model_object()@params$temperature)
+})
+
+test_that("nested attempts use the innermost schedule without leaking overrides", {
+  observed <- local_chat_temperatures()
+  mod <- module(signature("question -> answer"), chat = new_test_chat())
+  inner <- best_of_n(
+    mod,
+    N = 2,
+    threshold = 99,
+    attempt_temperature = c(0.1, 0.2)
+  )
+  outer <- refine(inner, N = 2, threshold = 99, attempt_temperature = 0.9)
+
+  run(outer, question = "test", .cache = FALSE)
+
+  expect_equal(observed$temperatures, c(0.1, 0.2, 0.1, 0.2))
+  expect_null(inner$config$params$temperature)
+  expect_null(mod$config$params$temperature)
+})
+
 test_that("BestOfN forward returns correct structure", {
   mock <- create_mock_module()
   wrapper <- best_of_n(mock, N = 2)

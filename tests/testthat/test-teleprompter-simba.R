@@ -27,6 +27,7 @@ test_that("SIMBA can be created with defaults", {
   expect_equal(tp@max_steps, 8L)
   expect_equal(tp@max_demos, 4L)
   expect_null(tp@prompt_model)
+  expect_null(tp@variability_temperature)
   expect_equal(tp@seed, 0L)
   expect_null(tp@log_dir)
   expect_equal(tp@patience, 3L)
@@ -88,6 +89,11 @@ test_that("SIMBA validates properties", {
   expect_error(
     SIMBA(patience = 0L),
     "positive integer"
+  )
+
+  expect_error(
+    SIMBA(variability_temperature = Inf),
+    "finite non-negative"
   )
 
   expect_error(
@@ -279,6 +285,72 @@ test_that("SIMBA compile applies rules and demos when improved", {
   expect_true(grepl("SIMBA_RULE", result$signature@instructions, fixed = TRUE))
   expect_true(length(result$demos) > 0)
   expect_true("SIMBA_RULE" %in% simba_test_metadata(result)$rules)
+})
+
+test_that("SIMBA samples independent cached responses within and across steps", {
+  local_reset_cache()
+  calls <- new.env(parent = emptyenv())
+  calls$n <- 0L
+  local_cache_openai_backend(calls, function(n) {
+    list(answer = if (n %% 2L == 1L) "yes" else "no")
+  })
+  chat <- cache_real_chat()
+  program <- module(signature("question -> answer"))
+  sample_step <- function(step) {
+    simba_variability(
+      program,
+      data.frame(question = "Ready?", answer = "yes"),
+      output_col = "answer",
+      metric = metric_exact_match(field = "answer"),
+      num_candidates = 2L,
+      .llm = chat,
+      unit_prefix = paste0("simba:step:", step, ":variability")
+    )
+  }
+
+  first <- sample_step(1L)
+  expect_equal(calls$n, 2L)
+  expect_equal(first$variability, 0.5)
+  expect_equal(first$mean_score, 0.5)
+  expect_equal(first$difficulty, 1)
+  expect_identical(sample_step(1L), first)
+  expect_equal(calls$n, 2L)
+  expect_identical(sample_step(2L), first)
+  expect_equal(calls$n, 4L)
+})
+
+test_that("SIMBA applies variability temperature only while mining hard rows", {
+  local_reset_cache()
+  temps <- numeric()
+  chat <- new_test_chat(chat_structured = function(...) list(answer = "wrong"))
+  send <- chat_structured_parts
+  local_mocked_bindings(
+    chat_structured_parts = function(chat, ...) {
+      temps <<- c(temps, chat$get_model_object()@params$temperature)
+      send(chat, ...)
+    },
+    .package = "dsprrr"
+  )
+  program <- module(
+    signature("question -> answer"),
+    config = list(params = list(temperature = 0))
+  )
+  tp <- SIMBA(
+    metric = metric_exact_match(field = "answer"),
+    num_candidates = 2L,
+    max_steps = 1L,
+    variability_temperature = 0.8
+  )
+  result <- compile(
+    program,
+    tp,
+    data.frame(question = "Ready?", answer = "yes"),
+    .llm = chat
+  )
+  expect_equal(temps, c(0, 0.8, 0.8, 0))
+  expect_equal(program$config$params$temperature, 0)
+  expect_equal(result$config$params$temperature, 0)
+  expect_null(chat$get_model_object()@params$temperature)
 })
 
 test_that("SIMBA recovers after a plateau and logs only improving steps", {

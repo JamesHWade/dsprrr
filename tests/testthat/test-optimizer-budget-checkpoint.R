@@ -21,20 +21,16 @@ checkpoint_test_chat <- function(
   answer = "ok"
 ) {
   provider_object <- checkpoint_test_provider(provider, model)
-  local({
-    self <- new_test_chat(
-      model = model,
-      provider = provider_object,
-      clone = function(...) self,
-      chat_structured = function(prompt, type, ...) {
-        if (!is.null(counter)) {
-          counter$calls <- counter$calls + 1L
-        }
-        list(answer = answer)
+  new_test_chat(
+    model = model,
+    provider = provider_object,
+    chat_structured = function(prompt, type, ...) {
+      if (!is.null(counter)) {
+        counter$calls <- counter$calls + 1L
       }
-    )
-    self
-  })
+      list(answer = answer)
+    }
+  )
 }
 
 test_that("subprocess readiness propagates failures and stays bounded", {
@@ -1871,6 +1867,7 @@ test_that("Bootstrap module checkpoints bind the effective model by hash", {
     )
   )
   checkpoint <- optimizer_checkpoint_read(path)
+  expect_gt(checkpoint$optimizer$version, 1L)
   identity <- checkpoint$compatibility$config$effective_runtime$runtime
   expect_named(
     identity,
@@ -2229,17 +2226,13 @@ test_that("BootstrapFewShot checkpoint resume matches uninterrupted search", {
 test_that("MIPRO resumes an interrupted BO row without repeated provider calls", {
   skip_on_cran()
   make_chat <- function(counter) {
-    local({
-      self <- new_test_chat(
-        model = "checkpoint-test-model",
-        clone = function(...) self,
-        chat_structured = function(prompt, type, ...) {
-          counter$calls <- counter$calls + 1L
-          list(answer = "ok")
-        }
-      )
-      self
-    })
+    new_test_chat(
+      model = "checkpoint-test-model",
+      chat_structured = function(prompt, type, ...) {
+        counter$calls <- counter$calls + 1L
+        list(answer = "ok")
+      }
+    )
   }
   metric <- function(prediction, expected) 1
   data <- data.frame(
@@ -2285,18 +2278,54 @@ test_that("MIPRO resumes an interrupted BO row without repeated provider calls",
     "max_metric_calls"
   )
 
+  resume_control <- optimizer_control(
+    max_metric_calls = 15L,
+    checkpoint_path = path,
+    resume = TRUE,
+    checkpoint_registry = registry,
+    progress = FALSE
+  )
+  legacy <- optimizer_checkpoint_read(path)
+  legacy$optimizer$version <- 1L
+  legacy$integrity <- optimizer_checkpoint_integrity(legacy)
+  legacy_path <- withr::local_tempfile(fileext = ".rds")
+  saveRDS(legacy, legacy_path, version = 3L)
+  Sys.chmod(legacy_path, mode = "0600")
+  legacy_control <- resume_control
+  legacy_control@checkpoint_path <- legacy_path
+  expect_error(
+    compile_mipro(
+      teleprompter,
+      program,
+      data,
+      .llm = chat,
+      control = legacy_control
+    ),
+    "optimizer.version",
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+  expect_equal(counter$calls, 4L)
+
+  changed <- teleprompter
+  changed@trial_temperature <- 0.7
+  expect_error(
+    compile_mipro(
+      changed,
+      program,
+      data,
+      .llm = chat,
+      control = resume_control
+    ),
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+  expect_equal(counter$calls, 4L)
+
   resumed <- dsprrr:::compile_mipro(
     teleprompter,
     program,
     data,
     .llm = chat,
-    control = optimizer_control(
-      max_metric_calls = 15L,
-      checkpoint_path = path,
-      resume = TRUE,
-      checkpoint_registry = registry,
-      progress = FALSE
-    )
+    control = resume_control
   )
   expect_equal(counter$calls, 15L)
   expect_false(identical(optimization_result(resumed)$status, "partial"))
@@ -2330,17 +2359,13 @@ test_that("MIPRO replays one durable trial after failure between append and chec
   skip_on_cran()
   counter <- new.env(parent = emptyenv())
   counter$calls <- 0L
-  chat <- local({
-    self <- new_test_chat(
-      model = "mipro-log-resume-model",
-      clone = function(...) self,
-      chat_structured = function(prompt, type, ...) {
-        counter$calls <- counter$calls + 1L
-        list(answer = "ok")
-      }
-    )
-    self
-  })
+  chat <- new_test_chat(
+    model = "mipro-log-resume-model",
+    chat_structured = function(prompt, type, ...) {
+      counter$calls <- counter$calls + 1L
+      list(answer = "ok")
+    }
+  )
   metric <- function(...) 1
   registry <- list(metric = metric, task = chat)
   program <- module(signature("question -> answer"))

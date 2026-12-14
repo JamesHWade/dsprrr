@@ -32,10 +32,11 @@
 #'
 #' The search continues for up to `patience` consecutive steps that do not
 #' improve the score, resetting the count after an improvement. With
-#' `patience = 1L`, it stops at the first non-improving step. With dsprrr's
-#' response cache on (the default), the repeated runs in step 1 return the
-#' same cached output, so difficulty reduces to one minus the mean score. Use
-#' `configure_cache(enable = FALSE)` to measure disagreement.
+#' `patience = 1L`, it stops at the first non-improving step.
+#'
+#' Each mini-batch run has its own cache entry, keyed by step and sample.
+#' Repeating the same search can reuse those entries. To draw new samples
+#' across searches, use [clear_cache()] first.
 #'
 #' ## Differences from DSPy's SIMBA
 #'
@@ -63,6 +64,9 @@
 #' @param seed Seed for the mini-batch samples (default `0L`), or `NULL`.
 #' @param log_dir Directory for a [TrialLog] with one trial per kept step, or
 #'   `NULL` (the default).
+#' @param variability_temperature Optional sampling temperature for the
+#'   repeated mini-batch runs. The default `NULL` keeps the model's settings.
+#'   Baseline and candidate scoring always use the original settings.
 #' @param patience Number of consecutive non-improving steps allowed
 #'   before stopping (default `3L`).
 #'
@@ -115,6 +119,9 @@ SIMBA <- S7::new_class(
       default = 3L,
       min = 1L,
       message = "patience must be a positive integer"
+    ),
+    variability_temperature = prop_optional_temperature(
+      "variability_temperature"
     )
   )
 )
@@ -226,7 +233,8 @@ compile_simba <- function(
       control = control,
       budget = budget,
       stage = paste0("simba_variability_", step),
-      unit_prefix = paste0("simba:step:", step, ":variability")
+      unit_prefix = paste0("simba:step:", step, ":variability"),
+      temperature = teleprompter@variability_temperature
     )
 
     hard_examples <- select_simba_hard_examples(
@@ -399,8 +407,13 @@ simba_variability <- function(
   control = NULL,
   budget = NULL,
   stage = "simba_variability",
-  unit_prefix = "simba:variability"
+  unit_prefix = "simba:variability",
+  temperature = NULL
 ) {
+  if (!is.null(temperature)) {
+    program <- copy_module(program)
+    program$config$params$temperature <- temperature
+  }
   outputs <- vector("list", num_candidates)
   score_outputs <- vector("list", num_candidates)
   successful_runs <- 0L
@@ -409,8 +422,10 @@ simba_variability <- function(
     if (!is.null(budget) && optimizer_budget_stopped(budget)) {
       break
     }
+    unit_id <- paste0(unit_prefix, ":", i)
     results <- tryCatch(
-      {
+      with_rollout_scope(
+        unit_id,
         optimizer_eval_candidate(
           program,
           minibatch,
@@ -419,9 +434,9 @@ simba_variability <- function(
           control = control,
           budget = budget,
           stage = stage,
-          unit_id = paste0(unit_prefix, ":", i)
+          unit_id = unit_id
         )
-      },
+      ),
       error = function(e) {
         cli::cli_warn(
           c(

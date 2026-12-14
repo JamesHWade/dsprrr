@@ -1254,9 +1254,46 @@ test_that("checkpointed GEPA validates identity and closed state before work", {
     ),
     class = "dsprrr_optimizer_checkpoint_incompatible"
   )
+  expect_error(
+    gepa_resume_test_compile(
+      path,
+      control_args = list(max_metric_calls = 100L),
+      trainset = dataset,
+      teleprompter = GEPA(
+        metrics = gepa_resume_test_metrics(),
+        population_size = 2L,
+        generations = 1L,
+        mutation_rate = 1,
+        crossover_rate = 0,
+        selection = "current_best",
+        seed = 21L,
+        verbose = FALSE,
+        reflection_temperature = 0.8
+      ),
+      resume = TRUE
+    ),
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
   expect_identical(c(mocks$eval_calls$n, mocks$proposal_calls$n), call_counts)
 
   checkpoint <- optimizer_checkpoint_read(path)
+  legacy <- checkpoint
+  legacy$optimizer$version <- 1L
+  legacy$integrity <- optimizer_checkpoint_integrity(legacy)
+  saveRDS(legacy, path, version = 3L)
+  Sys.chmod(path, mode = "0600")
+  expect_error(
+    gepa_resume_test_compile(
+      path,
+      control_args = list(max_metric_calls = 100L),
+      trainset = dataset,
+      resume = TRUE
+    ),
+    "optimizer.version",
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+  expect_identical(c(mocks$eval_calls$n, mocks$proposal_calls$n), call_counts)
+
   checkpoint$progress$search_state$candidate_index <- 0L
   checkpoint$integrity <- optimizer_checkpoint_integrity(checkpoint)
   saveRDS(checkpoint, path, version = 3L)

@@ -29,18 +29,19 @@ cutoff is fixed at 0.5.}
 evaluations when \code{\link[=compile]{compile()}} gets no \code{control} (default \code{5L}).}
 
 \item{prompt_model}{Optional ellmer Chat that writes the rewrites. \code{NULL}
-(the default) uses the \code{.llm} passed to \code{\link[=compile]{compile()}}. COPRO calls its
-\verb{$chat()} method directly, so its conversation history grows during the
-run.}
+(the default) uses the \code{.llm} passed to \code{\link[=compile]{compile()}}. Each rewrite request
+uses a fresh, turn-cleared clone, so COPRO does not change the supplied
+Chat's conversation history.}
 
 \item{breadth}{Integer number of rewrites requested per round (default
 \code{10L}).}
 
 \item{depth}{Integer number of rounds (default \code{3L}).}
 
-\item{init_temperature}{Intended sampling temperature for the rewrites
-(default \code{1.4}). It is currently not applied: requests use the prompt
-model's own settings.}
+\item{init_temperature}{Sampling temperature for each rewrite request
+(default \code{1.4}). Set it to \code{NULL} to leave the prompt Chat's configured
+temperature unchanged, which is useful for reasoning models or providers
+that reject \code{temperature}.}
 
 \item{track_stats}{Whether to record every scored instruction in the
 optimization result (default \code{TRUE}).}
@@ -96,6 +97,7 @@ trainset <- data.frame(
 tp <- COPRO(
   metric = metric_exact_match(field = "answer"),
   prompt_model = ellmer::chat_openai(model = "gpt-6-luna"),
+  init_temperature = NULL,
   breadth = 4L,
   depth = 2L
 )

@@ -45,9 +45,10 @@ labeled demonstrations (default \code{16L}). See Details.}
 \item{max_rounds}{Integer number of passes over the remaining rows
 (default \code{1L}).}
 
-\item{teacher_settings}{A list of settings meant for the teacher, such as
-\code{list(temperature = 0.7)}. It is currently not applied: the teacher runs
-with the same chat and settings as the program.}
+\item{teacher_settings}{Named list of sampling settings for generating
+demonstrations, such as \code{list(temperature = 0.7)}. The default \code{NULL}
+keeps the program's settings. Overrides apply to the teacher and its
+pipeline steps. The compiled program keeps its own settings.}
 
 \item{seed}{Recorded with the run, but it does not currently change the
 result: the training rows are used in their original order. Shuffle the
@@ -87,7 +88,8 @@ bootstrapped, so with the default \code{max_labeled_demos = 16L} a training set 
 calls. Set \code{max_labeled_demos = 0L} to bootstrap from every row.
 
 The teacher runs with the \code{.llm} passed to \code{\link[=compile]{compile()}}, or with the chat the
-program would otherwise use.
+program would otherwise use. The response cache stores each row and
+round separately, so repeated rounds can sample different demonstrations.
 \subsection{Joint pipeline compilation}{
 
 When \code{program} is a pipeline (built with \code{\link[=pipeline]{pipeline()}} or \code{\link{\%>>\%}}),

@@ -13,9 +13,10 @@ NULL
 #' `llm_predict()` creates a parsnip model specification whose "dsprrr"
 #' engine predicts with a dsprrr module, for classification or regression on
 #' text columns. `temperature` and `top_p` can be marked for tuning with
-#' `tune()`; see [temperature()] and [top_p()]. Use [stats::update()] to
-#' change a parameter or [tune::tune_grid()] to compare settings in a
-#' workflow.
+#' `tune()`. See [temperature()] and [top_p()]. Use [stats::update()] to
+#' change a parameter. To compare settings in a workflow, use [tune::tune_grid()]
+#' or [tune::tune_bayes()]. Pass the result of [module_parameters()] as
+#' `param_info` to use ranges inferred from a module's configuration.
 #'
 #' @details
 #' The engine is registered automatically when parsnip is loaded (see

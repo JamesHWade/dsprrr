@@ -80,8 +80,12 @@
 #'   search. `NULL` (the default) uses the `.llm` passed to [compile()]. The
 #'   demonstration runs always use `.llm`, and the compiled program does not
 #'   keep `task_model`.
+#' @param trial_temperature Optional temperature for scoring candidates. The
+#'   default `NULL` preserves each predictor's settings. The override applies
+#'   only during search. Each trial has a separate response cache entry,
+#'   including when a later trial scores the same candidate again.
 #' @param teacher_settings Passed to the [BootstrapFewShot()] demonstration
-#'   runs, where it is currently not applied.
+#'   runs. These settings do not affect candidate scoring.
 #' @param max_bootstrapped_demos,max_labeled_demos Integer settings for the
 #'   demonstration candidates (defaults `4L` and `4L`), with the same meaning
 #'   as in [BootstrapFewShot()].
@@ -135,7 +139,7 @@ MIPROv2 <- S7::new_class(
   parent = Teleprompter,
   properties = list(
     task_model = prop_optional_chat("task_model"),
-    teacher_settings = prop_optional_list("teacher_settings"),
+    teacher_settings = prop_bootstrap_teacher_settings(),
     max_bootstrapped_demos = prop_scalar_int(
       "max_bootstrapped_demos",
       default = 4L,
@@ -183,7 +187,8 @@ MIPROv2 <- S7::new_class(
       default = TRUE,
       message = "track_stats must be a single logical value"
     ),
-    log_dir = prop_optional_log_dir()
+    log_dir = prop_optional_log_dir(),
+    trial_temperature = prop_optional_temperature("trial_temperature")
   )
 )
 
@@ -368,6 +373,7 @@ compile_mipro <- function(
     n_train = nrow(trainset)
   )
   settings$auto <- teleprompter@auto
+  settings$trial_temperature <- teleprompter@trial_temperature
   minibatch_size <- min(settings$minibatch_size, nrow(trainset))
 
   checkpoint_context <- NULL
@@ -375,7 +381,7 @@ compile_mipro <- function(
     registry <- artifact_validate_registry(control@checkpoint_registry)
     checkpoint_context <- optimizer_checkpoint_begin(
       optimizer_name = "MIPROv2",
-      optimizer_version = 1L,
+      optimizer_version = 2L,
       program = program,
       data = list(trainset = trainset, valset = valset),
       metric = teleprompter@metric,
@@ -595,17 +601,30 @@ compile_mipro <- function(
       )
     }
     compiled <- mipro_apply_candidate(program, candidate)
-    optimizer_eval_program(
-      compiled,
-      data,
-      teleprompter@metric,
-      .llm = teleprompter@task_model %||% .llm,
-      control = control,
-      budget = budget,
-      stage = paste0("discrete_bo_", eval_type),
-      unit_id = unit_id,
-      partial_records = partial_records,
-      on_progress = on_progress
+    if (!is.null(teleprompter@trial_temperature)) {
+      predictors <- if (component_mode) {
+        mipro_named_predictors(compiled)
+      } else {
+        list(compiled)
+      }
+      for (predictor in predictors) {
+        predictor$config$params$temperature <- teleprompter@trial_temperature
+      }
+    }
+    with_rollout_scope(
+      unit_id,
+      optimizer_eval_program(
+        compiled,
+        data,
+        teleprompter@metric,
+        .llm = teleprompter@task_model %||% .llm,
+        control = control,
+        budget = budget,
+        stage = paste0("discrete_bo_", eval_type),
+        unit_id = unit_id,
+        partial_records = partial_records,
+        on_progress = on_progress
+      )
     )
   }
 

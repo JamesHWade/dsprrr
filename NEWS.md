@@ -1,5 +1,40 @@
 # dsprrr (development version)
 
+* `SIMBA()` samples each minibatch attempt independently with caching enabled.
+  Set `variability_temperature` to change sampling while finding hard examples
+  without changing how candidates are scored (#213).
+
+* `MIPROv2()` now samples each trial separately, even when scoring the same
+  candidate again. `trial_temperature` affects only the search (#213).
+
+* `COPRO()` now applies `init_temperature` to each independent instruction
+  rewrite. Set it to `NULL` to keep the prompt model's own settings (#213).
+
+* `BootstrapFewShot()` and its random search and `MIPROv2()` callers apply
+  `teacher_settings` while generating demos. Separate rounds can sample
+  different answers without changing the student's settings (#213).
+
+* `GEPA()` caches responses separately for each candidate in a generation.
+  Metrics on the same candidate can reuse predictions. Set `reflection_temperature`
+  to control rewrites independently of task evaluation (#213).
+
+* Optimizers now preserve shared predictors and custom graph children when
+  copying programs, while keeping chat histories independent (#196).
+
+* `best_of_n()`, `refine()`, and `with_assertions()` accept an optional
+  `attempt_temperature` for all attempts or a separate value for each one.
+  The wrapped module keeps its original settings (#213).
+
+* Start a new checkpoint for `BootstrapFewShot()`, `MIPROv2()`, and `GEPA()`
+  after updating. These optimizers reject older checkpoints to avoid mixing
+  scores from different sampling and caching rules (#213).
+
+* The tidymodels vignette shows how to tune `llm_predict()` with
+  `tune::tune_bayes()` and the ranges from `module_parameters()` (#228).
+
+* `run_dataset()` now gives a one-row Predict dataset its own chat, so
+  evaluating a single example leaves the original history intact (#213).
+
 * `reduce_best_by_metric()` can select ensemble outputs using each row's
   label without passing it to members. Majority and weighted voting warn
   when they drop missing votes and fail if no votes remain (#218).

@@ -1046,6 +1046,32 @@ Module <- R6::R6Class(
       if (identical(name, "chat")) {
         return(value)
       }
+      # The graph copier wires Module edges after registering this node.
+      # Recursing here would duplicate aliases or follow a cycle forever.
+      if (
+        is.environment(value) && identical(self, .dsprrr_env$graph_copy_source)
+      ) {
+        if (inherits(value, "Module")) {
+          return(value)
+        }
+        # Runtime dependencies are registered by identity and owned by
+        # the caller. Cloning one would detach it from the registry.
+        if (
+          (name == "runner" &&
+            inherits(
+              self,
+              c("ProgramOfThoughtModule", "CodeActModule", "RLMModule")
+            )) ||
+            (name == "store" && inherits(self, "RAGModule"))
+        ) {
+          return(value)
+        }
+        # A custom setter may store its children in a mutable environment.
+        # Give it its own bindings before it installs the copied edges.
+        if (!is.object(value) && !nzchar(environmentName(value))) {
+          return(rlang::env_clone(value))
+        }
+      }
       is_r6_object <- is.environment(value) &&
         !is.null(get0(".__enclos_env__", value, inherits = FALSE))
       if (is_r6_object) {

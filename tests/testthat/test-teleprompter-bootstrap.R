@@ -21,7 +21,7 @@ test_that("BootstrapFewShot can be created with defaults", {
   expect_equal(tp@max_bootstrapped_demos, 4L)
   expect_equal(tp@max_labeled_demos, 16L)
   expect_equal(tp@max_rounds, 1L)
-  expect_null(tp@teacher_settings) # NULL by default, becomes list(temperature = 0.7) during compile
+  expect_null(tp@teacher_settings)
   expect_null(tp@seed)
   expect_null(tp@log_dir)
   expect_null(tp@metric)
@@ -48,6 +48,104 @@ test_that("BootstrapFewShot can be created with custom parameters", {
   expect_equal(tp@teacher_settings, list(temperature = 0.9))
   expect_equal(tp@seed, 42L)
   expect_equal(tp@log_dir, tempdir())
+})
+
+test_that("teacher runtime settings stay on an isolated teacher copy", {
+  program <- module(
+    signature("x -> y"),
+    config = list(params = list(top_p = 0.4))
+  )
+  seen_params <- list()
+  chat <- new_test_chat(
+    chat_structured = function(...) list(y = "ok")
+  )
+  send <- chat_structured_parts
+  local_mocked_bindings(
+    chat_structured_parts = function(chat, ...) {
+      seen_params <<- chat$get_model_object()@params
+      send(chat, ...)
+    },
+    .package = "dsprrr"
+  )
+  teleprompter <- BootstrapFewShot(
+    metric = function(...) 1,
+    max_labeled_demos = 0L,
+    max_bootstrapped_demos = 1L,
+    teacher_settings = list(temperature = 0)
+  )
+
+  compiled <- compile(
+    program,
+    teleprompter,
+    data.frame(x = "a", y = "ok"),
+    .llm = chat
+  )
+  expect_equal(seen_params$temperature, 0)
+  expect_equal(seen_params$top_p, 0.4)
+  expect_null(program$config$params$temperature)
+  expect_equal(program$config$params$top_p, 0.4)
+  expect_null(compiled$config$params$temperature)
+  expect_equal(compiled$config$params$top_p, 0.4)
+  expect_null(chat$get_model_object()@params$temperature)
+})
+
+test_that("pipeline teacher settings apply to every isolated step", {
+  program <- module(signature("x -> draft")) %>>%
+    module(signature("draft -> y"))
+  chat <- new_test_chat(
+    chat_structured = function(...) list(draft = "draft", y = "ok")
+  )
+  teleprompter <- BootstrapFewShot(
+    metric = function(...) 1,
+    max_labeled_demos = 0L,
+    max_bootstrapped_demos = 1L,
+    teacher_settings = list(temperature = 0)
+  )
+
+  temps <- numeric()
+  send <- chat_structured_parts
+  local_mocked_bindings(
+    chat_structured_parts = function(chat, ...) {
+      temps <<- c(temps, chat$get_model_object()@params$temperature)
+      send(chat, ...)
+    },
+    .package = "dsprrr"
+  )
+  compiled <- compile(
+    program,
+    teleprompter,
+    data.frame(x = "a", y = "ok"),
+    .llm = chat
+  )
+  expect_equal(temps, c(0, 0))
+  for (item in list(program, compiled)) {
+    for (step in item$steps) {
+      expect_null(step@module$config$params$temperature)
+    }
+  }
+})
+
+test_that("teacher rounds sample independently and replay from the cache", {
+  local_reset_cache()
+  calls <- new.env(parent = emptyenv())
+  calls$n <- 0L
+  local_cache_openai_backend(calls)
+  chat <- cache_real_chat()
+  tp <- BootstrapFewShot(
+    metric = function(...) 0,
+    max_labeled_demos = 0L,
+    max_bootstrapped_demos = 1L,
+    max_rounds = 2L
+  )
+  program <- module(signature("question -> answer"))
+  data <- data.frame(question = "ready?", answer = "ok")
+
+  compiled <- compile(program, tp, data, .llm = chat)
+  expect_equal(calls$n, 2L)
+  expect_equal(bootstrap_test_metadata(compiled)$total_attempts, 2L)
+  expect_length(chat$get_turns(), 0L)
+  compile(program, tp, data, .llm = chat)
+  expect_equal(calls$n, 2L)
 })
 
 test_that("BootstrapFewShot validates properties", {
@@ -80,6 +178,20 @@ test_that("BootstrapFewShot validates properties", {
   expect_error(
     BootstrapFewShot(log_dir = 123),
     "character string"
+  )
+
+  expect_error(
+    BootstrapFewShot(teacher_settings = list(unsupported = 1)),
+    "unsupported"
+  )
+  expect_error(
+    BootstrapFewShot(
+      teacher_settings = stats::setNames(
+        list(0.1, 0.2),
+        c("temperature", "temperature")
+      )
+    ),
+    "names must be unique"
   )
 })
 
@@ -369,9 +481,8 @@ test_that("BootstrapFewShot handles teacher errors gracefully", {
 
 test_that("BootstrapFewShot counts metric failures by training-row attempt", {
   metric_calls <- 0L
-  testthat::local_mocked_bindings(
-    run_with_settings = function(...) "prediction",
-    .package = "dsprrr"
+  chat <- new_test_chat(
+    chat_structured = function(...) list(y = "prediction")
   )
 
   metric <- function(pred, expected) {
@@ -396,7 +507,8 @@ test_that("BootstrapFewShot counts metric failures by training-row attempt", {
     dsprrr:::compile_bootstrap(
       teleprompter,
       program,
-      data.frame(x = c("a", "b", "c"), y = c("a", "b", "c"))
+      data.frame(x = c("a", "b", "c"), y = c("a", "b", "c")),
+      .llm = chat
     ),
     "Metric evaluation failed"
   )
@@ -412,12 +524,11 @@ test_that("BootstrapFewShot counts metric failures by training-row attempt", {
 
 test_that("BootstrapFewShot max_errors zero stops after the first attempt", {
   teacher_calls <- 0L
-  testthat::local_mocked_bindings(
-    run_with_settings = function(...) {
+  chat <- new_test_chat(
+    chat_structured = function(...) {
       teacher_calls <<- teacher_calls + 1L
       stop("teacher failed")
-    },
-    .package = "dsprrr"
+    }
   )
 
   program <- module(signature("x -> y"))
@@ -433,7 +544,8 @@ test_that("BootstrapFewShot max_errors zero stops after the first attempt", {
     dsprrr:::compile_bootstrap(
       teleprompter,
       program,
-      data.frame(x = c("a", "b"), y = c("a", "b"))
+      data.frame(x = c("a", "b"), y = c("a", "b")),
+      .llm = chat
     ),
     "Bootstrap attempt failed"
   )

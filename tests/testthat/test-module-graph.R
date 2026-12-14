@@ -386,3 +386,163 @@ test_that("runtime LM propagation can cross or respect graph boundaries", {
   expect_identical(compiled$chat, chat)
   expect_identical(leaf$chat, chat)
 })
+
+test_that("copy_module preserves graph identity and isolates mutable state", {
+  shared <- graph_test_module()
+  shared$chat <- new_test_chat(turns = list("initial"))
+  shared$state$traces <- list(list(
+    payload = list(value = 1),
+    chat = shared$chat
+  ))
+  program <- GraphTestProgram$new(list(
+    left = shared,
+    nested = list(NULL, shared)
+  ))
+  freeze_modules(program, "$/left", recursive = TRUE)
+
+  copied <- dsprrr:::copy_module(program)
+
+  expect_s3_class(copied, "GraphTestProgram")
+  expect_false(identical(copied, program))
+  expect_false(identical(copied$children$left, shared))
+  expect_null(copied$children$nested[[1]])
+  expect_identical(copied$children$left, copied$children$nested[[2]])
+  expect_true(is_module_frozen(copied$children$left))
+
+  copied$children$left$chat$set_turns(list())
+  copied$children$left$state$traces[[1]]$chat$set_turns(list())
+  expect_identical(shared$chat$get_turns(), list("initial"))
+  copied$children$left$state$traces[[1]]$payload$value <- 2
+  expect_identical(shared$state$traces[[1]]$payload$value, 1)
+
+  cyclic <- GraphTestProgram$new()
+  cyclic$children <- list(self = cyclic, null = NULL)
+  copied_cycle <- dsprrr:::copy_module(cyclic)
+  expect_identical(copied_cycle$children$self, copied_cycle)
+  expect_named(copied_cycle$children, c("self", "null"))
+  expect_null(copied_cycle$children$null)
+  expect_error(
+    copy_module(GraphReadOnlyProgram$new(list(shared))),
+    class = "dsprrr_module_graph_copy_error"
+  )
+})
+
+test_that("copy_module retains concrete leaf module subclasses", {
+  calls <- 0L
+  chat <- new_test_chat(chat_structured = function(...) {
+    calls <<- calls + 1L
+    list(answer = "unsupported")
+  })
+  retriever <- function(query, k) stop("retriever unavailable")
+  rag <- rag_module(
+    "question -> answer",
+    retriever = retriever,
+    chat = chat,
+    config = list(fail_on_retrieval_error = TRUE)
+  )
+
+  copied <- dsprrr:::copy_module(rag)
+
+  expect_s3_class(copied, "RAGModule")
+  expect_identical(copied$retriever, retriever)
+  expect_identical(copied$supplied_inputs(), "relevant_context")
+  expect_error(
+    run(copied, question = "outage", .cache = FALSE),
+    "Retriever failed"
+  )
+  expect_identical(calls, 0L)
+})
+
+test_that("copy_module keeps subclasses that inherit PredictModule$deepcopy()", {
+  CustomPredict <- R6::R6Class(
+    "CustomPredict",
+    inherit = dsprrr:::PredictModule,
+    public = list(forward = function(...) "custom prediction")
+  )
+  original <- CustomPredict$new(signature("text -> answer"))
+  copied <- dsprrr:::copy_module(original)
+
+  expect_s3_class(copied, "CustomPredict")
+  expect_identical(copied$forward(), "custom prediction")
+})
+
+test_that("copying a graph isolates mutable fields alongside direct cycles", {
+  Counter <- R6::R6Class("Counter", public = list(n = 0L))
+  CountingProgram <- R6::R6Class(
+    "CountingProgram",
+    inherit = dsprrr:::Module,
+    public = list(
+      child = NULL,
+      counter = NULL,
+      initialize = function() {
+        super$initialize(signature("text -> answer"))
+        self$child <- self
+        self$counter <- Counter$new()
+      },
+      graph_children = function() list(child = self$child),
+      set_graph_children = function(children) {
+        self$child <- children$child
+      }
+    )
+  )
+  program <- CountingProgram$new()
+  for (copy in list(copy_module, gepa_clone_component_program)) {
+    copied <- copy(program)
+    expect_identical(copied$child, copied)
+    copied$counter$n <- 1L
+    expect_identical(program$counter$n, 0L)
+  }
+})
+
+test_that("copying a custom program rewires only its own child storage", {
+  StoredProgram <- R6::R6Class(
+    "StoredProgram",
+    inherit = dsprrr:::Module,
+    public = list(
+      storage = NULL,
+      initialize = function(leaf) {
+        super$initialize(signature("text -> answer"))
+        self$storage <- new.env(parent = emptyenv())
+        self$storage$children <- list(leaf = leaf)
+      },
+      graph_children = function() self$storage$children,
+      set_graph_children = function(children) {
+        self$storage$children <- children
+      }
+    )
+  )
+  leaf <- graph_test_module()
+  program <- StoredProgram$new(leaf)
+  for (copy in list(copy_module, gepa_clone_component_program)) {
+    copied <- copy(program)
+    expect_identical(module_children(program)$leaf, leaf)
+    expect_false(identical(module_children(copied)$leaf, leaf))
+  }
+})
+
+test_that("copied RLM graphs retain their registered runner and private predictors", {
+  skip_if_not_installed("callr")
+  runner <- r_code_runner(persistent = TRUE)
+  withr::defer(runner$shutdown())
+  program <- make_rlm_optimizer_program(runner)
+
+  for (copy in list(copy_module, gepa_clone_component_program)) {
+    copied <- copy(program)
+    expect_true(identical(copied$runner, runner))
+    expect_false(identical(copied$generate_action, program$generate_action))
+    expect_false(identical(copied$extract, program$extract))
+    expect_no_error(program_artifact(
+      copied,
+      registry = list(rlm_runner = runner)
+    ))
+  }
+})
+
+test_that("a copied RAG module keeps the caller's registered store", {
+  store <- new.env(parent = emptyenv())
+  rag <- rag_module("question -> answer", store = store)
+  copied <- copy_module(rag)
+
+  expect_true(identical(copied$store, store))
+  expect_no_error(program_artifact(copied, registry = list(store = store)))
+})

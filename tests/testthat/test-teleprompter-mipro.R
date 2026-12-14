@@ -26,6 +26,46 @@ test_that("MIPROv2 can be created with defaults", {
   expect_true(tp@track_stats)
 })
 
+test_that("MIPROv2 samples repeated candidates once per trial", {
+  local_reset_cache()
+  calls <- new.env(parent = emptyenv())
+  calls$n <- 0L
+  local_cache_openai_backend(calls)
+  chat <- cache_real_chat()
+  temps <- numeric()
+  send <- chat_structured_parts
+  local_mocked_bindings(
+    chat_structured_parts = function(chat, ...) {
+      temps <<- c(temps, chat$get_model_object()@params$temperature)
+      send(chat, ...)
+    },
+    .package = "dsprrr"
+  )
+  program <- module(
+    signature("question -> answer"),
+    config = list(params = list(temperature = 0))
+  )
+  tp <- MIPROv2(
+    metric = metric_exact_match(field = "answer"),
+    auto = NULL,
+    num_candidates = 7L,
+    max_bootstrapped_demos = 0L,
+    max_labeled_demos = 0L,
+    trial_temperature = 0.6
+  )
+  train <- data.frame(question = "Ready?", answer = "ok")
+
+  # Seven trials exceed the six distinct instruction variants.
+  result <- compile(program, tp, train, .llm = chat)
+  expect_equal(calls$n, 7L)
+  expect_equal(temps, rep(0.6, 7L))
+  expect_equal(result$config$params$temperature, 0)
+  expect_equal(program$config$params$temperature, 0)
+  expect_null(chat$get_model_object()@params$temperature)
+  compile(program, tp, train, .llm = chat)
+  expect_equal(calls$n, 7L)
+})
+
 test_that("MIPROv2 validates properties", {
   expect_error(
     MIPROv2(auto = "fast"),

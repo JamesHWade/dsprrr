@@ -26,6 +26,67 @@ wrapper_feedback_batch <- function(batch, module, field, feedback = NULL) {
   batch
 }
 
+wrapper_validate_attempt_temperature <- function(
+  attempt_temperature,
+  total_attempts
+) {
+  if (is.null(attempt_temperature)) {
+    return(NULL)
+  }
+
+  total_attempts <- as.integer(total_attempts)
+  valid_length <- length(attempt_temperature) %in% c(1L, total_attempts)
+  if (
+    !is.numeric(attempt_temperature) ||
+      !is.null(dim(attempt_temperature)) ||
+      !valid_length ||
+      !all(is.finite(attempt_temperature)) ||
+      any(attempt_temperature < 0)
+  ) {
+    cli::cli_abort(
+      c(
+        "{.arg attempt_temperature} must be finite and non-negative",
+        "i" = "Supply one value or a vector of length {total_attempts}."
+      ),
+      class = "dsprrr_attempt_temperature_error"
+    )
+  }
+
+  as.numeric(attempt_temperature)
+}
+
+wrapper_attempt_config <- function(config, temperature, total_attempts) {
+  config <- normalize_module_config(config)
+  config$attempt_temperature <- wrapper_validate_attempt_temperature(
+    temperature %||% config$attempt_temperature,
+    total_attempts
+  )
+  config
+}
+
+wrapper_attempt_temperature_config <- function(module) {
+  config <- module$config
+  config[intersect(names(config), "attempt_temperature")]
+}
+
+wrapper_module_for_attempt <- function(wrapper, attempt) {
+  schedule <- wrapper$config$attempt_temperature
+  if (is.null(schedule)) {
+    return(wrapper$module)
+  }
+
+  temperature <- if (length(schedule) == 1L) {
+    schedule[[1L]]
+  } else {
+    schedule[[attempt]]
+  }
+  copy <- copy_module(wrapper$module)
+  for (node in named_modules(copy, boundaries = "cross")) {
+    node$config$params$temperature <- temperature
+  }
+  copy
+}
+
 wrapper_run_attempts <- function(
   self,
   batch,
@@ -38,6 +99,11 @@ wrapper_run_attempts <- function(
   ...
 ) {
   inputs <- single_row_forward_inputs(batch, self)
+
+  wrapper_validate_attempt_temperature(
+    self$config$attempt_temperature,
+    total_attempts = self$N
+  )
 
   start_time <- Sys.time()
   attempts <- list()
@@ -76,7 +142,8 @@ wrapper_run_attempts <- function(
     # served identical cached responses. compose_* folds in any inherited id.
     result <- tryCatch(
       {
-        self$module$forward(
+        attempt_module <- wrapper_module_for_attempt(self, i)
+        attempt_module$forward(
           current_batch,
           .llm = .llm,
           trace = FALSE,
@@ -289,6 +356,8 @@ BestOfNModule <- R6::R6Class(
     #' @param fail_count Maximum consecutive failures before giving up (default N)
     #' @param config Optional configuration list
     #' @param chat Optional ellmer Chat object
+    #' @param attempt_temperature Optional finite non-negative temperature
+    #'   scalar or one value for each possible attempt
     initialize = function(
       module,
       N = 3L,
@@ -296,7 +365,8 @@ BestOfNModule <- R6::R6Class(
       threshold = 1.0,
       fail_count = NULL,
       config = list(),
-      chat = NULL
+      chat = NULL,
+      attempt_temperature = NULL
     ) {
       # Validate module
       if (!inherits(module, "Module")) {
@@ -305,6 +375,8 @@ BestOfNModule <- R6::R6Class(
           "x" = "You provided: {.cls {class(module)[1]}}"
         ))
       }
+
+      config <- wrapper_attempt_config(config, attempt_temperature, N)
 
       # Use module's signature
       super$initialize(
@@ -423,7 +495,7 @@ BestOfNModule <- R6::R6Class(
           reward_fn = self$reward_fn,
           threshold = self$threshold,
           fail_count = self$fail_count,
-          config = list(),
+          config = wrapper_attempt_temperature_config(self),
           chat = self$chat
         )
       )
@@ -434,7 +506,12 @@ BestOfNModule <- R6::R6Class(
     apply_optimization_params = function(params) {
       # Pass through to wrapped module
       if (!is.null(params$N)) {
-        self$N <- as.integer(params$N)
+        new_N <- as.integer(params$N)
+        wrapper_validate_attempt_temperature(
+          self$config$attempt_temperature,
+          total_attempts = new_N
+        )
+        self$N <- new_N
       }
       if (!is.null(params$threshold)) {
         self$threshold <- params$threshold
@@ -471,6 +548,10 @@ BestOfNModule <- R6::R6Class(
 #'   give up with an error. Defaults to `N`.
 #' @param ... Passed to the wrapper: `chat` (an ellmer Chat, which defaults
 #'   to the wrapped module's chat) or `config`.
+#' @param attempt_temperature Optional finite, non-negative numeric temperature
+#'   for each attempt. A scalar applies to every attempt. A vector must have
+#'   one value for each of the `N` possible attempts. `NULL` leaves the wrapped
+#'   module's temperature unchanged.
 #'
 #' @details
 #' Direct calls to `$forward()` take a named list or a one-row data frame.
@@ -523,7 +604,8 @@ best_of_n <- function(
   reward_fn = NULL,
   threshold = 1.0,
   fail_count = NULL,
-  ...
+  ...,
+  attempt_temperature = NULL
 ) {
   BestOfNModule$new(
     module = module,
@@ -531,7 +613,8 @@ best_of_n <- function(
     reward_fn = reward_fn,
     threshold = threshold,
     fail_count = fail_count,
-    ...
+    ...,
+    attempt_temperature = attempt_temperature
   )
 }
 
@@ -690,6 +773,8 @@ RefineModule <- R6::R6Class(
     #'   If NULL (default), creates a new field called "feedback".
     #' @param config Optional configuration list
     #' @param chat Optional ellmer Chat object
+    #' @param attempt_temperature Optional finite non-negative temperature
+    #'   scalar or one value for each possible attempt
     initialize = function(
       module,
       N = 3L,
@@ -699,7 +784,8 @@ RefineModule <- R6::R6Class(
       feedback_template = NULL,
       feedback_field = "feedback",
       config = list(),
-      chat = NULL
+      chat = NULL,
+      attempt_temperature = NULL
     ) {
       super$initialize(
         module = module,
@@ -707,6 +793,7 @@ RefineModule <- R6::R6Class(
         reward_fn = reward_fn,
         threshold = threshold,
         fail_count = fail_count,
+        attempt_temperature = attempt_temperature,
         config = config,
         chat = chat
       )
@@ -811,7 +898,7 @@ RefineModule <- R6::R6Class(
           fail_count = self$fail_count,
           feedback_template = self$feedback_template,
           feedback_field = self$feedback_field,
-          config = list(),
+          config = wrapper_attempt_temperature_config(self),
           chat = self$chat
         )
       )
@@ -890,6 +977,12 @@ RefineModule <- R6::R6Class(
 #'   default is "Previous attempt scored \{score\}. The answer was:
 #'   \{prediction\}. Please try again with improvements."
 #' @param feedback_field Name of the input that carries the feedback.
+#' @param ... Passed to the wrapper: `chat` (an ellmer Chat, which defaults to
+#'   the wrapped module's chat) or `config`.
+#' @param attempt_temperature Optional finite, non-negative numeric temperature
+#'   for each attempt. A scalar applies to every attempt. A vector must have
+#'   one value for each of the `N` possible attempts. `NULL` leaves the wrapped
+#'   module's temperature unchanged.
 #'
 #' @details
 #' Direct calls to `$forward()` take a named list or a one-row data frame.
@@ -953,7 +1046,8 @@ refine <- function(
   fail_count = NULL,
   feedback_template = NULL,
   feedback_field = "feedback",
-  ...
+  ...,
+  attempt_temperature = NULL
 ) {
   RefineModule$new(
     module = module,
@@ -963,6 +1057,7 @@ refine <- function(
     fail_count = fail_count,
     feedback_template = feedback_template,
     feedback_field = feedback_field,
-    ...
+    ...,
+    attempt_temperature = attempt_temperature
   )
 }

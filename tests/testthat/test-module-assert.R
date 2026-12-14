@@ -94,6 +94,32 @@ test_that("AssertModule returns result when assertions pass", {
   expect_equal(result$metadata[[1]]$n_attempts, 1)
 })
 
+test_that("with_assertions uses isolated per-attempt temperatures", {
+  observed <- local_chat_temperatures()
+  chat <- new_test_chat()
+  mod <- module(
+    signature("question -> answer"),
+    chat = chat,
+    config = list(temperature = 0)
+  )
+  checked <- with_assertions(
+    mod,
+    list(assert_output(~FALSE, "Always fails")),
+    max_retries = 2,
+    on_failure = "warn",
+    attempt_temperature = c(0, 0.3, 0.8)
+  )
+
+  expect_warning(
+    checked$forward(list(question = "test"), .cache = FALSE),
+    "Assertions failed"
+  )
+
+  expect_equal(observed$temperatures, c(0, 0.3, 0.8))
+  expect_identical(mod$config$params$temperature, 0)
+  expect_null(chat$get_model_object()@params$temperature)
+})
+
 test_that("AssertModule retries when assertions fail", {
   # First response fails, second passes
   mock_mod <- create_mock_module(list(

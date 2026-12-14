@@ -144,3 +144,22 @@ as_test_chat <- function(chat) {
   }
   converted
 }
+
+local_chat_temperatures <- function(.env = parent.frame()) {
+  observed <- new.env(parent = emptyenv())
+  observed$temperatures <- numeric()
+  send <- chat_structured_parts
+  testthat::local_mocked_bindings(
+    chat_structured_parts = function(chat, ...) {
+      temperature <- chat$get_model_object()@params$temperature
+      observed$temperatures <- c(
+        observed$temperatures,
+        temperature %||% NA_real_
+      )
+      send(chat, ...)
+    },
+    .package = "dsprrr",
+    .env = .env
+  )
+  observed
+}

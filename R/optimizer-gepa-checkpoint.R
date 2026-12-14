@@ -2619,7 +2619,7 @@ compile_gepa_checkpointed <- function(
   }
   context <- optimizer_checkpoint_begin(
     optimizer_name = "GEPA",
-    optimizer_version = 1L,
+    optimizer_version = 2L,
     program = program,
     data = list(
       trainset = discovery_dataset,
@@ -2785,19 +2785,18 @@ compile_gepa_checkpointed <- function(
           save_checkpoint()
         }
 
+        candidate_unit_id <- paste0(
+          "gepa:generation:",
+          state$generation,
+          ":candidate:",
+          state$candidate_index
+        )
         while (state$active_candidate$completed_metrics < length(metrics)) {
           if (optimizer_budget_stopped(budget)) {
             break
           }
           metric_index <- state$active_candidate$completed_metrics + 1L
-          unit_id <- paste0(
-            "gepa:generation:",
-            state$generation,
-            ":candidate:",
-            state$candidate_index,
-            ":metric:",
-            metric_index
-          )
+          unit_id <- paste0(candidate_unit_id, ":metric:", metric_index)
           if (is.null(state$active_evaluation)) {
             state$active_evaluation <- list(
               role = "metric",
@@ -2812,22 +2811,25 @@ compile_gepa_checkpointed <- function(
             program,
             component_specs
           )
-          evaluated <- gepa_checkpoint_eval_one(
-            program,
-            candidate,
-            validation_dataset,
-            metric = metrics[[metric_index]],
-            .llm = .llm,
-            control = control,
-            budget = budget,
-            stage = paste0("gepa_metric_", metric_index),
-            unit_id = unit_id,
-            active_evaluation = state$active_evaluation,
-            on_progress = function(rows) {
-              state$active_evaluation$rows <<- rows
-              save_checkpoint()
-            },
-            failure_score = failure_score
+          evaluated <- with_rollout_scope(
+            candidate_unit_id,
+            gepa_checkpoint_eval_one(
+              program,
+              candidate,
+              validation_dataset,
+              metric = metrics[[metric_index]],
+              .llm = .llm,
+              control = control,
+              budget = budget,
+              stage = paste0("gepa_metric_", metric_index),
+              unit_id = unit_id,
+              active_evaluation = state$active_evaluation,
+              on_progress = function(rows) {
+                state$active_evaluation$rows <<- rows
+                save_checkpoint()
+              },
+              failure_score = failure_score
+            )
           )
           if (!isTRUE(evaluated$completed)) {
             state$active_evaluation$rows <- evaluated$rows
@@ -2880,13 +2882,7 @@ compile_gepa_checkpointed <- function(
           if (optimizer_budget_stopped(budget)) {
             break
           }
-          unit_id <- paste0(
-            "gepa:generation:",
-            state$generation,
-            ":candidate:",
-            state$candidate_index,
-            ":discovery"
-          )
+          unit_id <- paste0(candidate_unit_id, ":discovery")
           if (is.null(state$active_evaluation)) {
             state$active_evaluation <- list(
               role = "discovery",
@@ -2901,22 +2897,25 @@ compile_gepa_checkpointed <- function(
             program,
             component_specs
           )
-          evaluated <- gepa_checkpoint_eval_one(
-            program,
-            candidate,
-            discovery_dataset,
-            metric = metrics[[1L]],
-            .llm = .llm,
-            control = control,
-            budget = budget,
-            stage = "gepa_discovery_metric",
-            unit_id = unit_id,
-            active_evaluation = state$active_evaluation,
-            on_progress = function(rows) {
-              state$active_evaluation$rows <<- rows
-              save_checkpoint()
-            },
-            failure_score = failure_score
+          evaluated <- with_rollout_scope(
+            candidate_unit_id,
+            gepa_checkpoint_eval_one(
+              program,
+              candidate,
+              discovery_dataset,
+              metric = metrics[[1L]],
+              .llm = .llm,
+              control = control,
+              budget = budget,
+              stage = "gepa_discovery_metric",
+              unit_id = unit_id,
+              active_evaluation = state$active_evaluation,
+              on_progress = function(rows) {
+                state$active_evaluation$rows <<- rows
+                save_checkpoint()
+              },
+              failure_score = failure_score
+            )
           )
           if (!isTRUE(evaluated$completed)) {
             state$active_evaluation$rows <- evaluated$rows

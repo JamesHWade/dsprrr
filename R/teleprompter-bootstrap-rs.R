@@ -26,8 +26,8 @@
 #' Each candidate is scored on `valset`, and the highest mean score wins (ties
 #' go to the earlier candidate). BootstrapFewShot does not currently shuffle
 #' the training rows, so the seeded candidates see the rows in the same order
-#' and differ only when the model's outputs differ. With dsprrr's response
-#' cache on, repeated identical requests return identical outputs.
+#' and differ only when the model's outputs differ. Each bootstrap candidate
+#' has separate response cache entries for its teacher calls.
 #'
 #' The ranked candidates are stored in
 #' `optimization_result(compiled)$extensions$bootstrap_few_shot_with_random_search$candidate_programs`.
@@ -50,7 +50,7 @@
 #'   or `NULL` (the default) to score every candidate.
 #' @param max_bootstrapped_demos,max_labeled_demos,max_rounds,teacher_settings
 #'   Passed to each [BootstrapFewShot()] candidate (defaults `4L`, `16L`, `1L`
-#'   and `NULL`). `teacher_settings` is currently not applied.
+#'   and `NULL`). Teacher settings apply only when generating demonstrations.
 #' @param seed Integer seed, such as `42L`, used to draw the candidates' seeds
 #'   and to sample the `labeled_only` demonstrations. A double such as `42`
 #'   currently makes the `labeled_only` candidate fail with a warning.
@@ -116,7 +116,7 @@ BootstrapFewShotWithRandomSearch <- S7::new_class(
       min = 0L
     ),
     max_rounds = prop_scalar_int("max_rounds", default = 1L, min = 1L),
-    teacher_settings = prop_optional_list("teacher_settings"),
+    teacher_settings = prop_bootstrap_teacher_settings(),
     seed = prop_optional_seed(default = NULL),
     log_dir = prop_optional_log_dir()
   )
