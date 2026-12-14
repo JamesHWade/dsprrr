@@ -430,6 +430,10 @@ bootstrap_pipeline_plan <- function(
     rep(list(list()), length(all_keys)),
     all_keys
   )
+  labeled_rows_by_key <- stats::setNames(
+    rep(0L, length(all_keys)),
+    all_keys
+  )
   final_step <- if (flat_pipeline) n_steps else NA_integer_
   n_labeled <- 0L
   if (teleprompter@max_labeled_demos > 0L) {
@@ -438,9 +442,9 @@ bootstrap_pipeline_plan <- function(
       final_inputs <- get_input_names(final_module$signature)
       if (all(final_inputs %in% names(common$trainset))) {
         n_labeled <- min(teleprompter@max_labeled_demos, nrow(common$trainset))
-        labeled_demos[[as.character(
-          final_step
-        )]] <- bootstrap_format_labeled_demos(
+        final_key <- as.character(final_step)
+        labeled_rows_by_key[[final_key]] <- n_labeled
+        labeled_demos[[final_key]] <- bootstrap_format_labeled_demos(
           common$trainset,
           final_module$signature,
           output_col = common$output_col,
@@ -458,7 +462,7 @@ bootstrap_pipeline_plan <- function(
         )
         if (isTRUE(match_info$matched)) {
           k_lab <- min(teleprompter@max_labeled_demos, nrow(common$trainset))
-          n_labeled <- max(n_labeled, k_lab)
+          labeled_rows_by_key[[key]] <- k_lab
           labeled_demos[[key]] <- bootstrap_format_labeled_demos(
             common$trainset,
             target_mod$signature,
@@ -466,6 +470,11 @@ bootstrap_pipeline_plan <- function(
             n_labeled = k_lab
           )
         }
+      }
+      n_labeled <- if (length(target_keys) > 0L) {
+        min(labeled_rows_by_key[target_keys])
+      } else {
+        0L
       }
     }
   }
@@ -533,6 +542,7 @@ bootstrap_pipeline_plan <- function(
     target_paths = target_paths,
     step_index_by_key = step_index_by_key,
     labeled_demos = labeled_demos,
+    labeled_rows_by_key = labeled_rows_by_key,
     n_labeled = n_labeled,
     bootstrap_indices = bootstrap_indices,
     step_demos = step_demos,
@@ -621,7 +631,17 @@ bootstrap_pipeline_all_steps_full <- function(plan, step_demos) {
   all(vapply(
     keys,
     function(key) {
-      length(step_demos[[key]]) >= plan$teleprompter@max_bootstrapped_demos
+      labeled_cutoff <- if (
+        !is.null(plan$labeled_rows_by_key) &&
+          key %in% names(plan$labeled_rows_by_key)
+      ) {
+        plan$labeled_rows_by_key[[key]]
+      } else {
+        0L
+      }
+      has_eligible_rows <- any(plan$bootstrap_indices > labeled_cutoff)
+      !has_eligible_rows ||
+        length(step_demos[[key]]) >= plan$teleprompter@max_bootstrapped_demos
     },
     logical(1)
   ))
@@ -1081,6 +1101,17 @@ bootstrap_pipeline_execute <- function(plan) {
           if (
             length(demos[[key]]) >= plan$teleprompter@max_bootstrapped_demos
           ) {
+            next
+          }
+          labeled_cutoff <- if (
+            !is.null(plan$labeled_rows_by_key) &&
+              key %in% names(plan$labeled_rows_by_key)
+          ) {
+            plan$labeled_rows_by_key[[key]]
+          } else {
+            0L
+          }
+          if (idx <= labeled_cutoff) {
             next
           }
           rec <- extracted$target_traces[[key]]

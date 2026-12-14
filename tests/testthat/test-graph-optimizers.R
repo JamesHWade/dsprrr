@@ -800,3 +800,58 @@ test_that("BootstrapFewShot harvests traces from the winning attempt of nested B
     "WIN_MID"
   )
 })
+
+test_that("BootstrapFewShot keeps bootstrap rows available for targets without labeled demos", {
+  local_reset_cache()
+
+  m_sent <- module(signature("text -> sentiment"))
+  m_topic <- module(signature("text -> topic"))
+  par_mod <- parallel(sentiment = m_sent, topic = m_topic)
+
+  chat <- make_graph_chat(function(prompt, type, ...) {
+    if ("sentiment" %in% names(type@properties)) {
+      list(sentiment = "positive")
+    } else {
+      list(topic = "R")
+    }
+  })
+
+  # Only sentiment matches trainset columns; topic cannot be directly labeled.
+  # Even though max_labeled_demos >= nrow(train), topic must still bootstrap!
+  train <- data.frame(
+    text = c("Great R pkg", "Love R tools", "Nice R code"),
+    sentiment = c("positive", "positive", "positive"),
+    stringsAsFactors = FALSE
+  )
+  par_metric <- function(pred, expected) {
+    as.numeric(identical(pred$sentiment$sentiment, expected$sentiment))
+  }
+  attr(par_metric, "field") <- "sentiment"
+
+  compiled <- compile(
+    par_mod,
+    BootstrapFewShot(
+      metric = par_metric,
+      max_labeled_demos = 16L,
+      max_bootstrapped_demos = 2L,
+      seed = 42L
+    ),
+    train,
+    .llm = chat
+  )
+
+  # Sentiment got its 3 labeled demos without duplicating those rows as bootstrapped
+  expect_length(compiled$modules$sentiment$demos, 3L)
+  expect_true(all(vapply(
+    compiled$modules$sentiment$demos,
+    function(d) identical(d$source, "labeled"),
+    logical(1)
+  )))
+  # Topic had 0 labeled demos and still received 2 bootstrapped demos!
+  expect_length(compiled$modules$topic$demos, 2L)
+  expect_true(all(vapply(
+    compiled$modules$topic$demos,
+    function(d) identical(d$source, "bootstrapped"),
+    logical(1)
+  )))
+})
