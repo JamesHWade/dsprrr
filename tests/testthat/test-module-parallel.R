@@ -381,8 +381,12 @@ test_that("run_async(parallel()) isolates shared default, scoped, and branch Cha
     err <- NULL
     p |>
       promises::then(
-        onFulfilled = function(x) val <<- x,
-        onRejected = function(e) err <<- e
+        onFulfilled = function(x) {
+          val <<- x
+        },
+        onRejected = function(e) {
+          err <<- e
+        }
       )
     deadline <- Sys.time() + 5
     while (is.null(val) && is.null(err) && Sys.time() < deadline) {

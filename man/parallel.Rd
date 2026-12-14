@@ -72,7 +72,7 @@ downstream synthesis step with \verb{\%>>\%}:
 }
 \examples{
 upper <- module_fn("text -> upper", function(text) list(upper = toupper(text)))
-nchars <- module_fn("text -> n", function(text) list(n = nchar(text)))
+nchars <- module_fn("text -> n: integer", function(text) list(n = nchar(text)))
 
 both <- parallel(upper = upper, length = nchars)
 run(both, text = "hello")
