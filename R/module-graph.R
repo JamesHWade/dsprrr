@@ -1636,6 +1636,63 @@ graph_signature_matches_trainset <- function(
   list(matched = FALSE, output_col = NULL)
 }
 
+#' Wrapper-owned optimization parameter keys for a composite module
+#' @noRd
+graph_wrapper_owned_keys <- function(module) {
+  if (inherits(module, c("BestOfNModule", "RefineModule"))) {
+    c("N", "threshold")
+  } else if (inherits(module, "AssertModule")) {
+    "max_retries"
+  } else if (inherits(module, "MultiChainComparisonModule")) {
+    c("M", "temperature")
+  } else {
+    character()
+  }
+}
+
+#' Compute protected module addresses for optimizer graph traversals
+#' @noRd
+graph_optimizer_protected_ids <- function(
+  program,
+  walk,
+  boundaries = c("respect", "cross"),
+  allow_compiled_root = TRUE
+) {
+  boundaries <- match.arg(boundaries)
+  if (identical(boundaries, "cross")) {
+    return(character())
+  }
+  exempt_root_compiled <- isTRUE(allow_compiled_root) &&
+    is_module_compiled_internal(program) &&
+    !is_module_frozen_internal(program)
+
+  protected_roots <- module_graph_dedupe_modules(lapply(
+    walk$rows[vapply(
+      walk$rows,
+      function(row) {
+        if (exempt_root_compiled) {
+          row$frozen || (row$compiled && !identical(row$path, "$"))
+        } else {
+          row$frozen || row$compiled
+        }
+      },
+      logical(1)
+    )],
+    `[[`,
+    "module"
+  ))
+  unique(unlist(
+    lapply(protected_roots, function(mod) {
+      vapply(
+        module_graph_unique_modules(mod),
+        rlang::obj_address,
+        character(1)
+      )
+    }),
+    use.names = FALSE
+  ))
+}
+
 #' Apply optimization parameters cleanly across a module graph
 #' @noRd
 graph_apply_optimization_params <- function(
@@ -1667,47 +1724,73 @@ graph_apply_optimization_params <- function(
     return(invisible(program))
   }
 
-  wrapper_keys <- if (inherits(program, c("BestOfNModule", "RefineModule"))) {
-    c("N", "threshold")
-  } else if (inherits(program, "AssertModule")) {
-    "max_retries"
-  } else if (inherits(program, "MultiChainComparisonModule")) {
-    c("M", "comparison_template")
-  } else {
-    character()
-  }
+  walk <- module_graph_walk(program, boundaries = "cross", cycles = "record")
+  protected_ids <- graph_optimizer_protected_ids(
+    program,
+    walk,
+    boundaries = boundaries,
+    allow_compiled_root = allow_compiled_root
+  )
+  canonical <- walk$rows[vapply(
+    walk$rows,
+    function(row) {
+      !row$shared && !row$cycle && !(row$id %in% protected_ids)
+    },
+    logical(1)
+  )]
 
-  wrapper_params <- params[intersect(names(params), wrapper_keys)]
-  inner_params <- params[setdiff(names(params), wrapper_keys)]
-
-  if (
-    length(wrapper_params) > 0L &&
-      (identical(boundaries, "cross") || !is_module_frozen_internal(program))
-  ) {
-    program$config <- utils::modifyList(
-      program$config,
-      wrapper_params,
-      keep.null = TRUE
-    )
-    if (is.function(program$apply_optimization_params)) {
-      program$apply_optimization_params(wrapper_params)
+  multichain_paths <- character()
+  for (row in canonical) {
+    owned <- intersect(names(params), graph_wrapper_owned_keys(row$module))
+    if (length(owned) > 0L) {
+      wrapper_params <- params[owned]
+      row$module$config <- utils::modifyList(
+        row$module$config,
+        wrapper_params,
+        keep.null = TRUE
+      )
+      if (is.function(row$module$apply_optimization_params)) {
+        row$module$apply_optimization_params(wrapper_params)
+      }
+      if (
+        inherits(row$module, "MultiChainComparisonModule") &&
+          "temperature" %in% owned
+      ) {
+        multichain_paths <- c(multichain_paths, row$path)
+      }
     }
   }
 
-  if (length(inner_params) > 0L) {
-    targets <- graph_optimizer_parameters(
-      program,
-      boundaries = boundaries,
-      allow_compiled_root = allow_compiled_root
-    )
-    for (target in targets) {
-      target$config <- utils::modifyList(
-        target$config,
-        inner_params,
+  structural_wrapper_keys <- c("N", "threshold", "max_retries", "M")
+  leaf_rows <- canonical[vapply(
+    canonical,
+    function(row) module_graph_is_parameter(row$module),
+    logical(1)
+  )]
+  for (row in leaf_rows) {
+    under_multichain_temp <- length(multichain_paths) > 0L &&
+      any(vapply(
+        multichain_paths,
+        function(mc_path) {
+          prefix <- if (identical(mc_path, "$")) "$/" else paste0(mc_path, "/")
+          startsWith(row$path, prefix)
+        },
+        logical(1)
+      ))
+    drop_keys <- if (under_multichain_temp) {
+      c(structural_wrapper_keys, "temperature")
+    } else {
+      structural_wrapper_keys
+    }
+    leaf_params <- params[setdiff(names(params), drop_keys)]
+    if (length(leaf_params) > 0L) {
+      row$module$config <- utils::modifyList(
+        row$module$config,
+        leaf_params,
         keep.null = TRUE
       )
-      if (is.function(target$apply_optimization_params)) {
-        target$apply_optimization_params(inner_params)
+      if (is.function(row$module$apply_optimization_params)) {
+        row$module$apply_optimization_params(leaf_params)
       }
     }
   }

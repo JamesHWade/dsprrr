@@ -421,7 +421,7 @@ bootstrap_pipeline_plan <- function(
     all_keys <- target_keys
     target_paths <- stats::setNames(target_keys, target_keys)
     step_index_by_key <- stats::setNames(
-      rep(NA_integer_, length(target_keys)),
+      as.integer(step_indices_for_targets),
       target_keys
     )
   }
@@ -1039,7 +1039,7 @@ bootstrap_pipeline_execute <- function(plan) {
 
           if (
             is.null(rec) &&
-              isTRUE(plan$flat_pipeline) &&
+              isTRUE(plan$is_pipeline) &&
               !is.null(trace_entry$step_inputs)
           ) {
             step_i <- plan$step_index_by_key[[key]]

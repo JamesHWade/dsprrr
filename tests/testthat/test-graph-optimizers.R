@@ -855,3 +855,119 @@ test_that("BootstrapFewShot keeps bootstrap rows available for targets without l
     logical(1)
   )))
 })
+
+test_that("optimize_grid applies wrapper params to nested wrappers and keeps MultiChain temperature on wrapper", {
+  local_reset_cache()
+
+  # 1. Nested BestOfN wrappers inside an EnsembleModule
+  m1 <- module(signature("text -> label"))
+  m2 <- module(signature("text -> label"))
+  w1 <- best_of_n(m1, N = 1L, threshold = 0.5)
+  w2 <- best_of_n(m2, N = 1L, threshold = 0.5)
+  ens <- ensemble(list(w1, w2))
+  freeze_modules(ens, "$/modules/1")
+
+  chat <- make_graph_chat(function(prompt, type, ...) list(label = "ok"))
+  df <- data.frame(text = "hi", label = "ok", stringsAsFactors = FALSE)
+
+  optimize_grid(
+    ens,
+    data = df,
+    metric = metric_exact_match(field = "label"),
+    grid = data.frame(
+      N = c(2L, 3L),
+      threshold = c(0.6, 0.9),
+      instructions = c("a", "b"),
+      stringsAsFactors = FALSE
+    ),
+    .llm = chat,
+    control = list(progress = FALSE, evaluation_progress = FALSE)
+  )
+
+  # Frozen nested wrapper w1 stays unchanged; unfrozen nested wrapper w2 updates
+  expect_identical(ens$modules[[1L]]$N, 1L)
+  expect_identical(ens$modules[[2L]]$N, 2L)
+  expect_identical(ens$modules[[2L]]$threshold, 0.6)
+  expect_identical(ens$modules[[2L]]$module$signature@instructions, "a")
+
+  # 2. MultiChainComparisonModule keeps temperature on wrapper
+  mc <- multi_chain_comparison("question -> answer", M = 2L, temperature = 0.7)
+  mc_chat <- make_graph_chat(function(prompt, type, ...) {
+    if ("reasoning" %in% names(type@properties)) {
+      list(reasoning = "step", answer = "4")
+    } else {
+      list(answer = "4")
+    }
+  })
+  mc_df <- data.frame(question = "2+2?", answer = "4", stringsAsFactors = FALSE)
+  optimize_grid(
+    mc,
+    data = mc_df,
+    metric = metric_exact_match(field = "answer"),
+    grid = data.frame(
+      M = c(2L, 3L),
+      temperature = c(0.2, 0.8),
+      stringsAsFactors = FALSE
+    ),
+    .llm = mc_chat,
+    control = list(progress = FALSE, evaluation_progress = FALSE)
+  )
+  expect_identical(mc$M, 2L)
+  expect_identical(mc$temperature, 0.2)
+  expect_identical(mc$config$params$temperature, 0.2)
+  expect_null(mc$inner_module$config$params$temperature)
+})
+
+test_that("BootstrapFewShot captures ReactModule traces inside mixed nested pipelines", {
+  local_reset_cache()
+
+  # Direct ReactModule step followed by a wrapped PredictModule step
+  react_step <- react("question -> draft", tools = list())
+  wrapped_step <- best_of_n(
+    module(signature("draft -> answer")),
+    N = 1L
+  )
+  mixed_pipe <- react_step %>>% wrapped_step
+
+  chat <- new_test_chat(
+    model = "react-mix",
+    chat = function(prompt, ...) {
+      '{"draft":"4"}'
+    },
+    chat_structured = function(prompt, type, ...) {
+      if ("draft" %in% names(type@properties)) {
+        list(draft = "4")
+      } else {
+        list(answer = "4")
+      }
+    }
+  )
+  train <- data.frame(
+    question = c("2+2?", "3+1?"),
+    answer = c("4", "4"),
+    stringsAsFactors = FALSE
+  )
+
+  compiled <- compile(
+    mixed_pipe,
+    BootstrapFewShot(
+      metric = metric_exact_match(field = "answer"),
+      max_labeled_demos = 0L,
+      max_bootstrapped_demos = 2L,
+      seed = 42L
+    ),
+    train,
+    .llm = chat
+  )
+
+  expect_length(compiled$steps[[1L]]@module$demos, 2L)
+  expect_length(compiled$steps[[2L]]@module$module$demos, 2L)
+  expect_identical(
+    compiled$steps[[1L]]@module$demos[[1L]]$output,
+    list(draft = "4")
+  )
+  expect_identical(
+    compiled$steps[[2L]]@module$module$demos[[1L]]$output,
+    list(answer = "4")
+  )
+})
