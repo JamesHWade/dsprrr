@@ -97,18 +97,28 @@ test_that("real ellmer::chat_openai spans parent under dsprrr.module when OTel i
   skip_if_not_installed("otel")
   skip_if_not_installed("otelsdk")
   skip_if_not_installed("callr")
-  skip_if_not_installed("pkgload")
+  skip_if_not_installed("httr2")
+  skip_if_not_installed("jsonlite")
 
   pkg_path <- getNamespaceInfo(asNamespace("dsprrr"), "path")
-  skip_if_not(
-    file.exists(file.path(pkg_path, "DESCRIPTION")),
-    "Requires source package checkout"
-  )
+  is_source_pkg <- file.exists(file.path(pkg_path, "R", "module-base.R"))
+  if (is_source_pkg) {
+    skip_if_not_installed("pkgload")
+  }
+  libpath <- if (is_source_pkg) {
+    .libPaths()
+  } else {
+    unique(c(dirname(pkg_path), .libPaths()))
+  }
 
   result <- callr::r(
-    function(pkg_path) {
+    function(pkg_path, is_source_pkg) {
       otelsdk::with_otel_record({
-        pkgload::load_all(pkg_path, quiet = TRUE)
+        if (is_source_pkg) {
+          pkgload::load_all(pkg_path, quiet = TRUE)
+        } else {
+          library(dsprrr)
+        }
         withr::local_options(
           httr2_mock = function(req) {
             body <- list(
@@ -153,7 +163,8 @@ test_that("real ellmer::chat_openai spans parent under dsprrr.module when OTel i
         )
       })
     },
-    args = list(pkg_path = pkg_path)
+    args = list(pkg_path = pkg_path, is_source_pkg = is_source_pkg),
+    libpath = libpath
   )
 
   mod_spans <- find_otel_spans(result$traces, "^dsprrr\\.module PredictModule$")
