@@ -3,13 +3,17 @@
 `llm_predict()` creates a parsnip model specification whose "dsprrr"
 engine predicts with a dsprrr module, for classification or regression
 on text columns. `temperature` and `top_p` can be marked for tuning with
-`tune()`; see
+`tune()`. See
 [`temperature()`](https://jameshwade.github.io/dsprrr/reference/temperature.md)
 and [`top_p()`](https://jameshwade.github.io/dsprrr/reference/top_p.md).
 Use [`stats::update()`](https://rdrr.io/r/stats/update.html) to change a
-parameter or
+parameter. To compare settings in a workflow, use
 [`tune::tune_grid()`](https://tune.tidymodels.org/reference/tune_grid.html)
-to compare settings in a workflow.
+or
+[`tune::tune_bayes()`](https://tune.tidymodels.org/reference/tune_bayes.html).
+Pass the result of
+[`module_parameters()`](https://jameshwade.github.io/dsprrr/reference/module_parameters.md)
+as `param_info` to use ranges inferred from a module's configuration.
 
 ## Usage
 

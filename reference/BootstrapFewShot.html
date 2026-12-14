@@ -166,9 +166,10 @@ labeled demonstrations (default <code>16L</code>). See Details.</p></dd>
 
 
 <dt id="arg-teacher-settings">teacher_settings<a class="anchor" aria-label="anchor" href="#arg-teacher-settings"></a></dt>
-<dd><p>A list of settings meant for the teacher, such as
-<code>list(temperature = 0.7)</code>. It is currently not applied: the teacher runs
-with the same chat and settings as the program.</p></dd>
+<dd><p>Named list of sampling settings for generating
+demonstrations, such as <code>list(temperature = 0.7)</code>. The default <code>NULL</code>
+keeps the program's settings. Overrides apply to the teacher and its
+pipeline steps. The compiled program keeps its own settings.</p></dd>
 
 
 <dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
@@ -203,7 +204,8 @@ bootstrapped, so with the default <code>max_labeled_demos = 16L</code> a trainin
 16 rows or fewer yields labeled demonstrations only and makes no model
 calls. Set <code>max_labeled_demos = 0L</code> to bootstrap from every row.</p>
 <p>The teacher runs with the <code>.llm</code> passed to <code><a href="compile.html">compile()</a></code>, or with the chat the
-program would otherwise use.</p><div class="section">
+program would otherwise use. The response cache stores each row and
+round separately, so repeated rounds can sample different demonstrations.</p><div class="section">
 <h3 id="joint-pipeline-compilation">Joint pipeline compilation<a class="anchor" aria-label="anchor" href="#joint-pipeline-compilation"></a></h3>
 
 

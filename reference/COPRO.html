@@ -138,9 +138,9 @@ evaluations when <code><a href="compile.html">compile()</a></code> gets no <code
 
 <dt id="arg-prompt-model">prompt_model<a class="anchor" aria-label="anchor" href="#arg-prompt-model"></a></dt>
 <dd><p>Optional ellmer Chat that writes the rewrites. <code>NULL</code>
-(the default) uses the <code>.llm</code> passed to <code><a href="compile.html">compile()</a></code>. COPRO calls its
-<code>$chat()</code> method directly, so its conversation history grows during the
-run.</p></dd>
+(the default) uses the <code>.llm</code> passed to <code><a href="compile.html">compile()</a></code>. Each rewrite request
+uses a fresh, turn-cleared clone, so COPRO does not change the supplied
+Chat's conversation history.</p></dd>
 
 
 <dt id="arg-breadth">breadth<a class="anchor" aria-label="anchor" href="#arg-breadth"></a></dt>
@@ -153,9 +153,10 @@ run.</p></dd>
 
 
 <dt id="arg-init-temperature">init_temperature<a class="anchor" aria-label="anchor" href="#arg-init-temperature"></a></dt>
-<dd><p>Intended sampling temperature for the rewrites
-(default <code>1.4</code>). It is currently not applied: requests use the prompt
-model's own settings.</p></dd>
+<dd><p>Sampling temperature for each rewrite request
+(default <code>1.4</code>). Set it to <code>NULL</code> to leave the prompt Chat's configured
+temperature unchanged, which is useful for reasoning models or providers
+that reject <code>temperature</code>.</p></dd>
 
 
 <dt id="arg-track-stats">track_stats<a class="anchor" aria-label="anchor" href="#arg-track-stats"></a></dt>
@@ -238,6 +239,7 @@ in <code>optimization_result(compiled)$trials</code> and in
 <span class="r-in"><span><span class="va">tp</span> <span class="op">&lt;-</span> <span class="fu">COPRO</span><span class="op">(</span></span></span>
 <span class="r-in"><span>  metric <span class="op">=</span> <span class="fu"><a href="metric_exact_match.html">metric_exact_match</a></span><span class="op">(</span>field <span class="op">=</span> <span class="st">"answer"</span><span class="op">)</span>,</span></span>
 <span class="r-in"><span>  prompt_model <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_openai.html" class="external-link">chat_openai</a></span><span class="op">(</span>model <span class="op">=</span> <span class="st">"gpt-6-luna"</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>  init_temperature <span class="op">=</span> <span class="cn">NULL</span>,</span></span>
 <span class="r-in"><span>  breadth <span class="op">=</span> <span class="fl">4L</span>,</span></span>
 <span class="r-in"><span>  depth <span class="op">=</span> <span class="fl">2L</span></span></span>
 <span class="r-in"><span><span class="op">)</span></span></span>

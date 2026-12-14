@@ -14,7 +14,8 @@ with_assertions(
   max_retries = 3L,
   on_failure = c("error", "warn"),
   feedback_template = NULL,
-  ...
+  ...,
+  attempt_temperature = NULL
 )
 ```
 
@@ -53,6 +54,13 @@ with_assertions(
 
   Passed to the wrapper: `chat` (an ellmer Chat, which defaults to the
   wrapped module's chat) or `config`.
+
+- attempt_temperature:
+
+  Optional finite, non-negative numeric temperature for each attempt. A
+  scalar applies to every attempt. A vector must have one value for each
+  of the `max_retries + 1` possible attempts. `NULL` leaves the wrapped
+  module's temperature unchanged.
 
 ## Value
 

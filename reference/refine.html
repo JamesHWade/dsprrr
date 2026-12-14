@@ -113,7 +113,8 @@ its prediction and the inputs; it says only what the template says.</p>
 <span>  fail_count <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  feedback_template <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  feedback_field <span class="op">=</span> <span class="st">"feedback"</span>,</span>
-<span>  <span class="va">...</span></span>
+<span>  <span class="va">...</span>,</span>
+<span>  attempt_temperature <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -159,8 +160,15 @@ default is "Previous attempt scored {score}. The answer was:
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Passed to the wrapper: <code>chat</code> (an ellmer Chat, which defaults
-to the wrapped module's chat) or <code>config</code>.</p></dd>
+<dd><p>Passed to the wrapper: <code>chat</code> (an ellmer Chat, which defaults to
+the wrapped module's chat) or <code>config</code>.</p></dd>
+
+
+<dt id="arg-attempt-temperature">attempt_temperature<a class="anchor" aria-label="anchor" href="#arg-attempt-temperature"></a></dt>
+<dd><p>Optional finite, non-negative numeric temperature
+for each attempt. A scalar applies to every attempt. A vector must have
+one value for each of the <code>N</code> possible attempts. <code>NULL</code> leaves the wrapped
+module's temperature unchanged.</p></dd>
 
 </dl></div>
     <div class="section level2">

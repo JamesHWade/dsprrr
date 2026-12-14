@@ -18,7 +18,8 @@ refine(
   fail_count = NULL,
   feedback_template = NULL,
   feedback_field = "feedback",
-  ...
+  ...,
+  attempt_temperature = NULL
 )
 ```
 
@@ -66,6 +67,13 @@ refine(
 
   Passed to the wrapper: `chat` (an ellmer Chat, which defaults to the
   wrapped module's chat) or `config`.
+
+- attempt_temperature:
+
+  Optional finite, non-negative numeric temperature for each attempt. A
+  scalar applies to every attempt. A vector must have one value for each
+  of the `N` possible attempts. `NULL` leaves the wrapped module's
+  temperature unchanged.
 
 ## Value
 

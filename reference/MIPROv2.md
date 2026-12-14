@@ -23,7 +23,8 @@ MIPROv2(
   num_threads = 1L,
   seed = 9L,
   track_stats = TRUE,
-  log_dir = NULL
+  log_dir = NULL,
+  trial_temperature = NULL
 )
 ```
 
@@ -60,7 +61,7 @@ MIPROv2(
 
   Passed to the
   [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md)
-  demonstration runs, where it is currently not applied.
+  demonstration runs. These settings do not affect candidate scoring.
 
 - max_bootstrapped_demos, max_labeled_demos:
 
@@ -101,6 +102,13 @@ MIPROv2(
   Directory for a
   [TrialLog](https://jameshwade.github.io/dsprrr/reference/TrialLog.md)
   with one trial per search step, or `NULL` (the default).
+
+- trial_temperature:
+
+  Optional temperature for scoring candidates. The default `NULL`
+  preserves each predictor's settings. The override applies only during
+  search. Each trial has a separate response cache entry, including when
+  a later trial scores the same candidate again.
 
 ## Value
 

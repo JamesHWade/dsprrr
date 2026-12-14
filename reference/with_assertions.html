@@ -111,7 +111,8 @@ Soft assertions (suggestions) only give a warning.</p>
 <span>  max_retries <span class="op">=</span> <span class="fl">3L</span>,</span>
 <span>  on_failure <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"error"</span>, <span class="st">"warn"</span><span class="op">)</span>,</span>
 <span>  feedback_template <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  <span class="va">...</span></span>
+<span>  <span class="va">...</span>,</span>
+<span>  attempt_temperature <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -148,6 +149,13 @@ lists them, and asks for a new response that satisfies all of them.</p></dd>
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>Passed to the wrapper: <code>chat</code> (an ellmer Chat, which defaults to
 the wrapped module's chat) or <code>config</code>.</p></dd>
+
+
+<dt id="arg-attempt-temperature">attempt_temperature<a class="anchor" aria-label="anchor" href="#arg-attempt-temperature"></a></dt>
+<dd><p>Optional finite, non-negative numeric temperature
+for each attempt. A scalar applies to every attempt. A vector must have
+one value for each of the <code>max_retries + 1</code> possible attempts. <code>NULL</code> leaves
+the wrapped module's temperature unchanged.</p></dd>
 
 </dl></div>
     <div class="section level2">

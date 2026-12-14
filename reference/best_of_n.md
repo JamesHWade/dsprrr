@@ -15,7 +15,8 @@ best_of_n(
   reward_fn = NULL,
   threshold = 1,
   fail_count = NULL,
-  ...
+  ...,
+  attempt_temperature = NULL
 )
 ```
 
@@ -57,6 +58,13 @@ best_of_n(
 
   Passed to the wrapper: `chat` (an ellmer Chat, which defaults to the
   wrapped module's chat) or `config`.
+
+- attempt_temperature:
+
+  Optional finite, non-negative numeric temperature for each attempt. A
+  scalar applies to every attempt. A vector must have one value for each
+  of the `N` possible attempts. `NULL` leaves the wrapped module's
+  temperature unchanged.
 
 ## Value
 

@@ -116,7 +116,8 @@ where the name (stochastic introspective mini-batch ascent) comes from.</p>
 <span>  prompt_model <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  seed <span class="op">=</span> <span class="fl">0L</span>,</span>
 <span>  log_dir <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  patience <span class="op">=</span> <span class="fl">3L</span></span>
+<span>  patience <span class="op">=</span> <span class="fl">3L</span>,</span>
+<span>  variability_temperature <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -177,6 +178,12 @@ the run. <code>NULL</code> (the default) uses the fixed rule described in Detail
 <dd><p>Number of consecutive non-improving steps allowed
 before stopping (default <code>3L</code>).</p></dd>
 
+
+<dt id="arg-variability-temperature">variability_temperature<a class="anchor" aria-label="anchor" href="#arg-variability-temperature"></a></dt>
+<dd><p>Optional sampling temperature for the
+repeated mini-batch runs. The default <code>NULL</code> keeps the model's settings.
+Baseline and candidate scoring always use the original settings.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -199,10 +206,10 @@ written out, as in <code>SIMBA rule: question: ..., expected: ...</code>.</p></l
 <li><p>Scores the changed program and keeps it only if the score improves.</p></li>
 </ol><p>The search continues for up to <code>patience</code> consecutive steps that do not
 improve the score, resetting the count after an improvement. With
-<code>patience = 1L</code>, it stops at the first non-improving step. With dsprrr's
-response cache on (the default), the repeated runs in step 1 return the
-same cached output, so difficulty reduces to one minus the mean score. Use
-<code>configure_cache(enable = FALSE)</code> to measure disagreement.</p><div class="section">
+<code>patience = 1L</code>, it stops at the first non-improving step.</p>
+<p>Each mini-batch run has its own cache entry, keyed by step and sample.
+Repeating the same search can reuse those entries. To draw new samples
+across searches, use <code><a href="clear_cache.html">clear_cache()</a></code> first.</p><div class="section">
 <h3 id="differences-from-dspy-s-simba">Differences from DSPy's SIMBA<a class="anchor" aria-label="anchor" href="#differences-from-dspy-s-simba"></a></h3>
 
 

@@ -137,11 +137,11 @@
 
     
     
-<p>dsprrr integrates with tidymodels in three places: scoring module
-predictions with <code>yardstick</code>, building parameter grids for
-<code><a href="../reference/optimize_grid.html">optimize_grid()</a></code> with <code>dials</code>, and wrapping
-zero-shot prediction modules in the <code><a href="../reference/llm_predict.html">llm_predict()</a></code>
-<code>parsnip</code> model specification.</p>
+<p>Use <code>yardstick</code> to score predictions and
+<code>dials</code> to build parameter grids for
+<code><a href="../reference/optimize_grid.html">optimize_grid()</a></code>. For a tidymodels workflow, wrap a
+zero-shot module in the <code><a href="../reference/llm_predict.html">llm_predict()</a></code> model specification
+and use <code>tune_bayes()</code> to search for settings.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/JamesHWade/dsprrr" class="external-link">dsprrr</a></span><span class="op">)</span></span></code></pre></div>
 <div class="section level2">
@@ -312,6 +312,61 @@ the default Chat (set with <code><a href="../reference/get_default_chat.html">se
 <span><span class="co">#&gt;   &lt;fct&gt;</span></span>
 <span><span class="co">#&gt; 1 positive</span></span>
 <span><span class="co">#&gt; 2 negative</span></span></code></pre></div>
+</div>
+<div class="section level2">
+<h2 id="tune-with-bayesian-search">Tune with Bayesian search<a class="anchor" aria-label="anchor" href="#tune-with-bayesian-search"></a>
+</h2>
+<p>Suppose you want to predict a star rating from a review. Mark
+<code>temperature</code> with <code><a href="https://hardhat.tidymodels.org/reference/tune.html" class="external-link">parsnip::tune()</a></code> and pass the
+ranges from <code><a href="../reference/module_parameters.html">module_parameters()</a></code> to
+<code><a href="https://tune.tidymodels.org/reference/tune_bayes.html" class="external-link">tune::tune_bayes()</a></code>. The search starts with three
+temperatures and uses a Gaussian process to propose up to five more
+based on the observed errors.</p>
+<p>Use a default Chat that accepts a temperature setting. Each candidate
+predicts six held-out reviews across two folds, so this small example
+can make 48 prediction requests before any retries. Use a larger,
+representative set of labeled reviews to choose settings for an
+application.</p>
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">reviews</span> <span class="op">&lt;-</span> <span class="fu">tibble</span><span class="fu">::</span><span class="fu"><a href="https://tibble.tidyverse.org/reference/tibble.html" class="external-link">tibble</a></span><span class="op">(</span></span>
+<span>  text <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
+<span>    <span class="st">"Arrived broken."</span>, <span class="st">"Works great."</span>, <span class="st">"It's a chair."</span>,</span>
+<span>    <span class="st">"Wobbles a little."</span>, <span class="st">"Excellent quality."</span>, <span class="st">"A useful chair."</span></span>
+<span>  <span class="op">)</span>,</span>
+<span>  rating <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">5</span>, <span class="fl">3</span>, <span class="fl">2</span>, <span class="fl">5</span>, <span class="fl">4</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">task</span> <span class="op">&lt;-</span> <span class="st">"text -&gt; stars_out_of_five: number"</span></span>
+<span><span class="va">predictor</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/module.html">module</a></span><span class="op">(</span></span>
+<span>  <span class="fu"><a href="../reference/signature.html">signature</a></span><span class="op">(</span><span class="va">task</span><span class="op">)</span>,</span>
+<span>  config <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>params <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>temperature <span class="op">=</span> <span class="fl">0.4</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">spec</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/llm_predict.html">llm_predict</a></span><span class="op">(</span></span>
+<span>  mode <span class="op">=</span> <span class="st">"regression"</span>,</span>
+<span>  signature <span class="op">=</span> <span class="va">task</span>,</span>
+<span>  temperature <span class="op">=</span> <span class="fu">parsnip</span><span class="fu">::</span><span class="fu"><a href="https://hardhat.tidymodels.org/reference/tune.html" class="external-link">tune</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">parsnip</span><span class="fu">::</span><span class="fu"><a href="https://parsnip.tidymodels.org/reference/set_engine.html" class="external-link">set_engine</a></span><span class="op">(</span><span class="st">"dsprrr"</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">workflow</span> <span class="op">&lt;-</span> <span class="fu">workflows</span><span class="fu">::</span><span class="fu"><a href="https://workflows.tidymodels.org/reference/workflow.html" class="external-link">workflow</a></span><span class="op">(</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">workflows</span><span class="fu">::</span><span class="fu"><a href="https://workflows.tidymodels.org/reference/add_model.html" class="external-link">add_model</a></span><span class="op">(</span><span class="va">spec</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">workflows</span><span class="fu">::</span><span class="fu"><a href="https://workflows.tidymodels.org/reference/add_variables.html" class="external-link">add_variables</a></span><span class="op">(</span>outcomes <span class="op">=</span> <span class="va">rating</span>, predictors <span class="op">=</span> <span class="va">text</span><span class="op">)</span></span>
+<span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">204</span><span class="op">)</span></span>
+<span><span class="va">results</span> <span class="op">&lt;-</span> <span class="fu">tune</span><span class="fu">::</span><span class="fu"><a href="https://tune.tidymodels.org/reference/tune_bayes.html" class="external-link">tune_bayes</a></span><span class="op">(</span></span>
+<span>  <span class="va">workflow</span>,</span>
+<span>  resamples <span class="op">=</span> <span class="fu">rsample</span><span class="fu">::</span><span class="fu"><a href="https://rsample.tidymodels.org/reference/vfold_cv.html" class="external-link">vfold_cv</a></span><span class="op">(</span><span class="va">reviews</span>, v <span class="op">=</span> <span class="fl">2</span><span class="op">)</span>,</span>
+<span>  param_info <span class="op">=</span> <span class="fu"><a href="../reference/module_parameters.html">module_parameters</a></span><span class="op">(</span><span class="va">predictor</span>, include <span class="op">=</span> <span class="st">"temperature"</span><span class="op">)</span>,</span>
+<span>  initial <span class="op">=</span> <span class="fl">3</span>,</span>
+<span>  iter <span class="op">=</span> <span class="fl">5</span>,</span>
+<span>  metrics <span class="op">=</span> <span class="fu">yardstick</span><span class="fu">::</span><span class="fu"><a href="https://yardstick.tidymodels.org/reference/metric_set.html" class="external-link">metric_set</a></span><span class="op">(</span><span class="fu">yardstick</span><span class="fu">::</span><span class="va"><a href="https://yardstick.tidymodels.org/reference/rmse.html" class="external-link">rmse</a></span><span class="op">)</span>,</span>
+<span>  control <span class="op">=</span> <span class="fu">tune</span><span class="fu">::</span><span class="fu"><a href="https://tune.tidymodels.org/reference/control_bayes.html" class="external-link">control_bayes</a></span><span class="op">(</span>allow_par <span class="op">=</span> <span class="cn">FALSE</span>, seed <span class="op">=</span> <span class="fl">204</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">best</span> <span class="op">&lt;-</span> <span class="fu">tune</span><span class="fu">::</span><span class="fu"><a href="https://tune.tidymodels.org/reference/show_best.html" class="external-link">select_best</a></span><span class="op">(</span><span class="va">results</span>, metric <span class="op">=</span> <span class="st">"rmse"</span><span class="op">)</span></span>
+<span><span class="va">final_workflow</span> <span class="op">&lt;-</span> <span class="fu">tune</span><span class="fu">::</span><span class="fu"><a href="https://tune.tidymodels.org/reference/finalize_model.html" class="external-link">finalize_workflow</a></span><span class="op">(</span><span class="va">workflow</span>, <span class="va">best</span><span class="op">)</span></span>
+<span><span class="va">final_fit</span> <span class="op">&lt;-</span> <span class="fu">workflows</span><span class="fu">::</span><span class="fu"><a href="https://generics.r-lib.org/reference/fit.html" class="external-link">fit</a></span><span class="op">(</span><span class="va">final_workflow</span>, data <span class="op">=</span> <span class="va">reviews</span><span class="op">)</span></span></code></pre></div>
 <p>For evaluation with graded or repeated samples, see <a href="vitals-recipes.html">Evaluate with vitals</a>.</p>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

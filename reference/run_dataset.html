@@ -187,7 +187,9 @@ records <code>NA</code> for latency when only the wave was measured.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>A row that fails gets <code>NA</code> in <code>result</code> and a warning; with
+    <p>For a <code><a href="module.html">module()</a></code> predictor, every row gets its own copy of the chat,
+including its initial history. A one-row dataset follows the same rule.</p>
+<p>A row that fails gets <code>NA</code> in <code>result</code> and a warning; with
 <code>.return_format = "structured"</code> its error message is in <code>.error</code>. A
 zero-row data frame returns a zero-row tibble with the same columns,
 without calling the model.</p>

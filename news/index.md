@@ -2,6 +2,68 @@
 
 ## dsprrr (development version)
 
+- [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md)
+  samples each minibatch attempt independently with caching enabled. Set
+  `variability_temperature` to change sampling while finding hard
+  examples without changing how candidates are scored
+  ([\#213](https://github.com/JamesHWade/dsprrr/issues/213)).
+
+- [`MIPROv2()`](https://jameshwade.github.io/dsprrr/reference/MIPROv2.md)
+  now samples each trial separately, even when scoring the same
+  candidate again. `trial_temperature` affects only the search
+  ([\#213](https://github.com/JamesHWade/dsprrr/issues/213)).
+
+- [`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md)
+  now applies `init_temperature` to each independent instruction
+  rewrite. Set it to `NULL` to keep the prompt model’s own settings
+  ([\#213](https://github.com/JamesHWade/dsprrr/issues/213)).
+
+- [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md)
+  and its random search and
+  [`MIPROv2()`](https://jameshwade.github.io/dsprrr/reference/MIPROv2.md)
+  callers apply `teacher_settings` while generating demos. Separate
+  rounds can sample different answers without changing the student’s
+  settings ([\#213](https://github.com/JamesHWade/dsprrr/issues/213)).
+
+- [`GEPA()`](https://jameshwade.github.io/dsprrr/reference/GEPA.md)
+  caches responses separately for each candidate in a generation.
+  Metrics on the same candidate can reuse predictions. Set
+  `reflection_temperature` to control rewrites independently of task
+  evaluation ([\#213](https://github.com/JamesHWade/dsprrr/issues/213)).
+
+- Optimizers now preserve shared predictors and custom graph children
+  when copying programs, while keeping chat histories independent
+  ([\#196](https://github.com/JamesHWade/dsprrr/issues/196)).
+
+- [`best_of_n()`](https://jameshwade.github.io/dsprrr/reference/best_of_n.md),
+  [`refine()`](https://jameshwade.github.io/dsprrr/reference/refine.md),
+  and
+  [`with_assertions()`](https://jameshwade.github.io/dsprrr/reference/with_assertions.md)
+  accept an optional `attempt_temperature` for all attempts or a
+  separate value for each one. The wrapped module keeps its original
+  settings ([\#213](https://github.com/JamesHWade/dsprrr/issues/213)).
+
+- Start a new checkpoint for
+  [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md),
+  [`MIPROv2()`](https://jameshwade.github.io/dsprrr/reference/MIPROv2.md),
+  and [`GEPA()`](https://jameshwade.github.io/dsprrr/reference/GEPA.md)
+  after updating. These optimizers reject older checkpoints to avoid
+  mixing scores from different sampling and caching rules
+  ([\#213](https://github.com/JamesHWade/dsprrr/issues/213)).
+
+- The tidymodels vignette shows how to tune
+  [`llm_predict()`](https://jameshwade.github.io/dsprrr/reference/llm_predict.md)
+  with
+  [`tune::tune_bayes()`](https://tune.tidymodels.org/reference/tune_bayes.html)
+  and the ranges from
+  [`module_parameters()`](https://jameshwade.github.io/dsprrr/reference/module_parameters.md)
+  ([\#228](https://github.com/JamesHWade/dsprrr/issues/228)).
+
+- [`run_dataset()`](https://jameshwade.github.io/dsprrr/reference/run_dataset.md)
+  now gives a one-row Predict dataset its own chat, so evaluating a
+  single example leaves the original history intact
+  ([\#213](https://github.com/JamesHWade/dsprrr/issues/213)).
+
 - [`reduce_best_by_metric()`](https://jameshwade.github.io/dsprrr/reference/reduce_best_by_metric.md)
   can select ensemble outputs using each row’s label without passing it
   to members. Majority and weighted voting warn when they drop missing

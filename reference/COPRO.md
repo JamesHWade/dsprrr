@@ -46,8 +46,8 @@ COPRO(
   Optional ellmer Chat that writes the rewrites. `NULL` (the default)
   uses the `.llm` passed to
   [`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md).
-  COPRO calls its `$chat()` method directly, so its conversation history
-  grows during the run.
+  Each rewrite request uses a fresh, turn-cleared clone, so COPRO does
+  not change the supplied Chat's conversation history.
 
 - breadth:
 
@@ -59,8 +59,10 @@ COPRO(
 
 - init_temperature:
 
-  Intended sampling temperature for the rewrites (default `1.4`). It is
-  currently not applied: requests use the prompt model's own settings.
+  Sampling temperature for each rewrite request (default `1.4`). Set it
+  to `NULL` to leave the prompt Chat's configured temperature unchanged,
+  which is useful for reasoning models or providers that reject
+  `temperature`.
 
 - track_stats:
 
@@ -152,6 +154,7 @@ trainset <- data.frame(
 tp <- COPRO(
   metric = metric_exact_match(field = "answer"),
   prompt_model = ellmer::chat_openai(model = "gpt-6-luna"),
+  init_temperature = NULL,
   breadth = 4L,
   depth = 2L
 )

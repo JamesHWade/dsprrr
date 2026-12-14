@@ -1,11 +1,11 @@
 # Use dsprrr with tidymodels
 
-dsprrr integrates with tidymodels in three places: scoring module
-predictions with `yardstick`, building parameter grids for
-[`optimize_grid()`](https://jameshwade.github.io/dsprrr/reference/optimize_grid.md)
-with `dials`, and wrapping zero-shot prediction modules in the
+Use `yardstick` to score predictions and `dials` to build parameter
+grids for
+[`optimize_grid()`](https://jameshwade.github.io/dsprrr/reference/optimize_grid.md).
+For a tidymodels workflow, wrap a zero-shot module in the
 [`llm_predict()`](https://jameshwade.github.io/dsprrr/reference/llm_predict.md)
-`parsnip` model specification.
+model specification and use `tune_bayes()` to search for settings.
 
 ``` r
 
@@ -208,6 +208,67 @@ predict(fitted, new_data = tibble::tibble(text = c("Best purchase ever!", "Total
 #>   <fct>
 #> 1 positive
 #> 2 negative
+```
+
+## Tune with Bayesian search
+
+Suppose you want to predict a star rating from a review. Mark
+`temperature` with
+[`parsnip::tune()`](https://hardhat.tidymodels.org/reference/tune.html)
+and pass the ranges from
+[`module_parameters()`](https://jameshwade.github.io/dsprrr/reference/module_parameters.md)
+to
+[`tune::tune_bayes()`](https://tune.tidymodels.org/reference/tune_bayes.html).
+The search starts with three temperatures and uses a Gaussian process to
+propose up to five more based on the observed errors.
+
+Use a default Chat that accepts a temperature setting. Each candidate
+predicts six held-out reviews across two folds, so this small example
+can make 48 prediction requests before any retries. Use a larger,
+representative set of labeled reviews to choose settings for an
+application.
+
+``` r
+
+reviews <- tibble::tibble(
+  text = c(
+    "Arrived broken.", "Works great.", "It's a chair.",
+    "Wobbles a little.", "Excellent quality.", "A useful chair."
+  ),
+  rating = c(1, 5, 3, 2, 5, 4)
+)
+
+task <- "text -> stars_out_of_five: number"
+predictor <- module(
+  signature(task),
+  config = list(params = list(temperature = 0.4))
+)
+
+spec <- llm_predict(
+  mode = "regression",
+  signature = task,
+  temperature = parsnip::tune()
+) |>
+  parsnip::set_engine("dsprrr")
+
+workflow <- workflows::workflow() |>
+  workflows::add_model(spec) |>
+  workflows::add_variables(outcomes = rating, predictors = text)
+
+set.seed(204)
+results <- tune::tune_bayes(
+  workflow,
+  resamples = rsample::vfold_cv(reviews, v = 2),
+  param_info = module_parameters(predictor, include = "temperature"),
+  initial = 3,
+  iter = 5,
+  metrics = yardstick::metric_set(yardstick::rmse),
+  control = tune::control_bayes(allow_par = FALSE, seed = 204)
+)
+
+best <- tune::select_best(results, metric = "rmse")
+final_workflow <- tune::finalize_workflow(workflow, best)
+final_fit <- workflows::fit(final_workflow, data = reviews)
 ```
 
 For evaluation with graded or repeated samples, see [Evaluate with

@@ -20,7 +20,8 @@ SIMBA(
   prompt_model = NULL,
   seed = 0L,
   log_dir = NULL,
-  patience = 3L
+  patience = 3L,
+  variability_temperature = NULL
 )
 ```
 
@@ -83,6 +84,12 @@ SIMBA(
   Number of consecutive non-improving steps allowed before stopping
   (default `3L`).
 
+- variability_temperature:
+
+  Optional sampling temperature for the repeated mini-batch runs. The
+  default `NULL` keeps the model's settings. Baseline and candidate
+  scoring always use the original settings.
+
 ## Value
 
 A `SIMBA` object to pass to
@@ -117,10 +124,13 @@ The program is first scored on `valset` (or `trainset`). Each of up to
 
 The search continues for up to `patience` consecutive steps that do not
 improve the score, resetting the count after an improvement. With
-`patience = 1L`, it stops at the first non-improving step. With dsprrr's
-response cache on (the default), the repeated runs in step 1 return the
-same cached output, so difficulty reduces to one minus the mean score.
-Use `configure_cache(enable = FALSE)` to measure disagreement.
+`patience = 1L`, it stops at the first non-improving step.
+
+Each mini-batch run has its own cache entry, keyed by step and sample.
+Repeating the same search can reuse those entries. To draw new samples
+across searches, use
+[`clear_cache()`](https://jameshwade.github.io/dsprrr/reference/clear_cache.md)
+first.
 
 ### Differences from DSPy's SIMBA
 

@@ -84,6 +84,7 @@ omni <- Omni(
     ),
     instructions = COPRO(
       metric = metric,
+      init_temperature = NULL,
       breadth = 8L,
       depth = 2L
     ),

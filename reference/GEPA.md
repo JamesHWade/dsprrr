@@ -38,7 +38,8 @@ GEPA(
   log_dir = NULL,
   verbose = TRUE,
   track_stats = TRUE,
-  track_best_outputs = FALSE
+  track_best_outputs = FALSE,
+  reflection_temperature = NULL
 )
 ```
 
@@ -133,6 +134,12 @@ GEPA(
   Whether to retain each validation row's highest-scoring output.
   Requires `track_stats = TRUE`.
 
+- reflection_temperature:
+
+  Optional temperature for the initial rewrites and subsequent
+  reflection calls. The default `NULL` keeps the reflection chat's
+  settings. Task evaluation keeps its own settings.
+
 ## Value
 
 A `GEPA` object to pass to
@@ -164,6 +171,10 @@ probability `mutation_rate`. Reflection sees up to five rows that the
 parent failed on `trainset`. The best candidate over all generations is
 returned; the candidates, their scores and lineage are stored in
 `optimization_result(compiled)$extensions$gepa`.
+
+When response caching is enabled, each candidate in each generation has
+a separate cache entry. Metrics for the same candidate can reuse
+predictions.
 
 ### Differences from DSPy's GEPA
 

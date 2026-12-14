@@ -121,7 +121,8 @@ best combination.</p>
 <span>  num_threads <span class="op">=</span> <span class="fl">1L</span>,</span>
 <span>  seed <span class="op">=</span> <span class="fl">9L</span>,</span>
 <span>  track_stats <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  log_dir <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  log_dir <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  trial_temperature <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -154,7 +155,7 @@ keep <code>task_model</code>.</p></dd>
 
 <dt id="arg-teacher-settings">teacher_settings<a class="anchor" aria-label="anchor" href="#arg-teacher-settings"></a></dt>
 <dd><p>Passed to the <code><a href="BootstrapFewShot.html">BootstrapFewShot()</a></code> demonstration
-runs, where it is currently not applied.</p></dd>
+runs. These settings do not affect candidate scoring.</p></dd>
 
 
 <dt id="arg-max-bootstrapped-demos-max-labeled-demos">max_bootstrapped_demos, max_labeled_demos<a class="anchor" aria-label="anchor" href="#arg-max-bootstrapped-demos-max-labeled-demos"></a></dt>
@@ -192,6 +193,13 @@ double such as <code>42</code> currently makes compilation fail.</p></dd>
 <dt id="arg-log-dir">log_dir<a class="anchor" aria-label="anchor" href="#arg-log-dir"></a></dt>
 <dd><p>Directory for a <a href="TrialLog.html">TrialLog</a> with one trial per search step, or
 <code>NULL</code> (the default).</p></dd>
+
+
+<dt id="arg-trial-temperature">trial_temperature<a class="anchor" aria-label="anchor" href="#arg-trial-temperature"></a></dt>
+<dd><p>Optional temperature for scoring candidates. The
+default <code>NULL</code> preserves each predictor's settings. The override applies
+only during search. Each trial has a separate response cache entry,
+including when a later trial scores the same candidate again.</p></dd>
 
 </dl></div>
     <div class="section level2">

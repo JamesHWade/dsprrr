@@ -146,7 +146,8 @@ appending a fixed instruction suffix when no reflection chat is available.</p>
 <span>  log_dir <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  verbose <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  track_stats <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  track_best_outputs <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  track_best_outputs <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  reflection_temperature <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -243,6 +244,12 @@ optimization result (default <code>TRUE</code>).</p></dd>
 <dd><p>Whether to retain each validation row's
 highest-scoring output. Requires <code>track_stats = TRUE</code>.</p></dd>
 
+
+<dt id="arg-reflection-temperature">reflection_temperature<a class="anchor" aria-label="anchor" href="#arg-reflection-temperature"></a></dt>
+<dd><p>Optional temperature for the initial rewrites
+and subsequent reflection calls. The default <code>NULL</code> keeps the reflection
+chat's settings. Task evaluation keeps its own settings.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -279,6 +286,8 @@ instruction or a Flex source) from one of two parents with probability
 <code>trainset</code>. The best candidate over all generations is returned; the
 candidates, their scores and lineage are stored in
 <code>optimization_result(compiled)$extensions$gepa</code>.</p>
+<p>When response caching is enabled, each candidate in each generation has a
+separate cache entry. Metrics for the same candidate can reuse predictions.</p>
 </div>
 
 <div class="section">

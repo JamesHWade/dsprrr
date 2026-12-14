@@ -95,6 +95,11 @@ metadata records `NA` for latency when only the wave was measured.
 
 ## Details
 
+For a
+[`module()`](https://jameshwade.github.io/dsprrr/reference/module.md)
+predictor, every row gets its own copy of the chat, including its
+initial history. A one-row dataset follows the same rule.
+
 A row that fails gets `NA` in `result` and a warning; with
 `.return_format = "structured"` its error message is in `.error`. A
 zero-row data frame returns a zero-row tibble with the same columns,

@@ -70,9 +70,10 @@ BootstrapFewShot(
 
 - teacher_settings:
 
-  A list of settings meant for the teacher, such as
-  `list(temperature = 0.7)`. It is currently not applied: the teacher
-  runs with the same chat and settings as the program.
+  Named list of sampling settings for generating demonstrations, such as
+  `list(temperature = 0.7)`. The default `NULL` keeps the program's
+  settings. Overrides apply to the teacher and its pipeline steps. The
+  compiled program keeps its own settings.
 
 - seed:
 
@@ -117,7 +118,9 @@ model calls. Set `max_labeled_demos = 0L` to bootstrap from every row.
 
 The teacher runs with the `.llm` passed to
 [`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md),
-or with the chat the program would otherwise use.
+or with the chat the program would otherwise use. The response cache
+stores each row and round separately, so repeated rounds can sample
+different demonstrations.
 
 ### Joint pipeline compilation
 

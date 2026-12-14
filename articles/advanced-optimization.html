@@ -471,12 +471,17 @@ showing it up to three failed rows. Each version is scored on
 <code>valset</code>, and the best one replaces the current instructions
 if it scores higher. After each round that improves the score, up to 20
 training rows are checked again for failures.</p>
+<p>Each rewrite starts with a fresh chat. COPRO sets its temperature to
+<code>1.4</code> by default. The examples use
+<code>init_temperature = NULL</code> to keep the reasoning model’s own
+settings.</p>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">rewritten</span> <span class="op">&lt;-</span> <span class="va">triage</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="../reference/compile.html">compile</a></span><span class="op">(</span></span>
 <span>    <span class="fu"><a href="../reference/COPRO.html">COPRO</a></span><span class="op">(</span></span>
 <span>      metric <span class="op">=</span> <span class="va">metric</span>,</span>
 <span>      prompt_model <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_openai.html" class="external-link">chat_openai</a></span><span class="op">(</span>model <span class="op">=</span> <span class="st">"gpt-6-luna"</span><span class="op">)</span>,</span>
+<span>      init_temperature <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>      breadth <span class="op">=</span> <span class="fl">5L</span>,</span>
 <span>      depth <span class="op">=</span> <span class="fl">2L</span></span>
 <span>    <span class="op">)</span>,</span>
@@ -497,10 +502,13 @@ instructions plus versions that append a short summary of the input and
 output fields and one of five fixed tips, such as “Be concise and
 accurate.” No model writes new instructions.</p>
 <p>Each trial scores one combination. An upper-confidence-bound (UCB1)
-bandit picks it: untried combinations first, then those with a high mean
-score or few trials. Most trials score a small random batch of training
-rows; every few trials, a full pass over <code>valset</code> checks the
-current pick, and the best fully scored combination wins.</p>
+bandit favors combinations with high mean scores or few trials. Most
+trials score a small random batch of training rows. A scheduled full
+pass over <code>valset</code> prioritizes the strongest combination
+still missing a full score. The best fully scored combination wins.</p>
+<p>Each trial has its own response cache entries. Set
+<code>trial_temperature</code> to change sampling during the search
+while leaving the final program’s settings intact.</p>
 <div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">mipro</span> <span class="op">&lt;-</span> <span class="va">triage</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="../reference/compile.html">compile</a></span><span class="op">(</span></span>
@@ -577,8 +585,13 @@ hardest rows, up to <code>max_demos</code>, become labeled demos, and
 <code>prompt_model</code> writes a short rule from them that is appended
 to the instructions. Without <code>prompt_model</code>, the appended
 rule just quotes the hardest row. A step is kept only if it raises the
-score on <code>valset</code>, and the first step that does not ends the
-search.</p>
+score on <code>valset</code>. By default, three consecutive steps
+without improvement end the search. Set <code>patience</code> to change
+that limit.</p>
+<p>Repeated runs within a step have separate cache entries, so SIMBA can
+measure disagreement with caching enabled. Use
+<code>variability_temperature</code> to change sampling for these runs
+without changing the validation score’s sampling settings.</p>
 <div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">hardened</span> <span class="op">&lt;-</span> <span class="va">triage</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="../reference/compile.html">compile</a></span><span class="op">(</span></span>
@@ -673,7 +686,12 @@ the optimizers and give their order as a strategy:</p>
 <span>      metric <span class="op">=</span> <span class="va">metric</span>,</span>
 <span>      optimizers <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
 <span>        demos <span class="op">=</span> <span class="fu"><a href="../reference/BootstrapFewShot.html">BootstrapFewShot</a></span><span class="op">(</span>metric <span class="op">=</span> <span class="va">metric</span>, max_labeled_demos <span class="op">=</span> <span class="fl">2L</span><span class="op">)</span>,</span>
-<span>        wording <span class="op">=</span> <span class="fu"><a href="../reference/COPRO.html">COPRO</a></span><span class="op">(</span>metric <span class="op">=</span> <span class="va">metric</span>, breadth <span class="op">=</span> <span class="fl">4L</span>, depth <span class="op">=</span> <span class="fl">1L</span><span class="op">)</span></span>
+<span>        wording <span class="op">=</span> <span class="fu"><a href="../reference/COPRO.html">COPRO</a></span><span class="op">(</span></span>
+<span>          metric <span class="op">=</span> <span class="va">metric</span>,</span>
+<span>          init_temperature <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>          breadth <span class="op">=</span> <span class="fl">4L</span>,</span>
+<span>          depth <span class="op">=</span> <span class="fl">1L</span></span>
+<span>        <span class="op">)</span></span>
 <span>      <span class="op">)</span>,</span>
 <span>      default_strategy <span class="op">=</span> <span class="st">"demos -&gt; wording"</span></span>
 <span>    <span class="op">)</span>,</span>
@@ -757,7 +775,7 @@ stops and returns the best module found so far with status
 <div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">capped</span> <span class="op">&lt;-</span> <span class="va">triage</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="../reference/compile.html">compile</a></span><span class="op">(</span></span>
-<span>    <span class="fu"><a href="../reference/COPRO.html">COPRO</a></span><span class="op">(</span>metric <span class="op">=</span> <span class="va">metric</span>, breadth <span class="op">=</span> <span class="fl">5L</span>, depth <span class="op">=</span> <span class="fl">3L</span><span class="op">)</span>,</span>
+<span>    <span class="fu"><a href="../reference/COPRO.html">COPRO</a></span><span class="op">(</span>metric <span class="op">=</span> <span class="va">metric</span>, init_temperature <span class="op">=</span> <span class="cn">NULL</span>, breadth <span class="op">=</span> <span class="fl">5L</span>, depth <span class="op">=</span> <span class="fl">3L</span><span class="op">)</span>,</span>
 <span>    <span class="va">trainset</span>,</span>
 <span>    valset <span class="op">=</span> <span class="va">valset</span>,</span>
 <span>    .llm <span class="op">=</span> <span class="va">llm</span>,</span>

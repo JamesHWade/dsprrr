@@ -73,8 +73,8 @@ BootstrapFewShotWithRandomSearch(
 
   Passed to each
   [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md)
-  candidate (defaults `4L`, `16L`, `1L` and `NULL`). `teacher_settings`
-  is currently not applied.
+  candidate (defaults `4L`, `16L`, `1L` and `NULL`). Teacher settings
+  apply only when generating demonstrations.
 
 - seed:
 
@@ -114,9 +114,9 @@ A `BootstrapFewShotWithRandomSearch` object to pass to
 Each candidate is scored on `valset`, and the highest mean score wins
 (ties go to the earlier candidate). BootstrapFewShot does not currently
 shuffle the training rows, so the seeded candidates see the rows in the
-same order and differ only when the model's outputs differ. With
-dsprrr's response cache on, repeated identical requests return identical
-outputs.
+same order and differ only when the model's outputs differ. Each
+bootstrap candidate has separate response cache entries for its teacher
+calls.
 
 The ranked candidates are stored in
 `optimization_result(compiled)$extensions$bootstrap_few_shot_with_random_search$candidate_programs`.

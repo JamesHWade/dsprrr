@@ -248,6 +248,10 @@ version is scored on `valset`, and the best one replaces the current
 instructions if it scores higher. After each round that improves the
 score, up to 20 training rows are checked again for failures.
 
+Each rewrite starts with a fresh chat. COPRO sets its temperature to
+`1.4` by default. The examples use `init_temperature = NULL` to keep the
+reasoning model’s own settings.
+
 ``` r
 
 rewritten <- triage |>
@@ -255,6 +259,7 @@ rewritten <- triage |>
     COPRO(
       metric = metric,
       prompt_model = ellmer::chat_openai(model = "gpt-6-luna"),
+      init_temperature = NULL,
       breadth = 5L,
       depth = 2L
     ),
@@ -276,10 +281,14 @@ one of five fixed tips, such as “Be concise and accurate.” No model
 writes new instructions.
 
 Each trial scores one combination. An upper-confidence-bound (UCB1)
-bandit picks it: untried combinations first, then those with a high mean
-score or few trials. Most trials score a small random batch of training
-rows; every few trials, a full pass over `valset` checks the current
-pick, and the best fully scored combination wins.
+bandit favors combinations with high mean scores or few trials. Most
+trials score a small random batch of training rows. A scheduled full
+pass over `valset` prioritizes the strongest combination still missing a
+full score. The best fully scored combination wins.
+
+Each trial has its own response cache entries. Set `trial_temperature`
+to change sampling during the search while leaving the final program’s
+settings intact.
 
 ``` r
 
@@ -319,8 +328,14 @@ the rows by difficulty: a low mean score, or answers that differ between
 runs. The hardest rows, up to `max_demos`, become labeled demos, and
 `prompt_model` writes a short rule from them that is appended to the
 instructions. Without `prompt_model`, the appended rule just quotes the
-hardest row. A step is kept only if it raises the score on `valset`, and
-the first step that does not ends the search.
+hardest row. A step is kept only if it raises the score on `valset`. By
+default, three consecutive steps without improvement end the search. Set
+`patience` to change that limit.
+
+Repeated runs within a step have separate cache entries, so SIMBA can
+measure disagreement with caching enabled. Use `variability_temperature`
+to change sampling for these runs without changing the validation
+score’s sampling settings.
 
 ``` r
 
@@ -426,7 +441,12 @@ combined <- triage |>
       metric = metric,
       optimizers = list(
         demos = BootstrapFewShot(metric = metric, max_labeled_demos = 2L),
-        wording = COPRO(metric = metric, breadth = 4L, depth = 1L)
+        wording = COPRO(
+          metric = metric,
+          init_temperature = NULL,
+          breadth = 4L,
+          depth = 1L
+        )
       ),
       default_strategy = "demos -> wording"
     ),
@@ -523,7 +543,7 @@ stops and returns the best module found so far with status `"partial"`:
 
 capped <- triage |>
   compile(
-    COPRO(metric = metric, breadth = 5L, depth = 3L),
+    COPRO(metric = metric, init_temperature = NULL, breadth = 5L, depth = 3L),
     trainset,
     valset = valset,
     .llm = llm,

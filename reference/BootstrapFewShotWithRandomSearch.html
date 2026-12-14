@@ -160,7 +160,7 @@ or <code>NULL</code> (the default) to score every candidate.</p></dd>
 
 <dt id="arg-max-bootstrapped-demos-max-labeled-demos-max-rounds-teacher-settings">max_bootstrapped_demos, max_labeled_demos, max_rounds, teacher_settings<a class="anchor" aria-label="anchor" href="#arg-max-bootstrapped-demos-max-labeled-demos-max-rounds-teacher-settings"></a></dt>
 <dd><p>Passed to each <code><a href="BootstrapFewShot.html">BootstrapFewShot()</a></code> candidate (defaults <code>4L</code>, <code>16L</code>, <code>1L</code>
-and <code>NULL</code>). <code>teacher_settings</code> is currently not applied.</p></dd>
+and <code>NULL</code>). Teacher settings apply only when generating demonstrations.</p></dd>
 
 
 <dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
@@ -188,8 +188,8 @@ random seed.</p></li>
 </ol><p>Each candidate is scored on <code>valset</code>, and the highest mean score wins (ties
 go to the earlier candidate). BootstrapFewShot does not currently shuffle
 the training rows, so the seeded candidates see the rows in the same order
-and differ only when the model's outputs differ. With dsprrr's response
-cache on, repeated identical requests return identical outputs.</p>
+and differ only when the model's outputs differ. Each bootstrap candidate
+has separate response cache entries for its teacher calls.</p>
 <p>The ranked candidates are stored in
 <code>optimization_result(compiled)$extensions$bootstrap_few_shot_with_random_search$candidate_programs</code>.
 Programs containing Flex or RLM modules are rejected.</p>
