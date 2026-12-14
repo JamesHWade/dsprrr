@@ -1049,10 +1049,16 @@ Module <- R6::R6Class(
       # The graph copier wires Module edges after registering this node.
       # Recursing here would duplicate aliases or follow a cycle forever.
       if (
-        inherits(value, "Module") &&
-          identical(self, .dsprrr_env$graph_copy_source)
+        is.environment(value) && identical(self, .dsprrr_env$graph_copy_source)
       ) {
-        return(value)
+        if (inherits(value, "Module")) {
+          return(value)
+        }
+        # A custom setter may store its children in a mutable environment.
+        # Give it its own bindings before it installs the copied edges.
+        if (!is.object(value) && !nzchar(environmentName(value))) {
+          return(rlang::env_clone(value))
+        }
       }
       is_r6_object <- is.environment(value) &&
         !is.null(get0(".__enclos_env__", value, inherits = FALSE))

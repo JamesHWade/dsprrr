@@ -493,3 +493,29 @@ test_that("copying a graph isolates mutable fields alongside direct cycles", {
     expect_identical(program$counter$n, 0L)
   }
 })
+
+test_that("copying a custom program rewires only its own child storage", {
+  StoredProgram <- R6::R6Class(
+    "StoredProgram",
+    inherit = dsprrr:::Module,
+    public = list(
+      storage = NULL,
+      initialize = function(leaf) {
+        super$initialize(signature("text -> answer"))
+        self$storage <- new.env(parent = emptyenv())
+        self$storage$children <- list(leaf = leaf)
+      },
+      graph_children = function() self$storage$children,
+      set_graph_children = function(children) {
+        self$storage$children <- children
+      }
+    )
+  )
+  leaf <- graph_test_module()
+  program <- StoredProgram$new(leaf)
+  for (copy in list(copy_module, gepa_clone_component_program)) {
+    copied <- copy(program)
+    expect_identical(module_children(program)$leaf, leaf)
+    expect_false(identical(module_children(copied)$leaf, leaf))
+  }
+})
