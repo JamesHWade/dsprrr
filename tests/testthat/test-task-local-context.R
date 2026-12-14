@@ -362,11 +362,131 @@ test_that("dsprrr_sitrep reports scoped LM accurately", {
   clear_default_chat()
   mock_llm <- new_test_chat(model = "scoped-sitrep")
 
+  status <- NULL
   output <- capture.output(
-    status <- with_lm(mock_llm, dsprrr_sitrep()),
+    {
+      status <- with_lm(mock_llm, dsprrr_sitrep())
+    },
     type = "message"
   )
   expect_true(status$has_default_chat)
   expect_identical(status$model, "scoped-sitrep")
   expect_match(paste(output, collapse = "\n"), "with_lm")
+})
+
+test_that("ReAct run_async propagates captured local_lm and prompt history into tools", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  local_reset_cache()
+  clear_prompt_history()
+  on.exit(clear_prompt_history(), add = TRUE)
+
+  req_count <- 0L
+  withr::local_options(
+    httr2_mock = function(req) {
+      req_count <<- req_count + 1L
+      output <- if (req_count == 1L) {
+        list(list(
+          id = "fc_1",
+          type = "function_call",
+          status = "completed",
+          call_id = "call_1",
+          name = "inspect_scope",
+          arguments = "{}"
+        ))
+      } else if (req_count == 2L) {
+        list(list(
+          id = "msg_1",
+          type = "message",
+          status = "completed",
+          role = "assistant",
+          content = list(list(
+            type = "output_text",
+            annotations = list(),
+            logprobs = list(),
+            text = "Done"
+          ))
+        ))
+      } else {
+        list(list(
+          id = "msg_2",
+          type = "message",
+          status = "completed",
+          role = "assistant",
+          content = list(list(
+            type = "output_text",
+            annotations = list(),
+            logprobs = list(),
+            text = '{"answer":"42"}'
+          ))
+        ))
+      }
+      body <- list(
+        id = paste0("resp_", req_count),
+        object = "response",
+        created_at = 1L,
+        status = "completed",
+        model = "react-scoped-model",
+        output = output,
+        usage = list(
+          input_tokens = 5L,
+          input_tokens_details = list(cached_tokens = 0L),
+          output_tokens = 2L,
+          output_tokens_details = list(reasoning_tokens = 0L),
+          total_tokens = 7L
+        )
+      )
+      httr2::response(
+        headers = list(`content-type` = "application/json"),
+        body = charToRaw(jsonlite::toJSON(body, auto_unbox = TRUE))
+      )
+    }
+  )
+
+  observed <- new.env(parent = emptyenv())
+  nested_mod <- module(signature("x -> y"))
+  nested_chat <- new_test_chat(
+    model = "nested-tool-model",
+    chat_structured = function(...) list(y = "nested-ok")
+  )
+  scope_tool <- ellmer::tool(
+    function() {
+      observed$tool_scoped_lm <- dsprrr:::get_scoped_lm()$get_model()
+      run(nested_mod, x = "hi", .llm = nested_chat, .cache = FALSE)
+      "ok"
+    },
+    name = "inspect_scope",
+    description = "Check active task-local context during tool execution",
+    arguments = list()
+  )
+
+  react_chat <- ellmer::chat_openai(
+    model = "react-scoped-model",
+    credentials = function() "test-key"
+  )
+  agent <- react("question -> answer", tools = list(scope_tool))
+
+  captured_store <- NULL
+  launch <- function() {
+    local_lm(react_chat)
+    local_prompt_history()
+    captured_store <<- dsprrr:::active_prompt_history_store()
+    run_async(agent, question = "check scope")
+  }
+
+  p <- launch()
+  expect_null(dsprrr:::get_scoped_lm())
+
+  resolved <- NULL
+  p |>
+    promises::then(function(val) {
+      resolved <<- val
+    })
+  settle_promises()
+
+  expect_identical(resolved$answer, "42")
+  expect_identical(observed$tool_scoped_lm, "react-scoped-model")
+  # Both the nested tool run and the ReAct completion landed in captured_store
+  expect_equal(length(captured_store$prompt_history), 2L)
+  expect_equal(nrow(suppressMessages(inspect_history())), 0L)
 })

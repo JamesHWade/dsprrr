@@ -439,15 +439,6 @@ capture_async_trace_context <- function(module, value, supplied) {
 }
 
 
-with_async_trace_context <- function(fields, code) {
-  ctx <- list(
-    trace_context = fields$trace_context,
-    trace_program_artifact_id = fields$program_artifact_id
-  )
-  with_dsprrr_context_sync(ctx, code())
-}
-
-
 async_chat_reservations <- function() {
   reservations <- .dsprrr_env$async_chat_reservations
   if (is.null(reservations)) {
