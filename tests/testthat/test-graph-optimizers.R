@@ -971,3 +971,52 @@ test_that("BootstrapFewShot captures ReactModule traces inside mixed nested pipe
     list(answer = "4")
   )
 })
+
+test_that("BootstrapFewShot harvests the selected AssertModule attempt on warn fallback", {
+  local_reset_cache()
+
+  # Attempt 1 fails 1 hard assertion ("must contain EX"), attempt 2 fails BOTH
+  # hard assertions. AssertModule(on_failure = "warn") selects attempt 1 ("4"),
+  # so BootstrapFewShot must harvest attempt 1 rather than attempt 2 ("bad").
+  base_mod <- module(signature("question -> answer"))
+  asserted <- with_assertions(
+    base_mod,
+    assertions = assertion_set(
+      assert_contains("EX", field = "answer"),
+      assert_contains("4", field = "answer")
+    ),
+    max_retries = 1L,
+    on_failure = "warn"
+  )
+
+  attempt_calls <- 0L
+  chat <- make_graph_chat(function(prompt, type, ...) {
+    attempt_calls <<- attempt_calls + 1L
+    if (attempt_calls %% 2L == 1L) {
+      list(answer = "4")
+    } else {
+      list(answer = "bad")
+    }
+  })
+
+  train <- data.frame(
+    question = "2+2?",
+    answer = "4",
+    stringsAsFactors = FALSE
+  )
+
+  compiled <- suppressWarnings(compile(
+    asserted,
+    BootstrapFewShot(
+      metric = metric_exact_match(field = "answer"),
+      max_labeled_demos = 0L,
+      max_bootstrapped_demos = 1L,
+      seed = 42L
+    ),
+    train,
+    .llm = chat
+  ))
+
+  expect_length(compiled$module$demos, 1L)
+  expect_identical(compiled$module$demos[[1L]]$output, list(answer = "4"))
+})
