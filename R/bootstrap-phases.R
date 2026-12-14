@@ -968,6 +968,7 @@ bootstrap_pipeline_execute <- function(plan) {
         list(collector = active_collector)
       },
       run_teacher = function(teacher, example_inputs) {
+        on.exit(clear_predictor_trace_collector(active_collector), add = TRUE)
         with_dsprrr_context_sync(
           list(bootstrap_trace_collector = active_collector),
           teacher$forward(

@@ -620,3 +620,100 @@ test_that("KNNFewShot dynamically labels compatible composites, respects freeze_
   )
   expect_identical(vec_calls, 0L)
 })
+
+test_that("recompiling a compiled composite preserves independently compiled child boundaries", {
+  local_reset_cache()
+
+  s1 <- module(signature("question -> draft", instructions = "locked-step1"))
+  s1_compiled <- compile(
+    s1,
+    LabeledFewShot(k = 1L, sample = FALSE),
+    data.frame(question = "q0", draft = "d0", stringsAsFactors = FALSE)
+  )
+  s2 <- module(signature("draft -> answer", instructions = "init-step2"))
+  pipe <- s1_compiled %>>% s2
+
+  # Mark the composite root itself as compiled (as after a prior compile stage)
+  pipe$config$compiled <- TRUE
+
+  task_chat <- make_graph_chat(function(prompt, type, ...) {
+    if ("draft" %in% names(type@properties)) {
+      list(draft = "d0")
+    } else if (grepl("IMPROVED_S2", prompt, fixed = TRUE)) {
+      list(answer = "4")
+    } else {
+      list(answer = "wrong")
+    }
+  })
+  prompt_chat <- new_test_chat(
+    chat = function(...) "IMPROVED_S2: output exact answer"
+  )
+  train <- data.frame(
+    question = c("2+2?", "3+1?"),
+    answer = c("4", "4"),
+    stringsAsFactors = FALSE
+  )
+
+  recompiled <- suppressWarnings(compile(
+    pipe,
+    COPRO(
+      metric = metric_exact_match(field = "answer"),
+      breadth = 1L,
+      depth = 1L,
+      prompt_model = prompt_chat,
+      seed = 1L
+    ),
+    train,
+    .llm = task_chat
+  ))
+
+  # Independently compiled child s1 stays protected; unfrozen/uncompiled s2 improves
+  expect_identical(
+    recompiled$steps[[1L]]@module$signature@instructions,
+    "locked-step1"
+  )
+  expect_match(
+    recompiled$steps[[2L]]@module$signature@instructions,
+    "IMPROVED_S2",
+    fixed = TRUE
+  )
+  expect_identical(
+    optimization_result(recompiled)$extensions$copro$target_paths,
+    "$/steps/2"
+  )
+})
+
+test_that("BootstrapFewShot captures predictor traces across attempt_temperature wrapper copies", {
+  local_reset_cache()
+
+  m <- module(signature("question -> answer"))
+  wrapped <- best_of_n(
+    m,
+    N = 2L,
+    reward_fn = function(pred, inputs) as.numeric(identical(pred$answer, "4")),
+    attempt_temperature = c(0.1, 0.7)
+  )
+  chat <- make_graph_chat(function(prompt, type, ...) list(answer = "4"))
+  train <- data.frame(
+    question = c("2+2?", "3+1?", "4+0?"),
+    answer = c("4", "4", "4"),
+    stringsAsFactors = FALSE
+  )
+
+  compiled <- compile(
+    wrapped,
+    BootstrapFewShot(
+      metric = metric_exact_match(field = "answer"),
+      max_labeled_demos = 0L,
+      max_bootstrapped_demos = 2L,
+      seed = 42L
+    ),
+    train,
+    .llm = chat
+  )
+
+  expect_length(compiled$module$demos, 2L)
+  expect_identical(compiled$module$demos[[1L]]$output, list(answer = "4"))
+  expect_null(compiled$module$config$.bootstrap_trace_tag)
+  expect_null(wrapped$module$config$.bootstrap_trace_tag)
+})

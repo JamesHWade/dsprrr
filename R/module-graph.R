@@ -1491,13 +1491,21 @@ graph_optimizer_parameters <- function(
       boundaries = "cross",
       cycles = "record"
     )
-    frozen_roots <- module_graph_dedupe_modules(lapply(
-      walk$rows[vapply(walk$rows, `[[`, logical(1), "frozen")],
+    # Exempt only the root's own compiled flag while retaining protection for
+    # frozen nodes, independently compiled descendants, and their shared aliases.
+    protected_roots <- module_graph_dedupe_modules(lapply(
+      walk$rows[vapply(
+        walk$rows,
+        function(row) {
+          row$frozen || (row$compiled && !identical(row$path, "$"))
+        },
+        logical(1)
+      )],
       `[[`,
       "module"
     ))
-    frozen_ids <- unique(unlist(
-      lapply(frozen_roots, function(mod) {
+    protected_ids <- unique(unlist(
+      lapply(protected_roots, function(mod) {
         vapply(
           module_graph_unique_modules(mod),
           rlang::obj_address,
@@ -1511,7 +1519,7 @@ graph_optimizer_parameters <- function(
       function(row) {
         !row$shared &&
           !row$cycle &&
-          !(row$id %in% frozen_ids) &&
+          !(row$id %in% protected_ids) &&
           module_graph_is_parameter(row$module)
       },
       logical(1)
@@ -1714,22 +1722,63 @@ new_predictor_trace_collector <- function(target_modules) {
   collector <- new.env(parent = emptyenv())
   collector$targets <- new.env(parent = emptyenv(), hash = TRUE)
   collector$records <- new.env(parent = emptyenv(), hash = TRUE)
+  collector$modules <- target_modules
+  collector$token <- paste0(
+    rlang::obj_address(collector),
+    ":",
+    next_lifecycle_id("trace")
+  )
   for (path in names(target_modules)) {
-    addr <- rlang::obj_address(target_modules[[path]])
+    mod <- target_modules[[path]]
+    addr <- rlang::obj_address(mod)
     assign(addr, path, envir = collector$targets)
     assign(path, list(), envir = collector$records)
+    mod$config$.bootstrap_trace_tag <- list(
+      token = collector$token,
+      path = path
+    )
   }
   collector
+}
+
+#' Remove temporary trace tags attached by a predictor trace collector
+#' @noRd
+clear_predictor_trace_collector <- function(collector) {
+  if (!is.environment(collector)) {
+    return(invisible(NULL))
+  }
+  for (mod in collector$modules) {
+    tag <- mod$config$.bootstrap_trace_tag
+    if (is.list(tag) && identical(tag$token, collector$token)) {
+      mod$config$.bootstrap_trace_tag <- NULL
+    }
+  }
+  invisible(NULL)
 }
 
 #' Record a predictor invocation into an active task-local trace collector
 #' @noRd
 graph_record_predictor_trace <- function(collector, module, inputs, output) {
   addr <- rlang::obj_address(module)
-  if (!exists(addr, envir = collector$targets, inherits = FALSE)) {
+  path <- if (exists(addr, envir = collector$targets, inherits = FALSE)) {
+    get(addr, envir = collector$targets, inherits = FALSE)
+  } else {
+    tag <- module$config$.bootstrap_trace_tag
+    if (
+      is.list(tag) &&
+        identical(tag$token, collector$token) &&
+        is.character(tag$path) &&
+        length(tag$path) == 1L &&
+        exists(tag$path, envir = collector$records, inherits = FALSE)
+    ) {
+      tag$path
+    } else {
+      NULL
+    }
+  }
+  if (is.null(path)) {
     return(invisible(NULL))
   }
-  path <- get(addr, envir = collector$targets, inherits = FALSE)
   existing <- get(path, envir = collector$records, inherits = FALSE)
   existing[[length(existing) + 1L]] <- list(inputs = inputs, output = output)
   assign(path, existing, envir = collector$records)
