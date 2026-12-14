@@ -25,6 +25,10 @@
   `attempt_temperature` for all attempts or a separate value for each one.
   The wrapped module keeps its original settings (#213).
 
+* Start a new checkpoint for `BootstrapFewShot()`, `MIPROv2()`, and `GEPA()`
+  after updating. These optimizers reject older checkpoints to avoid mixing
+  scores from different sampling and caching rules (#213).
+
 * `run_dataset()` now gives a one-row Predict dataset its own chat, so
   evaluating a single example leaves the original history intact (#213).
 

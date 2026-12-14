@@ -1867,6 +1867,7 @@ test_that("Bootstrap module checkpoints bind the effective model by hash", {
     )
   )
   checkpoint <- optimizer_checkpoint_read(path)
+  expect_gt(checkpoint$optimizer$version, 1L)
   identity <- checkpoint$compatibility$config$effective_runtime$runtime
   expect_named(
     identity,
@@ -2284,6 +2285,27 @@ test_that("MIPRO resumes an interrupted BO row without repeated provider calls",
     checkpoint_registry = registry,
     progress = FALSE
   )
+  legacy <- optimizer_checkpoint_read(path)
+  legacy$optimizer$version <- 1L
+  legacy$integrity <- optimizer_checkpoint_integrity(legacy)
+  legacy_path <- withr::local_tempfile(fileext = ".rds")
+  saveRDS(legacy, legacy_path, version = 3L)
+  Sys.chmod(legacy_path, mode = "0600")
+  legacy_control <- resume_control
+  legacy_control@checkpoint_path <- legacy_path
+  expect_error(
+    compile_mipro(
+      teleprompter,
+      program,
+      data,
+      .llm = chat,
+      control = legacy_control
+    ),
+    "optimizer.version",
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+  expect_equal(counter$calls, 4L)
+
   changed <- teleprompter
   changed@trial_temperature <- 0.7
   expect_error(

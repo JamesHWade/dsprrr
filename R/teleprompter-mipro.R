@@ -381,7 +381,7 @@ compile_mipro <- function(
     registry <- artifact_validate_registry(control@checkpoint_registry)
     checkpoint_context <- optimizer_checkpoint_begin(
       optimizer_name = "MIPROv2",
-      optimizer_version = 1L,
+      optimizer_version = 2L,
       program = program,
       data = list(trainset = trainset, valset = valset),
       metric = teleprompter@metric,

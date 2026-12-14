@@ -2619,7 +2619,7 @@ compile_gepa_checkpointed <- function(
   }
   context <- optimizer_checkpoint_begin(
     optimizer_name = "GEPA",
-    optimizer_version = 1L,
+    optimizer_version = 2L,
     program = program,
     data = list(
       trainset = discovery_dataset,

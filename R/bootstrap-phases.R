@@ -69,7 +69,7 @@ bootstrap_begin_checkpoint <- function(
     }
     checkpoint_context <- optimizer_checkpoint_begin(
       optimizer_name = "BootstrapFewShot",
-      optimizer_version = 1L,
+      optimizer_version = 2L,
       program = program,
       data = list(trainset = trainset, valset = valset),
       metric = teleprompter@metric,
