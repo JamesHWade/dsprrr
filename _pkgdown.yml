@@ -370,6 +370,8 @@ reference:
     - lifecycle_listener
     - with_lifecycle_listener
     - lifecycle_stream_status_listener
+    - otel_lifecycle_listener
+    - with_otel_tracing
     - export_traces
     - summarize_traces
     - clear_traces

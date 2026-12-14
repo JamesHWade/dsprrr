@@ -52,6 +52,8 @@ seen
 \seealso{
 Other observability:
 \code{\link[=lifecycle_listener]{lifecycle_listener()}},
-\code{\link[=lifecycle_stream_status_listener]{lifecycle_stream_status_listener()}}
+\code{\link[=lifecycle_stream_status_listener]{lifecycle_stream_status_listener()}},
+\code{\link[=otel_lifecycle_listener]{otel_lifecycle_listener()}},
+\code{\link[=with_otel_tracing]{with_otel_tracing()}}
 }
 \concept{observability}
