@@ -767,7 +767,8 @@ module_graph_child_adapter <- function(module) {
       module$modules <- replacement
       module$signature <- parallel_derive_signature(
         module$modules,
-        combine_fn = module$combine_fn
+        combine_fn = module$combine_fn,
+        output_type = module$output_type
       )
       invisible(module)
     }
@@ -1388,7 +1389,8 @@ module_graph_refresh <- function(module) {
   if (inherits(module, "ParallelModule")) {
     module$signature <- parallel_derive_signature(
       module$modules,
-      combine_fn = module$combine_fn
+      combine_fn = module$combine_fn,
+      output_type = module$output_type
     )
     return(invisible(module))
   }

@@ -10,7 +10,10 @@ test_that("parallel() validates inputs and auto-names unnamed branches", {
     parallel(a = m1, .modules = list(b = m2)),
     "not both"
   )
-  expect_error(parallel(a = m1, a = m2), "must be unique")
+  expect_error(
+    do.call(parallel, stats::setNames(list(m1, m2), c("a", "a"))),
+    "must be unique"
+  )
   expect_error(parallel(a = m1, .combine = "not-a-fn"), "must be a function")
 
   unnamed <- parallel(m1, m2)
@@ -347,4 +350,148 @@ test_that("ParallelModule emits nested lifecycle events and OpenTelemetry spans"
     function(sp) identical(sp$parent, otel_mod[[1L]]$span_id),
     logical(1)
   )))
+})
+
+test_that("run_async(parallel()) isolates shared default, scoped, and branch Chats", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  local_reset_cache()
+
+  make_async_chat <- function(prefix = "") {
+    chat <- new_test_chat(model = paste0("async-", prefix))
+    chat$chat_structured_async <- function(prompt, type, ...) {
+      promises::promise(function(resolve, reject) {
+        later::later(
+          function() {
+            if ("sentiment" %in% names(type@properties)) {
+              resolve(list(sentiment = paste0(prefix, "pos")))
+            } else {
+              resolve(list(summary = paste0(prefix, "sum")))
+            }
+          },
+          delay = 0.02
+        )
+      })
+    }
+    chat
+  }
+
+  drain <- function(p) {
+    val <- NULL
+    err <- NULL
+    p |>
+      promises::then(
+        onFulfilled = function(x) val <<- x,
+        onRejected = function(e) err <<- e
+      )
+    deadline <- Sys.time() + 5
+    while (is.null(val) && is.null(err) && Sys.time() < deadline) {
+      later::run_now(0.01)
+    }
+    if (!is.null(err)) {
+      stop(err)
+    }
+    val
+  }
+
+  m_sent <- module(signature("text -> sentiment"))
+  m_sum <- module(signature("text -> summary"))
+  par_mod <- parallel(sentiment = m_sent, summary = m_sum)
+
+  # 1. Default chat via set_default_chat()
+  default_chat <- make_async_chat("def-")
+  old_default <- set_default_chat(default_chat)
+  withr::defer(set_default_chat(old_default))
+
+  res_default <- drain(run_async(
+    par_mod,
+    text = "hi",
+    .return_format = "structured",
+    .cache = FALSE
+  ))
+  expect_identical(res_default$output$sentiment$sentiment, "def-pos")
+  expect_identical(res_default$output$summary$summary, "def-sum")
+
+  # 2. Task-local chat via with_lm()
+  scoped_chat <- make_async_chat("scoped-")
+  res_scoped <- drain(with_lm(
+    scoped_chat,
+    run_async(
+      par_mod,
+      text = "hi",
+      .return_format = "structured",
+      .cache = FALSE
+    )
+  ))
+  expect_identical(res_scoped$output$sentiment$sentiment, "scoped-pos")
+  expect_identical(res_scoped$output$summary$summary, "scoped-sum")
+
+  # 3. Shared branch$chat + distinct branch$chat
+  shared_branch_chat <- make_async_chat("shared-")
+  own_chat <- make_async_chat("own-")
+  b1 <- module(signature("text -> sentiment"), chat = shared_branch_chat)
+  b2 <- module(signature("text -> summary"), chat = shared_branch_chat)
+  b3 <- module(signature("text -> summary"), chat = own_chat)
+  par_shared <- parallel(s1 = b1, s2 = b2, own = b3)
+
+  res_shared <- drain(run_async(
+    par_shared,
+    text = "hi",
+    .return_format = "structured",
+    .cache = FALSE
+  ))
+  expect_identical(res_shared$output$s1$sentiment, "shared-pos")
+  expect_identical(res_shared$output$s2$summary, "shared-sum")
+  expect_identical(res_shared$output$own$summary, "own-sum")
+})
+
+test_that("ParallelModule preserves explicit .output_type across copy_module, reset_copy, and graph refresh", {
+  local_reset_cache()
+
+  b1 <- module_fn("text -> upper", function(text) list(upper = toupper(text)))
+  b2 <- module_fn("text -> n: integer", function(text) list(n = nchar(text)))
+  par_mod <- parallel(
+    upper = b1,
+    length = b2,
+    .combine = function(out) {
+      list(combined = paste0(out$upper$upper, ":", out$length$n))
+    },
+    .output_type = ellmer::type_object(combined = ellmer::type_string())
+  )
+  downstream <- module_fn("combined -> final", function(combined) {
+    list(final = paste0("[", combined, "]"))
+  })
+  pipe <- par_mod %>>% downstream
+
+  expect_identical(get_signature_input_names(pipe$signature), "text")
+  expect_identical(run(pipe, text = "abc")$final, "[ABC:3]")
+
+  # copy_module() triggers module_graph_refresh_all() — must keep .output_type
+  copied <- copy_module(pipe)
+  expect_identical(get_signature_input_names(copied$signature), "text")
+  expect_identical(
+    names(copied$steps[[1L]]@module$signature@output_type@properties),
+    "combined"
+  )
+  expect_identical(run(copied, text = "xyz")$final, "[XYZ:3]")
+
+  # reset_copy() preserves explicit .output_type
+  reset_par <- par_mod$reset_copy()
+  expect_identical(
+    names(reset_par$signature@output_type@properties),
+    "combined"
+  )
+
+  # replace_module() runs the ParallelModule child setter — must keep .output_type
+  b1_alt <- module_fn("text -> upper", function(text) {
+    list(upper = paste0(toupper(text), "!"))
+  })
+  upper_path <- grep(
+    "/modules/upper$",
+    names(named_modules(pipe)),
+    value = TRUE
+  )[[1L]]
+  replaced <- replace_module(pipe, upper_path, b1_alt)
+  expect_identical(get_signature_input_names(replaced$signature), "text")
+  expect_identical(run(replaced, text = "hi")$final, "[HI!:2]")
 })
