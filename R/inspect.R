@@ -37,7 +37,8 @@ NULL
 #' get_last_prompt()$prompt
 #' }
 get_last_prompt <- function() {
-  history <- .dsprrr_env$prompt_history
+  store <- active_prompt_history_store()
+  history <- store$prompt_history
   if (is.null(history) || length(history) == 0) {
     cli::cli_inform("No LLM calls recorded yet")
     return(invisible(NULL))
@@ -99,7 +100,8 @@ inspect_history <- function(
   include_responses = TRUE,
   file = NULL
 ) {
-  history <- .dsprrr_env$prompt_history
+  store <- active_prompt_history_store()
+  history <- store$prompt_history
   if (is.null(history) || length(history) == 0) {
     cli::cli_inform("No LLM calls recorded yet")
     return(tibble::tibble())
@@ -283,9 +285,10 @@ format_history_transcript <- function(entries) {
 #' removed <- clear_prompt_history()
 #' removed
 clear_prompt_history <- function() {
-  n_cleared <- length(.dsprrr_env$prompt_history %||% list())
-  .dsprrr_env$prompt_history <- list()
-  .dsprrr_env$prompt_history_generation <- 0
+  store <- active_prompt_history_store()
+  n_cleared <- length(store$prompt_history %||% list())
+  store$prompt_history <- list()
+  store$prompt_history_generation <- 0
 
   if (n_cleared > 0) {
     cli::cli_inform("Cleared {n_cleared} prompt history entr{?y/ies}")
@@ -298,8 +301,8 @@ clear_prompt_history <- function() {
 prompt_history_generation_max <- 2^53 - 1
 
 # Internal: read a valid append-generation token.
-prompt_history_generation <- function() {
-  generation <- .dsprrr_env$prompt_history_generation
+prompt_history_generation <- function(store = active_prompt_history_store()) {
+  generation <- store$prompt_history_generation
   valid <- is.numeric(generation) &&
     length(generation) == 1L &&
     !is.na(generation) &&
@@ -311,14 +314,16 @@ prompt_history_generation <- function() {
 }
 
 # Internal: advance only after an entry has been appended successfully.
-advance_prompt_history_generation <- function() {
-  generation <- prompt_history_generation()
+advance_prompt_history_generation <- function(
+  store = active_prompt_history_store()
+) {
+  generation <- prompt_history_generation(store)
   next_generation <- if (generation >= prompt_history_generation_max) {
     0
   } else {
     generation + 1
   }
-  .dsprrr_env$prompt_history_generation <- next_generation
+  store$prompt_history_generation <- next_generation
   next_generation
 }
 
@@ -333,35 +338,33 @@ prompt_history_generation_delta <- function(before, after) {
   }
 }
 
-# Internal: Add an entry to the global prompt history from module execution.
+# Internal: Add an entry to the active prompt history store from module execution.
 add_to_global_history <- function(trace, source = "unknown") {
   tryCatch(
     {
       trace <- trace_context_annotate_event(trace)
+      store <- active_prompt_history_store()
 
       # Initialize history if needed
-      if (is.null(.dsprrr_env$prompt_history)) {
-        .dsprrr_env$prompt_history <- list()
+      if (is.null(store$prompt_history)) {
+        store$prompt_history <- list()
       }
 
       # Extract data from trace
       entry <- extract_history_entry(trace, source)
 
       # Append to history
-      .dsprrr_env$prompt_history <- append(
-        .dsprrr_env$prompt_history,
+      store$prompt_history <- append(
+        store$prompt_history,
         list(entry)
       )
-      advance_prompt_history_generation()
+      advance_prompt_history_generation(store)
 
       # Prune if needed (ring buffer behavior)
-      max_history <- getOption(
-        "dsprrr.prompt_history_max",
-        default = 100
-      )
-      if (length(.dsprrr_env$prompt_history) > max_history) {
-        .dsprrr_env$prompt_history <- utils::tail(
-          .dsprrr_env$prompt_history,
+      max_history <- prompt_history_limit(store)
+      if (length(store$prompt_history) > max_history) {
+        store$prompt_history <- utils::tail(
+          store$prompt_history,
           max_history
         )
       }

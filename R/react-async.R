@@ -222,8 +222,9 @@ react_run_async <- function(
     }
     invisible(NULL)
   }
+  invocation_context <- capture_async_execution_context(trace_fields)
   with_context <- function(code) {
-    with_async_trace_context(trace_fields, code)
+    with_dsprrr_context_sync(invocation_context, code())
   }
 
   finalization <- validate_react_finalization(
@@ -454,7 +455,9 @@ react_run_async <- function(
     cleanup_resources()
     runtime$phase <- "completion"
     emit("complete", list(termination_reason = termination), "completion")
-    trace_result <- commit_async_trace_transaction(module, trace)
+    trace_result <- with_context(function() {
+      commit_async_trace_transaction(module, trace)
+    })
     if (!is.null(trace_result$error)) {
       rlang::cnd_signal(trace_result$error)
     }

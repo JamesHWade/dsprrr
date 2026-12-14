@@ -2634,11 +2634,12 @@ reconcile_dataset_row_observability <- function(
   }
   module$state$traces <- traces
 
-  history <- .dsprrr_env$prompt_history %||% list()
+  history_store <- active_prompt_history_store()
+  history <- history_store$prompt_history %||% list()
   history_count_after <- length(history)
   successful_appends <- prompt_history_generation_delta(
     history_generation_before,
-    prompt_history_generation()
+    prompt_history_generation(history_store)
   )
   history_added <- min(successful_appends, as.numeric(history_count_after))
   if (history_added > 0L) {
@@ -2660,7 +2661,7 @@ reconcile_dataset_row_observability <- function(
       entry$metadata <- metadata
       history[[index]] <- entry
     }
-    .dsprrr_env$prompt_history <- history
+    history_store$prompt_history <- history
   }
 
   invisible(module)

@@ -1,5 +1,12 @@
 # dsprrr (development version)
 
+* `with_lm()` and `local_lm()` now use a task-local execution context backed by
+  promise domains so concurrent `promises`, `coro::async()`, and Shiny tasks do
+  not cross-talk. New `with_prompt_history()` and `local_prompt_history()`
+  scope `inspect_history()`, `get_last_prompt()`, `session_cost()`, and
+  `clear_prompt_history()` to a task, and Shiny reactive sessions isolate prompt
+  history per session automatically (#198).
+
 * `SIMBA()` samples each minibatch attempt independently with caching enabled.
   Set `variability_temperature` to change sampling while finding hard examples
   without changing how candidates are scored (#213).
