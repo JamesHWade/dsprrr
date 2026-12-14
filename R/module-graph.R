@@ -578,6 +578,13 @@ module_graph_copy <- function(program, leaf_deepcopy = TRUE) {
   artifact_copy_runtime(program, cloned)
 }
 
+module_graph_clone_node <- function(module) {
+  # Preserve R6 deep-clone policies for fields outside the graph. Only this
+  # node's direct module references are deferred to the graph traversal.
+  rlang::local_bindings(graph_copy_source = module, .env = .dsprrr_env)
+  module$clone(deep = TRUE)
+}
+
 module_graph_copy_node <- function(module, deepcopy) {
   # Deep-copy individual leaves when possible. A subclass can inherit a
   # deepcopy() method that constructs its parent class, losing its behavior.
@@ -588,10 +595,10 @@ module_graph_copy_node <- function(module, deepcopy) {
         if (identical(class(leaf), class(module))) {
           leaf
         } else {
-          module$clone(deep = TRUE)
+          module_graph_clone_node(module)
         }
       } else {
-        module$clone(deep = FALSE)
+        module_graph_clone_node(module)
       }
     },
     error = function(error) {

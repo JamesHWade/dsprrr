@@ -465,3 +465,31 @@ test_that("copy_module keeps subclasses that inherit PredictModule$deepcopy()", 
   expect_s3_class(copied, "CustomPredict")
   expect_identical(copied$forward(), "custom prediction")
 })
+
+test_that("copying a graph isolates mutable fields alongside direct cycles", {
+  Counter <- R6::R6Class("Counter", public = list(n = 0L))
+  CountingProgram <- R6::R6Class(
+    "CountingProgram",
+    inherit = dsprrr:::Module,
+    public = list(
+      child = NULL,
+      counter = NULL,
+      initialize = function() {
+        super$initialize(signature("text -> answer"))
+        self$child <- self
+        self$counter <- Counter$new()
+      },
+      graph_children = function() list(child = self$child),
+      set_graph_children = function(children) {
+        self$child <- children$child
+      }
+    )
+  )
+  program <- CountingProgram$new()
+  for (copy in list(copy_module, gepa_clone_component_program)) {
+    copied <- copy(program)
+    expect_identical(copied$child, copied)
+    copied$counter$n <- 1L
+    expect_identical(program$counter$n, 0L)
+  }
+})

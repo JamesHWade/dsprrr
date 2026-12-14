@@ -1046,6 +1046,14 @@ Module <- R6::R6Class(
       if (identical(name, "chat")) {
         return(value)
       }
+      # The graph copier wires Module edges after registering this node.
+      # Recursing here would duplicate aliases or follow a cycle forever.
+      if (
+        inherits(value, "Module") &&
+          identical(self, .dsprrr_env$graph_copy_source)
+      ) {
+        return(value)
+      }
       is_r6_object <- is.environment(value) &&
         !is.null(get0(".__enclos_env__", value, inherits = FALSE))
       if (is_r6_object) {
