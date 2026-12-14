@@ -400,7 +400,7 @@ Module <- R6::R6Class(
         function(item) !identical(item$id, target_id),
         logical(1)
       )
-      removed <- any(!keep)
+      removed <- !all(keep)
       if (removed) {
         self$state$lifecycle_listeners <- current[keep]
       }

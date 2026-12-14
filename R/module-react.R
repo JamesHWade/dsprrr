@@ -437,60 +437,60 @@ ReactModule <- R6::R6Class(
       user_turn_before_completion <- NULL
       final_turn_before_completion <- NULL
 
-      tryCatch(
-        {
-          lifecycle_with_span(
-            component_kind = "provider",
-            component_name = "chat",
-            expr = do.call(
+      lifecycle_with_span(
+        component_kind = "provider",
+        component_name = "chat",
+        expr = tryCatch(
+          {
+            do.call(
               llm$chat,
               c(prompt_parts(request$payload), list(echo = "none"))
-            ),
-            attributes = list(
-              model = tryCatch(llm$get_model(), error = function(e) {
-                NA_character_
-              }),
-              provider = tryCatch(
-                detect_provider_name(llm),
-                error = function(e) NA_character_
-              ),
-              react = TRUE
-            ),
-            payload = list(prompt = request$payload)
-          )
-        },
-        dsprrr_react_submit_completed = function(error) {
-          if (
-            !identical(finalization, "submit") ||
-              is.null(submit_invocation_marker) ||
-              !identical(
-                error$invocation_marker,
-                submit_invocation_marker
-              )
-          ) {
-            rlang::cnd_signal(error)
-          }
-          submit_completion <<- error
-          invisible(NULL)
-        },
-        error = function(e) {
-          if (
-            inherits(
-              e,
-              c(
-                "dsprrr_react_iteration_limit",
-                "dsprrr_react_submit_mixed_tools"
-              )
             )
-          ) {
-            rlang::cnd_signal(e)
+          },
+          dsprrr_react_submit_completed = function(error) {
+            if (
+              !identical(finalization, "submit") ||
+                is.null(submit_invocation_marker) ||
+                !identical(
+                  error$invocation_marker,
+                  submit_invocation_marker
+                )
+            ) {
+              rlang::cnd_signal(error)
+            }
+            submit_completion <<- error
+            invisible(NULL)
+          },
+          error = function(e) {
+            if (
+              inherits(
+                e,
+                c(
+                  "dsprrr_react_iteration_limit",
+                  "dsprrr_react_submit_mixed_tools"
+                )
+              )
+            ) {
+              rlang::cnd_signal(e)
+            }
+            cli::cli_abort(
+              "LLM call failed in ReAct loop: {e$message}",
+              class = "dsprrr_provider_error",
+              parent = e
+            )
           }
-          cli::cli_abort(
-            "LLM call failed in ReAct loop: {e$message}",
-            class = "dsprrr_provider_error",
-            parent = e
-          )
-        }
+        ),
+        attributes = list(
+          model = tryCatch(llm$get_model(), error = function(e) {
+            NA_character_
+          }),
+          provider = tryCatch(
+            detect_provider_name(llm),
+            error = function(e) NA_character_
+          ),
+          react = TRUE
+        ),
+        payload = list(prompt = request$payload)
       )
 
       if (!is.null(submit_completion)) {

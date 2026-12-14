@@ -42,7 +42,9 @@ inner listeners. Passing plain functions automatically wraps them with
 seen <- character()
 mod <- module_fn("x -> y", function(x) list(y = x))
 with_lifecycle_listener(
-  function(e) seen <<- c(seen, paste0(e$component_kind, ":", e$phase)),
+  function(e) {
+    seen <<- c(seen, paste0(e$component_kind, ":", e$phase))
+  },
   run(mod, x = "hi")
 )
 seen

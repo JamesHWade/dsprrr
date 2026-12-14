@@ -771,6 +771,10 @@ schedule_mirai_batch <- function(
         }
         row_err <- row_meta$error %||%
           attr(result, "error_message", exact = TRUE)
+        has_row_err <- !is.null(row_err) &&
+          length(row_err) > 0L &&
+          !is.na(row_err[[1L]]) &&
+          nzchar(as.character(row_err[[1L]]))
         row_started <- task_started_at[[index]] %||% batch_started_at
         row_ended <- Sys.time()
         row_dur <- row_meta$latency_ms %||%
@@ -792,24 +796,12 @@ schedule_mirai_batch <- function(
         lifecycle_emit(
           component_kind = "provider",
           component_name = "chat_structured",
-          phase = if (!is.null(row_err) && nzchar(as.character(row_err))) {
-            "error"
-          } else {
-            "end"
-          },
-          status = if (!is.null(row_err) && nzchar(as.character(row_err))) {
-            "error"
-          } else {
-            "ok"
-          },
+          phase = if (has_row_err) "error" else "end",
+          status = if (has_row_err) "error" else "ok",
           call_id = row_call_id,
           timestamp = row_ended,
           duration_ms = row_dur,
-          error = if (!is.null(row_err) && nzchar(as.character(row_err))) {
-            row_err
-          } else {
-            NULL
-          },
+          error = if (has_row_err) as.character(row_err[[1L]]) else NULL,
           usage = lifecycle_build_usage(
             metadata = row_meta,
             chat = llm_template

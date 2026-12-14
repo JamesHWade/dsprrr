@@ -288,7 +288,7 @@ run_async <- function(
   }
 
   record_failure <- function(error, error_stage) {
-    if (!is.null(provider_span) && identical(error_stage, "provider")) {
+    if (!is.null(provider_span)) {
       lifecycle_error_span(provider_span, error = error)
     }
     lifecycle_error_span(
@@ -398,6 +398,23 @@ run_async <- function(
       promises::then(
         provider_promise,
         onFulfilled = function(response) {
+          if (!is.null(provider_span)) {
+            provider_usage <- tryCatch(
+              lifecycle_build_usage(
+                metadata = chat_usage_metadata(
+                  llm,
+                  turns_before = turns_before
+                ),
+                chat = llm
+              ),
+              error = function(e) NULL
+            )
+            lifecycle_end_span(
+              provider_span,
+              usage = provider_usage,
+              payload = list(response = response)
+            )
+          }
           tryCatch(
             with_dsprrr_context_sync(invocation_context, {
               decoded <- tryCatch(
@@ -442,13 +459,6 @@ run_async <- function(
                 metadata = metadata,
                 chat = llm
               )
-              if (!is.null(provider_span)) {
-                lifecycle_end_span(
-                  provider_span,
-                  usage = usage_summary,
-                  payload = list(response = response)
-                )
-              }
               lifecycle_end_span(
                 module_span,
                 usage = usage_summary,
