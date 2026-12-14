@@ -519,3 +519,30 @@ test_that("copying a custom program rewires only its own child storage", {
     expect_false(identical(module_children(copied)$leaf, leaf))
   }
 })
+
+test_that("copied RLM graphs retain their registered runner and private predictors", {
+  skip_if_not_installed("callr")
+  runner <- r_code_runner(persistent = TRUE)
+  withr::defer(runner$shutdown())
+  program <- make_rlm_optimizer_program(runner)
+
+  for (copy in list(copy_module, gepa_clone_component_program)) {
+    copied <- copy(program)
+    expect_true(identical(copied$runner, runner))
+    expect_false(identical(copied$generate_action, program$generate_action))
+    expect_false(identical(copied$extract, program$extract))
+    expect_no_error(program_artifact(
+      copied,
+      registry = list(rlm_runner = runner)
+    ))
+  }
+})
+
+test_that("a copied RAG module keeps the caller's registered store", {
+  store <- new.env(parent = emptyenv())
+  rag <- rag_module("question -> answer", store = store)
+  copied <- copy_module(rag)
+
+  expect_true(identical(copied$store, store))
+  expect_no_error(program_artifact(copied, registry = list(store = store)))
+})
