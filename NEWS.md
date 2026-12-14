@@ -29,6 +29,9 @@
   after updating. These optimizers reject older checkpoints to avoid mixing
   scores from different sampling and caching rules (#213).
 
+* The tidymodels vignette shows how to tune `llm_predict()` with
+  `tune::tune_bayes()` and the ranges from `module_parameters()` (#228).
+
 * `run_dataset()` now gives a one-row Predict dataset its own chat, so
   evaluating a single example leaves the original history intact (#213).
 

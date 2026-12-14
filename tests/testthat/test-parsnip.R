@@ -245,3 +245,94 @@ test_that("llm_predict tunes in an offline workflow", {
     c("positive", "negative")
   )
 })
+
+test_that("llm_predict works with tune_bayes and module_parameters", {
+  skip_if_not_installed("dials")
+  skip_if_not_installed("parsnip")
+  skip_if_not_installed("rsample")
+  skip_if_not_installed("tune")
+  skip_if_not_installed("workflows")
+  skip_if_not_installed("yardstick")
+
+  local_reset_cache()
+  old_cache <- configure_cache(enable = FALSE)
+  withr::defer(do.call(configure_cache, old_cache))
+
+  train <- tibble::tibble(
+    text = c("a", "b", "c", "d", "e", "f"),
+    target = rep(0.45, 6)
+  )
+  temperatures <- numeric()
+  mock_chat <- new_test_chat()
+  testthat::local_mocked_bindings(
+    chat_structured_parts = function(llm, prompt, output_type) {
+      temperature <- llm$get_model_object()@params$temperature
+      temperatures <<- c(temperatures, temperature)
+      list(output = temperature)
+    },
+    .package = "dsprrr"
+  )
+  local_lm(mock_chat)
+
+  spec <- llm_predict(
+    mode = "regression",
+    signature = "text -> output: number",
+    temperature = parsnip::tune()
+  ) |>
+    parsnip::set_engine("dsprrr")
+  workflow <- workflows::workflow() |>
+    workflows::add_model(spec) |>
+    workflows::add_variables(outcomes = target, predictors = text)
+  param_info <- module_parameters(
+    module(
+      signature("text -> output: number"),
+      config = list(params = list(temperature = 0.4))
+    ),
+    include = "temperature"
+  )
+
+  withr::local_seed(204)
+  results <- tune::tune_bayes(
+    workflow,
+    resamples = rsample::vfold_cv(train, v = 2),
+    param_info = param_info,
+    initial = 3,
+    iter = 1,
+    metrics = yardstick::metric_set(yardstick::rmse),
+    control = tune::control_bayes(
+      allow_par = FALSE,
+      extract = function(wf) workflows::extract_fit_parsnip(wf)$fit,
+      seed = 204
+    )
+  )
+
+  metrics <- tune::collect_metrics(results)
+  expect_equal(nrow(metrics), 4L)
+  expect_true(any(metrics$.iter == 1L))
+  expect_gt(length(unique(metrics$mean)), 1L)
+
+  extracts <- tune::collect_extracts(results)
+  extracted_temperatures <- vapply(
+    extracts$.extracts,
+    function(x) x$config$params$temperature,
+    numeric(1)
+  )
+  expect_equal(extracted_temperatures, extracts$temperature)
+  expect_true(any(extracts$.iter == 1L))
+  expect_setequal(
+    sort(unique(temperatures)),
+    sort(unique(extracts$temperature))
+  )
+
+  best <- tune::select_best(results, metric = "rmse")
+  finalized <- tune::finalize_workflow(workflow, best)
+  final_spec <- workflows::extract_spec_parsnip(finalized)
+  expect_equal(
+    rlang::get_expr(final_spec$args$temperature),
+    best$temperature
+  )
+
+  fitted <- workflows::fit(finalized, data = train)
+  final_module <- workflows::extract_fit_parsnip(fitted)$fit
+  expect_equal(final_module$config$params$temperature, best$temperature)
+})
