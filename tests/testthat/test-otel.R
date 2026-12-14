@@ -370,16 +370,73 @@ test_that("evaluation epochs and optimizer trials emit nested OTel spans", {
 
   expect_true(length(eval_spans) >= 2L)
   expect_true(length(epoch_spans) >= 3L)
-  expect_length(trial_spans, 1L)
+  expect_true(length(trial_spans) >= 2L)
 
-  first_eval <- eval_spans[[1L]]
-  child_epochs <- Filter(
-    function(sp) identical(sp$parent, first_eval$span_id),
-    epoch_spans
+  # The eval_program() trial span encloses its dsprrr.evaluate child span
+  eval_trial <- Filter(
+    function(sp) identical(sp$name, "dsprrr.optimize.trial FnModule"),
+    trial_spans
   )
-  expect_true(length(child_epochs) %in% c(1L, 2L))
-  expect_identical(trial_spans[[1L]]$status, "ok")
-  expect_equal(trial_spans[[1L]]$attributes$dsprrr.eval.mean_score, 1)
+  expect_length(eval_trial, 1L)
+  child_eval <- Filter(
+    function(sp) identical(sp$parent, eval_trial[[1L]]$span_id),
+    eval_spans
+  )
+  expect_length(child_eval, 1L)
+  expect_identical(eval_trial[[1L]]$status, "ok")
+  expect_equal(eval_trial[[1L]]$attributes$dsprrr.eval.mean_score, 1)
+})
+
+test_that("compile() with optimizer evaluation nests optimize -> trial -> evaluate -> module", {
+  skip_if_not_installed("otel")
+  skip_if_not_installed("otelsdk")
+  local_reset_cache()
+
+  chat <- make_otel_sim_chat(
+    "gpt-6-luna",
+    answer_fn = function(prompt, type) list(y = "A")
+  )
+  mod <- module(signature("x -> y"))
+  trainset <- tibble::tibble(x = c("a1", "a2"), y = c("A", "A"))
+  tp <- BootstrapFewShotWithRandomSearch(
+    metric = metric_exact_match(field = "y"),
+    max_bootstrapped_demos = 1L,
+    max_labeled_demos = 1L,
+    num_candidate_programs = 2L
+  )
+
+  recorded <- otelsdk::with_otel_record({
+    with_otel_tracing(
+      suppressMessages(
+        compile(mod, tp, trainset, valset = trainset, .llm = chat)
+      )
+    )
+  })
+
+  opt_spans <- find_otel_spans(recorded$traces, "^dsprrr\\.optimize ")
+  trial_spans <- find_otel_spans(recorded$traces, "^dsprrr\\.optimize\\.trial ")
+  eval_spans <- find_otel_spans(recorded$traces, "^dsprrr\\.evaluate ")
+
+  outer_opt <- Filter(
+    function(sp) grepl("BootstrapFewShotWithRandomSearch", sp$name),
+    opt_spans
+  )
+  expect_length(outer_opt, 1L)
+  expect_true(length(trial_spans) >= 1L)
+  expect_true(length(eval_spans) >= 1L)
+
+  opt_id <- outer_opt[[1L]]$span_id
+  trial_ids <- vapply(trial_spans, `[[`, character(1), "span_id")
+  expect_true(any(vapply(
+    trial_spans,
+    function(sp) identical(sp$parent, opt_id),
+    logical(1)
+  )))
+  expect_true(any(vapply(
+    eval_spans,
+    function(sp) sp$parent %in% trial_ids,
+    logical(1)
+  )))
 })
 
 test_that("module errors set OTel error status and leave no leaked active span", {

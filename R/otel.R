@@ -159,12 +159,13 @@ otel_lifecycle_listener <- function(
           options = span_opts
         )
 
-        # Keep synchronous parent spans active so ellmer's native chat/tool
-        # spans inherit this span automatically. Async spans avoid dangling
-        # C++ scope activation across event-loop yields and are activated
-        # explicitly around async provider launches via with_dsprrr_otel_parent().
+        # Activate valid synchronous spans (even if unsampled/non-recording) so
+        # ellmer's native chat/tool spans inherit both the trace context and
+        # the parent sampling decision. Async spans avoid dangling C++ scope
+        # activation across event-loop yields and are activated explicitly
+        # around async provider launches via with_dsprrr_otel_parent().
         is_async <- identical(event$attributes$backend, "async")
-        cscope <- if (!is_async && isTRUE(sp$is_recording())) {
+        cscope <- if (!is_async && isTRUE(sp$is_valid())) {
           sp$activate(activation_scope = NULL)
         } else {
           NULL
