@@ -747,6 +747,38 @@ module_graph_child_adapter <- function(module) {
     ))
   }
 
+  if (inherits(module, "ParallelModule")) {
+    validator <- function(value) {
+      modules <- value$modules
+      if (!is.list(modules) || length(modules) != length(module$modules)) {
+        cli::cli_abort(
+          "Parallel graph replacement changed the branch structure"
+        )
+      }
+      if (!all(vapply(modules, inherits, logical(1), "Module"))) {
+        cli::cli_abort("Every parallel graph child must be a Module")
+      }
+      invisible(value)
+    }
+    setter <- function(value) {
+      validator(value)
+      replacement <- value$modules
+      names(replacement) <- names(module$modules)
+      module$modules <- replacement
+      module$signature <- parallel_derive_signature(
+        module$modules,
+        combine_fn = module$combine_fn
+      )
+      invisible(module)
+    }
+    return(list(
+      children = list(modules = module$modules),
+      set = setter,
+      validate = validator,
+      custom = FALSE
+    ))
+  }
+
   if (inherits(module, "EnsembleModule")) {
     validator <- function(value) {
       modules <- value$modules
@@ -1350,6 +1382,14 @@ module_graph_refresh <- function(module) {
       chat = module$chat
     )
     module$signature <- refreshed$signature
+    return(invisible(module))
+  }
+
+  if (inherits(module, "ParallelModule")) {
+    module$signature <- parallel_derive_signature(
+      module$modules,
+      combine_fn = module$combine_fn
+    )
     return(invisible(module))
   }
 

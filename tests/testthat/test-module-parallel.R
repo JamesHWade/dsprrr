@@ -1,0 +1,350 @@
+# Tests for ParallelModule and parallel() (#234)
+
+test_that("parallel() validates inputs and auto-names unnamed branches", {
+  m1 <- module_fn("text -> upper", function(text) list(upper = toupper(text)))
+  m2 <- module_fn("text -> n", function(text) list(n = nchar(text)))
+
+  expect_error(parallel(), "non-empty list")
+  expect_error(parallel(a = "not-a-module"), "must be Module objects")
+  expect_error(
+    parallel(a = m1, .modules = list(b = m2)),
+    "not both"
+  )
+  expect_error(parallel(a = m1, a = m2), "must be unique")
+  expect_error(parallel(a = m1, .combine = "not-a-fn"), "must be a function")
+
+  unnamed <- parallel(m1, m2)
+  expect_s3_class(unnamed, "ParallelModule")
+  expect_identical(names(unnamed$modules), c("branch_1", "branch_2"))
+  expect_no_error(capture.output(print(unnamed), type = "message"))
+
+  mixed <- parallel(first = m1, m2)
+  expect_identical(names(mixed$modules), c("first", "branch_2"))
+})
+
+test_that("parallel() runs heterogeneous branches with distinct input subsets and output types", {
+  local_reset_cache()
+
+  summary_mod <- module_fn("doc -> summary", function(doc) {
+    list(summary = substr(doc, 1L, 10L))
+  })
+  relevance_mod <- module_fn(
+    "doc, topic -> score: number",
+    function(doc, topic) {
+      list(score = if (grepl(topic, doc, fixed = TRUE)) 1 else 0)
+    }
+  )
+  par_mod <- parallel(summary = summary_mod, relevance = relevance_mod)
+
+  res <- run(
+    par_mod,
+    doc = "R packages and DSPy workflows",
+    topic = "DSPy",
+    .return_format = "structured"
+  )
+
+  expect_s3_class(res, "dsprrr_result")
+  expect_identical(res$output$summary$summary, "R packages")
+  expect_identical(res$output$relevance$score, 1)
+  expect_identical(res$metadata$n_branches, 2L)
+  expect_identical(res$metadata$n_succeeded, 2L)
+  expect_identical(res$metadata$n_errors, 0L)
+  expect_length(par_mod$state$traces, 1L)
+})
+
+test_that("parallel() composes cleanly in fan-out/fan-in pipelines with %>>%", {
+  local_reset_cache()
+
+  clean_mod <- module_fn("raw -> text", function(raw) {
+    list(text = trimws(raw))
+  })
+  upper_mod <- module_fn("text -> upper", function(text) {
+    list(upper = toupper(text))
+  })
+  count_mod <- module_fn("text -> n: integer", function(text) {
+    list(n = nchar(text))
+  })
+  synth_mod <- module_fn("upper, count -> report", function(upper, count) {
+    list(report = paste0(upper$upper, " [", count$n, "]"))
+  })
+
+  workflow <- clean_mod %>>%
+    parallel(upper = upper_mod, count = count_mod) %>>%
+    synth_mod
+
+  res <- run(workflow, raw = "  hello  ")
+  expect_identical(res$report, "HELLO [5]")
+})
+
+test_that("parallel() supports custom .combine reducer and wraps combine errors", {
+  local_reset_cache()
+
+  m1 <- module_fn("x -> a: integer", function(x) list(a = nchar(x)))
+  m2 <- module_fn("x -> b: integer", function(x) list(b = nchar(x) * 2L))
+
+  combined <- parallel(
+    m1 = m1,
+    m2 = m2,
+    .combine = function(out) list(total = out$m1$a + out$m2$b)
+  )
+  expect_identical(run(combined, x = "abc")$total, 9L)
+
+  bad_combine <- parallel(
+    m1 = m1,
+    m2 = m2,
+    .combine = function(out) stop("combine boom")
+  )
+  expect_error(
+    run(bad_combine, x = "abc"),
+    class = "dsprrr_parallel_combine_error"
+  )
+})
+
+test_that("parallel() respects .on_error = 'error' and .on_error = 'null'", {
+  local_reset_cache()
+
+  ok_mod <- module_fn("x -> ok", function(x) list(ok = toupper(x)))
+  bad_mod <- module_fn("x -> fail", function(x) stop("branch exploded"))
+
+  strict_par <- parallel(good = ok_mod, bad = bad_mod, .on_error = "error")
+  expect_error(
+    run(strict_par, x = "hi"),
+    class = "dsprrr_parallel_branch_error"
+  )
+
+  lenient_par <- parallel(good = ok_mod, bad = bad_mod, .on_error = "null")
+  res <- NULL
+  expect_warning(
+    {
+      res <- run(lenient_par, x = "hi", .return_format = "structured")
+    },
+    class = "dsprrr_parallel_branch_warning"
+  )
+  expect_identical(res$output$good$ok, "HI")
+  expect_null(res$output$bad)
+  expect_identical(res$metadata$n_succeeded, 1L)
+  expect_identical(res$metadata$n_errors, 1L)
+  expect_match(res$metadata$branch_errors[["bad"]], "branch exploded")
+})
+
+test_that("parallel() isolates shared Chat across PredictModule branches and works with run_dataset/evaluate", {
+  local_reset_cache()
+
+  chat <- new_test_chat(
+    model = "par-model",
+    chat_structured = function(prompt, type, ...) {
+      props <- names(type@properties)
+      if ("sentiment" %in% props) {
+        list(sentiment = "positive")
+      } else {
+        list(summary = "great product")
+      }
+    }
+  )
+
+  m_sent <- module(signature("text -> sentiment"))
+  m_sum <- module(signature("text -> summary"))
+  par_mod <- parallel(sentiment = m_sent, summary = m_sum)
+
+  df <- tibble::tibble(
+    text = c("I love it", "Works great"),
+    expected = c("positive", "positive")
+  )
+  ds_res <- run_dataset(par_mod, df, .llm = chat, .progress = FALSE)
+  expect_equal(nrow(ds_res), 2L)
+  expect_identical(ds_res$result[[1L]]$sentiment$sentiment, "positive")
+  expect_identical(ds_res$result[[1L]]$summary$summary, "great product")
+
+  eval_res <- evaluate(
+    par_mod,
+    df,
+    metric = function(pred, row) {
+      as.numeric(identical(pred$sentiment$sentiment, row$expected))
+    },
+    .llm = chat,
+    .progress = FALSE
+  )
+  expect_equal(eval_res$mean_score, 1)
+})
+
+test_that("parallel() executes branches concurrently via mirai backend", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  local_reset_cache()
+
+  b1 <- module_fn("x -> a", function(x) list(a = paste0("first:", x)))
+  b2 <- module_fn("x -> b", function(x) list(b = paste0("second:", x)))
+  par_mod <- parallel(first = b1, second = b2)
+
+  res <- run(
+    par_mod,
+    x = "mirai",
+    .concurrency = concurrency_control(backend = "mirai", max_active = 2L),
+    .return_format = "structured"
+  )
+  expect_identical(res$output$first$a, "first:mirai")
+  expect_identical(res$output$second$b, "second:mirai")
+  expect_identical(res$metadata$backend, "mirai")
+  expect_identical(res$metadata$n_succeeded, 2L)
+})
+
+test_that("run_async() executes ParallelModule branches concurrently on the event loop", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  local_reset_cache()
+
+  make_delayed_chat <- function(field, val, delay_s) {
+    chat <- new_test_chat(model = paste0("async-", field))
+    chat$chat_structured_async <- function(..., type = NULL) {
+      promises::promise(function(resolve, reject) {
+        later::later(
+          function() resolve(stats::setNames(list(val), field)),
+          delay = delay_s
+        )
+      })
+    }
+    chat
+  }
+
+  m_slow <- module(
+    signature("text -> sentiment"),
+    chat = make_delayed_chat("sentiment", "positive", 0.03)
+  )
+  m_fast <- module(
+    signature("text -> summary"),
+    chat = make_delayed_chat("summary", "short", 0.01)
+  )
+  m_sync <- module_fn("text -> n: integer", function(text) {
+    list(n = nchar(text))
+  })
+
+  par_mod <- parallel(sentiment = m_slow, summary = m_fast, length = m_sync)
+
+  settled <- NULL
+  p <- run_async(
+    par_mod,
+    text = "hello",
+    .return_format = "structured",
+    .cache = FALSE
+  )
+  p |>
+    promises::then(function(res) {
+      settled <<- res
+    })
+
+  deadline <- Sys.time() + 5
+  while (!later::loop_empty() && Sys.time() < deadline) {
+    later::run_now(0.01)
+  }
+
+  expect_s3_class(settled, "dsprrr_result")
+  expect_identical(settled$output$sentiment$sentiment, "positive")
+  expect_identical(settled$output$summary$summary, "short")
+  expect_identical(settled$output$length$n, 5L)
+  expect_identical(settled$metadata$backend, "async")
+  expect_identical(settled$metadata$n_succeeded, 3L)
+})
+
+test_that("ParallelModule participates fully in module_graph() and artifact persistence", {
+  local_reset_cache()
+
+  m1 <- module(signature("text -> sentiment"))
+  m2 <- module(signature("text -> summary"))
+  par_mod <- parallel(sentiment = m1, summary = m2)
+
+  g <- module_graph(par_mod)
+  expect_equal(nrow(g), 3L)
+  mods <- named_modules(par_mod)
+  expect_true("$/modules/sentiment" %in% names(mods))
+  expect_true("$/modules/summary" %in% names(mods))
+
+  # Replace a branch cleanly via replace_module()
+  m2_new <- module(signature("text -> headline"))
+  replaced <- replace_module(par_mod, "$/modules/summary", m2_new)
+  expect_identical(
+    names(replaced$signature@output_type@properties),
+    c("sentiment", "summary")
+  )
+  expect_identical(
+    names(replaced$modules$summary$signature@output_type@properties),
+    "headline"
+  )
+
+  # Copy preserves graph structure and isolates mutable fields
+  copied <- copy_module(par_mod)
+  expect_s3_class(copied, "ParallelModule")
+  expect_false(identical(copied$modules$sentiment, par_mod$modules$sentiment))
+
+  # Save and reload artifact without custom registry when combine_fn = NULL
+  tmp <- withr::local_tempfile(fileext = ".json")
+  save_program(par_mod, tmp)
+  restored <- load_program(tmp)
+  expect_s3_class(restored, "ParallelModule")
+  expect_identical(names(restored$modules), c("sentiment", "summary"))
+  expect_identical(restored$on_error, "error")
+
+  # Save and reload with registered custom combine_fn
+  my_combiner <- function(out) list(both = paste(out$sentiment, out$summary))
+  par_custom <- parallel(sentiment = m1, summary = m2, .combine = my_combiner)
+  tmp2 <- withr::local_tempfile(fileext = ".json")
+  save_program(par_custom, tmp2, registry = list(my_combiner = my_combiner))
+  restored_custom <- load_program(
+    tmp2,
+    registry = list(my_combiner = my_combiner)
+  )
+  expect_s3_class(restored_custom, "ParallelModule")
+  expect_true(is.function(restored_custom$combine_fn))
+})
+
+test_that("ParallelModule emits nested lifecycle events and OpenTelemetry spans", {
+  skip_if_not_installed("otel")
+  skip_if_not_installed("otelsdk")
+  local_reset_cache()
+
+  b1 <- module_fn("text -> upper", function(text) list(upper = toupper(text)))
+  b2 <- module_fn("text -> n: integer", function(text) list(n = nchar(text)))
+  par_mod <- parallel(upper = b1, length = b2)
+
+  events <- list()
+  listener <- lifecycle_listener(function(e) {
+    events[[length(events) + 1L]] <<- e
+  })
+
+  recorded <- otelsdk::with_otel_record({
+    with_otel_tracing(
+      with_lifecycle_listener(listener, run(par_mod, text = "hello"))
+    )
+  })
+
+  mod_start <- Filter(
+    function(e) e$component_kind == "module" && e$phase == "start",
+    events
+  )[[1L]]
+  branch_starts <- Filter(
+    function(e) e$component_kind == "pipeline_step" && e$phase == "start",
+    events
+  )
+  expect_length(branch_starts, 2L)
+  expect_identical(branch_starts[[1L]]$parent_id, mod_start$call_id)
+  expect_identical(branch_starts[[2L]]$parent_id, mod_start$call_id)
+  expect_identical(
+    vapply(branch_starts, `[[`, character(1), "component_name"),
+    c("upper", "length")
+  )
+
+  otel_mod <- Filter(
+    function(sp) identical(sp$name, "dsprrr.module ParallelModule"),
+    unname(recorded$traces)
+  )
+  otel_branches <- Filter(
+    function(sp) grepl("^dsprrr\\.pipeline\\.step ", sp$name),
+    unname(recorded$traces)
+  )
+  expect_length(otel_mod, 1L)
+  expect_length(otel_branches, 2L)
+  expect_true(all(vapply(
+    otel_branches,
+    function(sp) identical(sp$parent, otel_mod[[1L]]$span_id),
+    logical(1)
+  )))
+})

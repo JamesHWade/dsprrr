@@ -1,0 +1,1065 @@
+# ParallelModule for concurrent heterogeneous submodule execution ----------
+
+#' Derive a combined Signature for a ParallelModule
+#' @noRd
+parallel_derive_signature <- function(
+  modules,
+  combine_fn = NULL,
+  output_type = NULL
+) {
+  branch_names <- names(modules)
+  combined_inputs <- list()
+  seen_names <- character()
+
+  for (mod in modules) {
+    for (spec in mod$signature@inputs) {
+      if (!spec$name %in% seen_names) {
+        seen_names <- c(seen_names, spec$name)
+        combined_inputs[[length(combined_inputs) + 1L]] <- spec
+      }
+    }
+  }
+
+  derived_output <- if (!is.null(output_type)) {
+    output_type
+  } else if (is.null(combine_fn)) {
+    props <- lapply(modules, function(mod) mod$signature@output_type)
+    names(props) <- branch_names
+    do.call(ellmer::type_object, props)
+  } else {
+    ellmer::type_object()
+  }
+
+  instructions <- paste0(
+    "Parallel execution across ",
+    length(modules),
+    " branches: ",
+    paste(branch_names, collapse = ", ")
+  )
+
+  Signature(
+    inputs = combined_inputs,
+    output_type = derived_output,
+    instructions = instructions
+  )
+}
+
+#' Normalize branch names for a ParallelModule
+#' @noRd
+parallel_normalize_modules <- function(modules, call = rlang::caller_env()) {
+  if (!is.list(modules) || length(modules) == 0L) {
+    cli::cli_abort(
+      "{.arg modules} must be a non-empty list of Module objects",
+      call = call
+    )
+  }
+
+  for (i in seq_along(modules)) {
+    if (!inherits(modules[[i]], "Module")) {
+      cli::cli_abort(
+        c(
+          "All branches in {.fn parallel} must be Module objects",
+          "x" = "Branch {i} is {.cls {class(modules[[i]])[1L]}}."
+        ),
+        call = call
+      )
+    }
+  }
+
+  nms <- names(modules)
+  if (is.null(nms)) {
+    nms <- paste0("branch_", seq_along(modules))
+  } else {
+    missing_idx <- which(is.na(nms) | !nzchar(nms))
+    if (length(missing_idx) > 0L) {
+      nms[missing_idx] <- paste0("branch_", missing_idx)
+    }
+    if (anyDuplicated(nms)) {
+      dups <- unique(nms[duplicated(nms)])
+      cli::cli_abort(
+        c(
+          "Branch names in {.fn parallel} must be unique",
+          "x" = "Duplicate branch name{?s}: {.val {dups}}"
+        ),
+        call = call
+      )
+    }
+  }
+
+  names(modules) <- nms
+  modules
+}
+
+#' Subset shared inputs to the fields expected by one branch module
+#' @noRd
+parallel_branch_inputs <- function(branch, inputs) {
+  branch_input_names <- get_signature_input_names(branch$signature)
+  if (length(branch_input_names) == 0L) {
+    return(list())
+  }
+  present <- intersect(branch_input_names, names(inputs))
+  inputs[present]
+}
+
+#' Isolate a shared Chat across multiple parallel branches
+#' @noRd
+parallel_branch_chats <- function(llm, n_branches) {
+  if (is.null(llm)) {
+    return(rep(list(NULL), n_branches))
+  }
+  if (n_branches <= 1L) {
+    return(list(llm))
+  }
+  batch_chat_branches(llm, n_branches)
+}
+
+#' Parallel Module R6 Class
+#'
+#' @description
+#' Runs multiple heterogeneous submodules on the same input (sequentially,
+#' across `mirai` workers via [concurrency_control()], or concurrently on the
+#' event loop via [run_async()]) and collects their outputs as a named list or
+#' via a custom combiner function.
+#'
+#' @keywords internal
+#' @noRd
+ParallelModule <- R6::R6Class(
+  "ParallelModule",
+  inherit = Module,
+  public = list(
+    #' @field modules Named list of child Module objects
+    modules = NULL,
+
+    #' @field combine_fn Optional function combining the named list of branch outputs
+    combine_fn = NULL,
+
+    #' @field on_error Policy when a branch fails: `"error"` or `"null"`
+    on_error = "error",
+
+    #' @description
+    #' Initialize a ParallelModule
+    #' @param modules Non-empty list of Module objects (named or unnamed)
+    #' @param combine_fn Optional function taking the named list of branch outputs
+    #' @param on_error `"error"` (abort on branch failure) or `"null"` (warn and
+    #'   record `NULL` for failed branches)
+    #' @param output_type Optional ellmer output Type override when `combine_fn`
+    #'   is provided
+    #' @param config Optional configuration list
+    #' @param chat Optional ellmer Chat object
+    initialize = function(
+      modules,
+      combine_fn = NULL,
+      on_error = c("error", "null"),
+      output_type = NULL,
+      config = list(),
+      chat = NULL
+    ) {
+      modules <- parallel_normalize_modules(modules)
+      on_error <- rlang::arg_match(on_error)
+      if (!is.null(combine_fn) && !is.function(combine_fn)) {
+        cli::cli_abort("{.arg .combine} must be a function or {.code NULL}")
+      }
+
+      sig <- parallel_derive_signature(
+        modules,
+        combine_fn = combine_fn,
+        output_type = output_type
+      )
+
+      super$initialize(
+        signature = sig,
+        config = config,
+        chat = chat
+      )
+
+      self$modules <- modules
+      self$combine_fn <- combine_fn
+      self$on_error <- on_error
+      self$state$branch_results <- list()
+    },
+
+    #' @description
+    #' Inputs supplied by every branch that declares them
+    #' @return Character vector of input names
+    supplied_inputs = function() {
+      all_inputs <- get_signature_input_names(self$signature)
+      if (length(all_inputs) == 0L) {
+        return(character())
+      }
+      supplied <- character()
+      for (name in all_inputs) {
+        declaring <- Filter(
+          function(mod) name %in% get_signature_input_names(mod$signature),
+          self$modules
+        )
+        if (
+          length(declaring) > 0L &&
+            all(vapply(
+              declaring,
+              function(mod) name %in% mod$supplied_inputs(),
+              logical(1)
+            ))
+        ) {
+          supplied <- c(supplied, name)
+        }
+      }
+      supplied
+    },
+
+    #' @description
+    #' Execute all child branches on one input record
+    #' @param batch Named list or one-row data frame of inputs
+    #' @param .llm Optional ellmer Chat object
+    #' @param trace Logical whether to record a trace on this module
+    #' @param .cache Optional cache control forwarded to branches
+    #' @param .concurrency Optional [concurrency_control()] policy
+    #' @param ... Additional arguments forwarded to branches
+    #' @return Tibble with `output`, `chat`, and `metadata` list-columns
+    forward = function(
+      batch,
+      .llm = NULL,
+      trace = TRUE,
+      .cache = NULL,
+      .concurrency = NULL,
+      ...
+    ) {
+      inputs <- single_row_forward_inputs(batch, self)
+      start_time <- Sys.time()
+      n_branches <- length(self$modules)
+      branch_names <- names(self$modules)
+      effective_llm <- .llm %||% self$chat
+
+      concurrency <- resolve_concurrency_control(.concurrency)
+      use_mirai <- identical(concurrency$backend, "mirai") && n_branches > 1L
+
+      if (use_mirai) {
+        outcome <- private$forward_mirai(
+          inputs = inputs,
+          llm = effective_llm,
+          cache = .cache,
+          concurrency = concurrency
+        )
+      } else {
+        outcome <- private$forward_sequential(
+          inputs = inputs,
+          llm = effective_llm,
+          cache = .cache,
+          ...
+        )
+      }
+
+      branch_outputs <- outcome$outputs
+      branch_metadata <- outcome$metadata
+      branch_chats <- outcome$chats
+      branch_errors <- outcome$errors
+      n_errors <- sum(nzchar(branch_errors))
+
+      final_output <- if (is.null(self$combine_fn)) {
+        branch_outputs
+      } else {
+        tryCatch(
+          self$combine_fn(branch_outputs),
+          error = function(e) {
+            cli::cli_abort(
+              c(
+                "Combiner function failed in ParallelModule",
+                "x" = "{conditionMessage(e)}"
+              ),
+              class = "dsprrr_parallel_combine_error",
+              parent = e
+            )
+          }
+        )
+      }
+
+      end_time <- Sys.time()
+      latency_ms <- as.numeric(difftime(end_time, start_time, units = "secs")) *
+        1000
+
+      ok_metadata <- branch_metadata[!nzchar(branch_errors)]
+      usage <- aggregate_module_usage_metadata(
+        ok_metadata,
+        unknown_attempt = n_errors > 0L
+      )
+      aggregated_metadata <- list(
+        timestamp = end_time,
+        n_branches = n_branches,
+        n_succeeded = n_branches - n_errors,
+        n_errors = n_errors,
+        branch_names = branch_names,
+        branch_errors = branch_errors,
+        branch_metadata = branch_metadata,
+        backend = if (use_mirai) "mirai" else "sequential",
+        input_tokens = usage$input_tokens,
+        output_tokens = usage$output_tokens,
+        total_tokens = usage$total_tokens,
+        provider_calls = usage$provider_calls,
+        cost = usage$cost,
+        latency_ms = latency_ms
+      )
+
+      self$state$branch_results <- list(
+        outputs = branch_outputs,
+        metadata = branch_metadata,
+        errors = branch_errors
+      )
+
+      if (isTRUE(trace)) {
+        trace_entry <- list(
+          timestamp = end_time,
+          inputs = inputs,
+          output = final_output,
+          branch_outputs = branch_outputs,
+          branch_metadata = branch_metadata,
+          branch_errors = branch_errors,
+          metadata = aggregated_metadata
+        )
+        self$state$traces <- append(self$state$traces, list(trace_entry))
+      }
+
+      last_chat <- NULL
+      for (ch in rev(branch_chats)) {
+        if (!is.null(ch)) {
+          last_chat <- ch
+          break
+        }
+      }
+
+      tibble::tibble(
+        output = list(final_output),
+        chat = list(last_chat),
+        metadata = list(aggregated_metadata)
+      )
+    },
+
+    #' @description
+    #' Check whether all branches are compiled
+    #' @return Logical scalar
+    is_compiled = function() {
+      isTRUE(self$state$compiled) ||
+        all(vapply(self$modules, function(m) m$is_compiled(), logical(1)))
+    },
+
+    #' @description
+    #' Create a fresh uncompiled copy preserving branch structure
+    #' @return New ParallelModule
+    reset_copy = function() {
+      copied_modules <- lapply(self$modules, function(m) m$reset_copy())
+      names(copied_modules) <- names(self$modules)
+      ParallelModule$new(
+        modules = copied_modules,
+        combine_fn = self$combine_fn,
+        on_error = self$on_error,
+        config = self$config,
+        chat = private$clone_chat(self$chat)
+      )
+    },
+
+    #' @description
+    #' Print summary of ParallelModule
+    print = function() {
+      cli::cli_h2("ParallelModule")
+      cli::cli_text("Branches: {.val {length(self$modules)}}")
+      for (name in names(self$modules)) {
+        mod <- self$modules[[name]]
+        cli::cli_bullets(c(
+          "*" = "{.field {name}}: {.cls {class(mod)[1L]}}"
+        ))
+      }
+      cli::cli_text(
+        "Combiner: {if (is.null(self$combine_fn)) 'named list (default)' else 'custom function'}"
+      )
+      cli::cli_text("On error: {.val {self$on_error}}")
+      invisible(self)
+    }
+  ),
+  private = list(
+    forward_sequential = function(inputs, llm, cache, ...) {
+      n_branches <- length(self$modules)
+      branch_names <- names(self$modules)
+      branch_chats <- parallel_branch_chats(llm, n_branches)
+
+      outputs <- stats::setNames(vector("list", n_branches), branch_names)
+      metadata <- stats::setNames(vector("list", n_branches), branch_names)
+      chats <- stats::setNames(vector("list", n_branches), branch_names)
+      errors <- stats::setNames(character(n_branches), branch_names)
+
+      for (i in seq_len(n_branches)) {
+        name <- branch_names[[i]]
+        branch <- self$modules[[i]]
+        branch_in <- parallel_branch_inputs(branch, inputs)
+
+        res <- tryCatch(
+          lifecycle_with_span(
+            component_kind = "pipeline_step",
+            component_name = name,
+            expr = branch$forward(
+              branch_in,
+              .llm = branch_chats[[i]],
+              trace = FALSE,
+              .cache = cache,
+              ...
+            ),
+            attributes = list(
+              parallel = TRUE,
+              branch = name,
+              step = as.integer(i),
+              n_steps = as.integer(n_branches),
+              module_class = class(branch)[1L]
+            ),
+            payload = list(inputs = branch_in),
+            module = branch,
+            on_end = function(r) {
+              list(
+                usage = lifecycle_build_usage(
+                  metadata = r$metadata[[1L]],
+                  chat = r$chat[[1L]]
+                ),
+                payload = list(output = r$output[[1L]])
+              )
+            }
+          ),
+          error = function(e) e
+        )
+
+        if (inherits(res, "condition")) {
+          err_msg <- conditionMessage(res)
+          if (identical(self$on_error, "error")) {
+            cli::cli_abort(
+              c(
+                "Parallel branch {.field {name}} failed",
+                "x" = "{err_msg}"
+              ),
+              class = "dsprrr_parallel_branch_error",
+              branch = name,
+              parent = res
+            )
+          }
+          cli::cli_warn(
+            c(
+              "Parallel branch {.field {name}} ({.cls {class(branch)[1L]}}) failed",
+              "x" = "{err_msg}",
+              "i" = "Returning {.code NULL} for branch {.field {name}} because {.code .on_error = \"null\"}."
+            ),
+            class = "dsprrr_parallel_branch_warning"
+          )
+          errors[[i]] <- err_msg
+          outputs[i] <- list(NULL)
+          metadata[[i]] <- list(error = err_msg)
+          chats[i] <- list(NULL)
+        } else {
+          outputs[i] <- list(res$output[[1L]])
+          metadata[[i]] <- res$metadata[[1L]] %||% list()
+          chats[i] <- list(res$chat[[1L]])
+        }
+      }
+
+      list(
+        outputs = outputs,
+        metadata = metadata,
+        chats = chats,
+        errors = errors
+      )
+    },
+
+    forward_mirai = function(inputs, llm, cache, concurrency) {
+      n_branches <- length(self$modules)
+      branch_names <- names(self$modules)
+      n_workers <- min(n_branches, max(1L, as.integer(concurrency$max_active)))
+      namespace_path <- getNamespaceInfo(asNamespace("dsprrr"), "path")
+
+      branch_llms <- if (is.null(llm)) {
+        rep(list(NULL), n_branches)
+      } else {
+        parallel_branch_chats(llm, n_branches)
+      }
+
+      worker_fn <- function(branch, branch_in, branch_llm, cache, ns_path) {
+        if (
+          file.exists(file.path(ns_path, "R", "module-base.R")) &&
+            rlang::is_installed("pkgload")
+        ) {
+          pkgload::load_all(ns_path, quiet = TRUE)
+        } else {
+          loadNamespace("dsprrr")
+        }
+        started_at <- Sys.time()
+        res <- tryCatch(
+          branch$forward(
+            branch_in,
+            .llm = branch_llm,
+            trace = FALSE,
+            .cache = cache
+          ),
+          error = function(e) e
+        )
+        ended_at <- Sys.time()
+        if (inherits(res, "condition")) {
+          return(list(
+            ok = FALSE,
+            error = conditionMessage(res),
+            started_at = started_at,
+            ended_at = ended_at
+          ))
+        }
+        list(
+          ok = TRUE,
+          output = res$output[[1L]],
+          metadata = res$metadata[[1L]] %||% list(),
+          started_at = started_at,
+          ended_at = ended_at
+        )
+      }
+
+      profile <- new_dsprrr_mirai_profile()
+      tasks <- vector("list", n_branches)
+      mirai::daemons(n = n_workers, dispatcher = TRUE, .compute = profile)
+      on.exit(
+        shutdown_dsprrr_mirai_profile(
+          profile = profile,
+          tasks = Filter(Negate(is.null), tasks),
+          strict = FALSE
+        ),
+        add = TRUE
+      )
+
+      task_timeout_ms <- if (is.finite(concurrency$task_timeout)) {
+        max(1, ceiling(concurrency$task_timeout * 1000))
+      } else {
+        NULL
+      }
+
+      for (i in seq_len(n_branches)) {
+        branch <- self$modules[[i]]
+        branch_in <- parallel_branch_inputs(branch, inputs)
+        tasks[[i]] <- mirai::mirai(
+          .expr = worker_fn(branch, branch_in, branch_llm, cache, ns_path),
+          .args = list(
+            worker_fn = worker_fn,
+            branch = branch,
+            branch_in = branch_in,
+            branch_llm = branch_llms[[i]],
+            cache = cache,
+            ns_path = namespace_path
+          ),
+          .timeout = task_timeout_ms,
+          .compute = profile
+        )
+      }
+
+      outputs <- stats::setNames(vector("list", n_branches), branch_names)
+      metadata <- stats::setNames(vector("list", n_branches), branch_names)
+      chats <- stats::setNames(vector("list", n_branches), branch_names)
+      errors <- stats::setNames(character(n_branches), branch_names)
+
+      for (i in seq_len(n_branches)) {
+        name <- branch_names[[i]]
+        raw <- mirai::call_mirai(tasks[[i]])$data
+        is_mirai_err <- mirai::is_mirai_error(raw) ||
+          mirai::is_error_value(raw)
+        ok <- !is_mirai_err && is.list(raw) && isTRUE(raw$ok)
+
+        if (!ok) {
+          err_msg <- if (is_mirai_err) {
+            as.character(raw)
+          } else if (is.list(raw) && !is.null(raw$error)) {
+            as.character(raw$error)
+          } else {
+            "Parallel mirai branch worker failed"
+          }
+          if (has_active_lifecycle_listeners(self)) {
+            cid <- next_lifecycle_id("call")
+            lifecycle_emit(
+              component_kind = "pipeline_step",
+              component_name = name,
+              phase = "start",
+              status = "running",
+              call_id = cid,
+              attributes = list(
+                parallel = TRUE,
+                backend = "mirai",
+                branch = name,
+                step = as.integer(i),
+                n_steps = as.integer(n_branches)
+              ),
+              module = self
+            )
+            lifecycle_emit(
+              component_kind = "pipeline_step",
+              component_name = name,
+              phase = "error",
+              status = "error",
+              call_id = cid,
+              error = err_msg,
+              attributes = list(
+                parallel = TRUE,
+                backend = "mirai",
+                branch = name,
+                step = as.integer(i),
+                n_steps = as.integer(n_branches)
+              ),
+              module = self
+            )
+          }
+          if (identical(self$on_error, "error")) {
+            cli::cli_abort(
+              c(
+                "Parallel branch {.field {name}} failed",
+                "x" = "{err_msg}"
+              ),
+              class = "dsprrr_parallel_branch_error",
+              branch = name
+            )
+          }
+          cli::cli_warn(
+            c(
+              "Parallel branch {.field {name}} failed in mirai worker",
+              "x" = "{err_msg}",
+              "i" = "Returning {.code NULL} for branch {.field {name}} because {.code .on_error = \"null\"}."
+            ),
+            class = "dsprrr_parallel_branch_warning"
+          )
+          errors[[i]] <- err_msg
+          outputs[i] <- list(NULL)
+          metadata[[i]] <- list(error = err_msg, backend = "mirai")
+        } else {
+          outputs[i] <- list(raw$output)
+          metadata[[i]] <- raw$metadata
+          if (has_active_lifecycle_listeners(self)) {
+            cid <- next_lifecycle_id("call")
+            dur <- as.numeric(difftime(
+              raw$ended_at,
+              raw$started_at,
+              units = "secs"
+            )) *
+              1000
+            lifecycle_emit(
+              component_kind = "pipeline_step",
+              component_name = name,
+              phase = "start",
+              status = "running",
+              call_id = cid,
+              timestamp = raw$started_at,
+              attributes = list(
+                parallel = TRUE,
+                backend = "mirai",
+                branch = name,
+                step = as.integer(i),
+                n_steps = as.integer(n_branches)
+              ),
+              module = self
+            )
+            lifecycle_emit(
+              component_kind = "pipeline_step",
+              component_name = name,
+              phase = "end",
+              status = "ok",
+              call_id = cid,
+              timestamp = raw$ended_at,
+              duration_ms = dur,
+              usage = lifecycle_build_usage(metadata = raw$metadata),
+              attributes = list(
+                parallel = TRUE,
+                backend = "mirai",
+                branch = name,
+                step = as.integer(i),
+                n_steps = as.integer(n_branches)
+              ),
+              payload = list(output = raw$output),
+              module = self
+            )
+          }
+        }
+      }
+
+      list(
+        outputs = outputs,
+        metadata = metadata,
+        chats = chats,
+        errors = errors
+      )
+    }
+  )
+)
+
+#' Run heterogeneous modules in parallel on the same input
+#'
+#' @description
+#' `parallel()` combines two or more modules (possibly with different output
+#' signatures or module types) into a single `ParallelModule` that fans one
+#' input out to every branch and collects the results into a named list (or a
+#' custom `.combine` output). Like [pipeline()] and [ensemble()], a
+#' `ParallelModule` composes with `%>>%`, participates in [module_graph()],
+#' saves and reloads with [save_program()] / [load_program()], and emits
+#' nested lifecycle and OpenTelemetry spans.
+#'
+#' @details
+#' ## Concurrency
+#'
+#' - `run(par_mod, ...)`: executes branches sequentially by default, using
+#'   isolated cloned Chats when a shared `.llm` is supplied.
+#' - `run(par_mod, ..., .concurrency = concurrency_control(backend = "mirai"))`:
+#'   dispatches branches concurrently across local `mirai` workers.
+#' - `run_async(par_mod, ...)`: launches all branches concurrently on the
+#'   `promises` event loop via `promises::promise_all()`, combining async
+#'   prediction / ReAct / nested parallel branches with synchronous callable
+#'   branches seamlessly.
+#'
+#' ## Pipeline composition
+#'
+#' With `.combine = NULL` (the default), `parallel()` produces a named list
+#' whose fields match the branch names, so it can fan out and fan back into a
+#' downstream synthesis step with `%>>%`:
+#' `parallel(sentiment = sent_mod, summary = sum_mod) %>>% synthesize_mod`.
+#'
+#' @param ... Named or unnamed Module objects to run as branches. Cannot be
+#'   combined with `.modules`.
+#' @param .modules Optional list of Module objects as an alternative to `...`.
+#' @param .combine Optional function taking the named list of branch outputs
+#'   and returning a combined output. When `NULL` (default), returns the named
+#'   list directly.
+#' @param .on_error Behavior when a branch fails: `"error"` (the default)
+#'   aborts with class `dsprrr_parallel_branch_error`; `"null"` warns, stores
+#'   `NULL` for that branch, and returns the remaining branch outputs.
+#' @param .output_type Optional ellmer output type overriding the inferred
+#'   output schema when `.combine` is provided.
+#' @param .config Optional list of module configuration parameters.
+#' @param .chat Optional default ellmer Chat object for branches that do not
+#'   carry their own Chat.
+#'
+#' @return A `ParallelModule` R6 object.
+#' @export
+#' @family composition
+#' @examples
+#' upper <- module_fn("text -> upper", function(text) list(upper = toupper(text)))
+#' nchars <- module_fn("text -> n", function(text) list(n = nchar(text)))
+#'
+#' both <- parallel(upper = upper, length = nchars)
+#' run(both, text = "hello")
+#'
+#' # Fan-out into a downstream synthesis step
+#' summarize <- module_fn(
+#'   "upper, length -> report",
+#'   function(upper, length) list(report = paste0(upper$upper, " (", length$n, ")"))
+#' )
+#' run(both %>>% summarize, text = "hello")
+parallel <- function(
+  ...,
+  .modules = NULL,
+  .combine = NULL,
+  .on_error = c("error", "null"),
+  .output_type = NULL,
+  .config = list(),
+  .chat = NULL
+) {
+  dots <- rlang::list2(...)
+  if (length(dots) > 0L && !is.null(.modules)) {
+    cli::cli_abort(
+      "Supply branches via {.arg ...} or {.arg .modules}, not both"
+    )
+  }
+  modules <- if (!is.null(.modules)) .modules else dots
+  on_error <- rlang::arg_match(.on_error)
+
+  ParallelModule$new(
+    modules = modules,
+    combine_fn = .combine,
+    on_error = on_error,
+    output_type = .output_type,
+    config = .config,
+    chat = .chat
+  )
+}
+
+#' Asynchronous concurrent execution for ParallelModule
+#' @noRd
+parallel_run_async <- function(
+  module,
+  inputs,
+  llm = NULL,
+  return_format = "simple",
+  trace_fields = NULL,
+  cache = NULL
+) {
+  rlang::check_installed("promises", reason = "for asynchronous execution")
+
+  invocation_context <- capture_async_execution_context(
+    trace_fields,
+    module = module
+  )
+  started_at <- Sys.time()
+  n_branches <- length(module$modules)
+  branch_names <- names(module$modules)
+  effective_llm <- llm %||% module$chat
+  branch_chats <- parallel_branch_chats(effective_llm, n_branches)
+
+  module_span <- lifecycle_start_span(
+    component_kind = "module",
+    component_name = class(module)[1L],
+    attributes = list(
+      module_class = class(module)[1L],
+      return_format = return_format,
+      backend = "async",
+      n_branches = as.integer(n_branches)
+    ),
+    payload = list(inputs = inputs),
+    module = module,
+    parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
+    listeners = invocation_context$lifecycle_listeners %||% list()
+  )
+  invocation_context$lifecycle_call_id <- module_span$call_id
+  if (length(module_span$listeners) > 0L) {
+    invocation_context$lifecycle_listeners <- module_span$listeners
+  }
+
+  launch_branch <- function(i) {
+    name <- branch_names[[i]]
+    branch <- module$modules[[i]]
+    branch_in <- parallel_branch_inputs(branch, inputs)
+    branch_chat <- branch_chats[[i]]
+
+    step_span <- lifecycle_start_span(
+      component_kind = "pipeline_step",
+      component_name = name,
+      attributes = list(
+        parallel = TRUE,
+        backend = "async",
+        branch = name,
+        step = as.integer(i),
+        n_steps = as.integer(n_branches),
+        module_class = class(branch)[1L]
+      ),
+      payload = list(inputs = branch_in),
+      module = branch,
+      parent_id = module_span$call_id,
+      listeners = module_span$listeners
+    )
+
+    branch_ctx <- invocation_context
+    branch_ctx$lifecycle_call_id <- step_span$call_id
+    branch_listeners <- active_lifecycle_listeners(
+      module = branch,
+      extra = module_span$listeners
+    )
+    if (length(branch_listeners) > 0L) {
+      branch_ctx$lifecycle_listeners <- branch_listeners
+    }
+
+    branch_promise <- with_dsprrr_context(branch_ctx, {
+      tryCatch(
+        {
+          if (
+            direct_provider_async_supported(branch) ||
+              inherits(branch, c("ReactModule", "ParallelModule"))
+          ) {
+            do.call(
+              run_async,
+              c(
+                list(module = branch),
+                branch_in,
+                list(
+                  .llm = branch_chat,
+                  .return_format = "structured",
+                  .trace_context = trace_fields$trace_context %||% list(),
+                  .cache = cache
+                )
+              )
+            )
+          } else {
+            res <- branch$forward(
+              branch_in,
+              .llm = branch_chat,
+              trace = FALSE,
+              .cache = cache
+            )
+            promises::promise_resolve(structure(
+              list(
+                output = res$output[[1L]],
+                chat = res$chat[[1L]],
+                metadata = res$metadata[[1L]] %||% list()
+              ),
+              class = "dsprrr_result"
+            ))
+          }
+        },
+        error = function(e) promises::promise_reject(e)
+      )
+    })
+
+    promises::then(
+      branch_promise,
+      onFulfilled = function(res) {
+        with_dsprrr_context_sync(branch_ctx, {
+          lifecycle_end_span(
+            step_span,
+            usage = lifecycle_build_usage(
+              metadata = res$metadata,
+              chat = res$chat
+            ),
+            payload = list(output = res$output)
+          )
+          list(
+            ok = TRUE,
+            output = res$output,
+            metadata = res$metadata %||% list(),
+            chat = res$chat,
+            error = ""
+          )
+        })
+      },
+      onRejected = function(err) {
+        with_dsprrr_context_sync(branch_ctx, {
+          lifecycle_error_span(step_span, error = err)
+          if (identical(module$on_error, "error")) {
+            cli::cli_abort(
+              c(
+                "Parallel branch {.field {name}} failed",
+                "x" = "{conditionMessage(err)}"
+              ),
+              class = "dsprrr_parallel_branch_error",
+              branch = name,
+              parent = err
+            )
+          }
+          cli::cli_warn(
+            c(
+              "Parallel branch {.field {name}} ({.cls {class(branch)[1L]}}) failed",
+              "x" = "{conditionMessage(err)}",
+              "i" = "Returning {.code NULL} for branch {.field {name}} because {.code .on_error = \"null\"}."
+            ),
+            class = "dsprrr_parallel_branch_warning"
+          )
+          list(
+            ok = FALSE,
+            output = NULL,
+            metadata = list(error = conditionMessage(err)),
+            chat = NULL,
+            error = conditionMessage(err)
+          )
+        })
+      }
+    )
+  }
+
+  branch_promises <- stats::setNames(
+    lapply(seq_len(n_branches), launch_branch),
+    branch_names
+  )
+
+  result_promise <- with_dsprrr_context(
+    invocation_context,
+    promises::then(
+      promises::promise_all(.list = branch_promises),
+      onFulfilled = function(settled) {
+        with_dsprrr_context_sync(invocation_context, {
+          branch_outputs <- lapply(settled, `[[`, "output")
+          branch_metadata <- lapply(settled, `[[`, "metadata")
+          branch_chats <- lapply(settled, `[[`, "chat")
+          branch_errors <- vapply(settled, `[[`, character(1), "error")
+          n_errors <- sum(nzchar(branch_errors))
+
+          final_output <- if (is.null(module$combine_fn)) {
+            branch_outputs
+          } else {
+            tryCatch(
+              module$combine_fn(branch_outputs),
+              error = function(e) {
+                cli::cli_abort(
+                  c(
+                    "Combiner function failed in ParallelModule",
+                    "x" = "{conditionMessage(e)}"
+                  ),
+                  class = "dsprrr_parallel_combine_error",
+                  parent = e
+                )
+              }
+            )
+          }
+
+          ended_at <- Sys.time()
+          latency_ms <- as.numeric(difftime(
+            ended_at,
+            started_at,
+            units = "secs"
+          )) *
+            1000
+          ok_metadata <- branch_metadata[!nzchar(branch_errors)]
+          usage <- aggregate_module_usage_metadata(
+            ok_metadata,
+            unknown_attempt = n_errors > 0L
+          )
+          aggregated_metadata <- list(
+            timestamp = ended_at,
+            n_branches = n_branches,
+            n_succeeded = n_branches - n_errors,
+            n_errors = n_errors,
+            branch_names = branch_names,
+            branch_errors = branch_errors,
+            branch_metadata = branch_metadata,
+            backend = "async",
+            input_tokens = usage$input_tokens,
+            output_tokens = usage$output_tokens,
+            total_tokens = usage$total_tokens,
+            provider_calls = usage$provider_calls,
+            cost = usage$cost,
+            latency_ms = latency_ms
+          )
+
+          module$state$branch_results <- list(
+            outputs = branch_outputs,
+            metadata = branch_metadata,
+            errors = branch_errors
+          )
+          trace_entry <- list(
+            timestamp = ended_at,
+            inputs = inputs,
+            output = final_output,
+            branch_outputs = branch_outputs,
+            branch_metadata = branch_metadata,
+            branch_errors = branch_errors,
+            metadata = aggregated_metadata
+          )
+          module$state$traces <- append(module$state$traces, list(trace_entry))
+
+          lifecycle_end_span(
+            module_span,
+            usage = lifecycle_build_usage(metadata = aggregated_metadata),
+            payload = list(output = final_output)
+          )
+
+          if (identical(return_format, "simple")) {
+            final_output
+          } else {
+            last_chat <- NULL
+            for (ch in rev(branch_chats)) {
+              if (!is.null(ch)) {
+                last_chat <- ch
+                break
+              }
+            }
+            trace_context_annotate_result(
+              structure(
+                list(
+                  output = final_output,
+                  chat = last_chat,
+                  metadata = aggregated_metadata
+                ),
+                class = "dsprrr_result"
+              ),
+              fields = trace_fields
+            )
+          }
+        })
+      },
+      onRejected = function(err) {
+        with_dsprrr_context_sync(invocation_context, {
+          lifecycle_error_span(module_span, error = err)
+          rlang::cnd_signal(err)
+        })
+      }
+    )
+  )
+
+  attr(result_promise, "dsprrr_trace_context") <- trace_fields
+  result_promise
+}

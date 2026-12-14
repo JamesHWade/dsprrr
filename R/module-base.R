@@ -297,7 +297,15 @@ Module <- R6::R6Class(
         }
 
         # Single input processing
-        result <- if (is.null(.history)) {
+        result <- if (inherits(self, "ParallelModule")) {
+          self$forward(
+            inputs,
+            .llm = .llm,
+            trace = TRUE,
+            .cache = .cache,
+            .concurrency = .concurrency
+          )
+        } else if (is.null(.history)) {
           self$forward(inputs, .llm = .llm, trace = TRUE, .cache = .cache)
         } else {
           do.call(

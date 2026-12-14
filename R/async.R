@@ -142,6 +142,43 @@ run_async <- function(
       control = .control
     ))
   }
+  if (inherits(module, "ParallelModule")) {
+    if (!is.null(.control)) {
+      cli::cli_abort(
+        "{.arg .control} is supported only for ReAct modules",
+        class = "dsprrr_async_control_unsupported"
+      )
+    }
+    inputs <- list(...)
+    validate_signature_inputs(
+      module$signature,
+      inputs,
+      missing = "error",
+      extra = "warn",
+      type = "warn",
+      context = "inputs",
+      supplied = module$supplied_inputs()
+    )
+    input_contract <- module_input_contract(module, inputs)
+    if (!identical(input_contract$kind, "scalar")) {
+      cli::cli_abort(
+        c(
+          "Async ParallelModule execution requires scalar inputs",
+          "x" = "The supplied inputs describe {.val {input_contract$kind}} values.",
+          "i" = "Call the module once per scalar input set with {.fn run_async}."
+        ),
+        class = "dsprrr_parallel_async_batch_unsupported"
+      )
+    }
+    return(parallel_run_async(
+      module = module,
+      inputs = inputs,
+      llm = .llm,
+      return_format = .return_format,
+      trace_fields = invocation_trace_fields,
+      cache = .cache
+    ))
+  }
   if (!is.null(.control)) {
     cli::cli_abort(
       "{.arg .control} is supported only for ReAct modules",

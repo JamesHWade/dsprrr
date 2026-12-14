@@ -1,5 +1,12 @@
 # dsprrr (development version)
 
+* Added `parallel()` (`ParallelModule`) for executing heterogeneous submodules
+  on the same input sequentially, concurrently across `mirai` workers via
+  `concurrency_control()`, or concurrently on the event loop via `run_async()`.
+  Supports custom `.combine` reducers, `.on_error = "null"` partial resilience,
+  `%>>%` fan-out/fan-in pipelines, `module_graph()`, `save_program()` /
+  `load_program()`, lifecycle events, and OpenTelemetry spans (#234).
+
 * Added OpenTelemetry tracing over the lifecycle event protocol with
   `otel_lifecycle_listener()`, `with_otel_tracing()`, and
   `local_otel_tracing()`. Semantic parent spans wrap modules, pipeline steps,
