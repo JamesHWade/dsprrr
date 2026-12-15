@@ -718,3 +718,29 @@ test_that("ReAct tool calls emit nested tool lifecycle spans", {
   expect_false(is.na(tool_starts[[1L]]$parent_id))
   expect_gte(tool_ends[[1L]]$duration_ms, 0)
 })
+
+test_that("listener error isolation holds even when options(warn = 2) is active", {
+  local_reset_cache()
+  withr::local_options(warn = 2)
+
+  failing <- lifecycle_listener(
+    function(e) stop("callback boom"),
+    name = "failing"
+  )
+  sibling_events <- list()
+  healthy <- lifecycle_listener(
+    function(e) {
+      sibling_events[[length(sibling_events) + 1L]] <<- e
+    },
+    name = "healthy"
+  )
+
+  mod <- module_fn("x -> y", function(x) list(y = paste0("ok:", x)))
+  res <- with_lifecycle_listener(
+    list(failing, healthy),
+    run(mod, x = "hi")
+  )
+
+  expect_identical(res$y, "ok:hi")
+  expect_true(length(sibling_events) >= 2L)
+})

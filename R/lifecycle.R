@@ -704,13 +704,16 @@ lifecycle_emit <- function(
       },
       error = function(err) {
         label <- listener$name %||% listener$id
-        cli::cli_warn(
-          c(
-            "Lifecycle listener {.val {label}} failed during {.val {component_kind}:{phase}}",
-            "x" = "{conditionMessage(err)}",
-            "i" = "Listener errors do not alter execution results."
+        tryCatch(
+          cli::cli_warn(
+            c(
+              "Lifecycle listener {.val {label}} failed during {.val {component_kind}:{phase}}",
+              "x" = "{conditionMessage(err)}",
+              "i" = "Listener errors do not alter execution results."
+            ),
+            class = "dsprrr_lifecycle_listener_warning"
           ),
-          class = "dsprrr_lifecycle_listener_warning"
+          error = function(warn_err) NULL
         )
       }
     )
