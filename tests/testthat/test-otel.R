@@ -577,3 +577,81 @@ test_that("with_otel_tracing supports opt-in redacted payloads and record_events
   expect_match(mod_sp$attributes$dsprrr.payload.input, "REDACTED")
   expect_length(mod_sp$events, 0L)
 })
+
+test_that("async ReAct structured finalization parents under the ReactModule OTel span", {
+  skip_if_not_installed("otel")
+  skip_if_not_installed("otelsdk")
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  local_reset_cache()
+
+  chat <- new_test_chat(model = "react-async-otel")
+  chat$get_tools <- function() list()
+  chat$set_tools <- function(tools) invisible(chat)
+  chat$register_tool <- function(tool) invisible(chat)
+  chat$on_request_start <- function(cb) function() invisible(NULL)
+  chat$on_request_end <- function(cb) function() invisible(NULL)
+  chat$on_tool_request <- function(cb) function() invisible(NULL)
+  chat$on_tool_result <- function(cb) function() invisible(NULL)
+  chat$chat_async <- function(...) {
+    sp <- otel::start_span(
+      "ellmer.react.initial",
+      tracer = otel::get_tracer("co.posit.r-package.ellmer")
+    )
+    promises::promise(function(resolve, reject) {
+      later::later(
+        function() {
+          sp$end()
+          resolve("done thinking")
+        },
+        delay = 0.01
+      )
+    })
+  }
+  chat$chat_structured_async <- function(...) {
+    sp <- otel::start_span(
+      "ellmer.react.final",
+      tracer = otel::get_tracer("co.posit.r-package.ellmer")
+    )
+    promises::promise(function(resolve, reject) {
+      later::later(
+        function() {
+          sp$end()
+          resolve(list(answer = "42"))
+        },
+        delay = 0.01
+      )
+    })
+  }
+
+  agent <- react("question -> answer", tools = list())
+  recorded <- otelsdk::with_otel_record({
+    settled <- NULL
+    p <- with_otel_tracing(
+      run_async(agent, question = "meaning?", .llm = chat, .cache = FALSE)
+    )
+    p |>
+      promises::then(function(res) {
+        settled <<- res
+      })
+    deadline <- Sys.time() + 5
+    while (is.null(settled) && Sys.time() < deadline) {
+      later::run_now(0.01)
+    }
+    expect_identical(settled$answer, "42")
+  })
+
+  mod_sp <- find_otel_spans(
+    recorded$traces,
+    "^dsprrr\\.module ReactModule$"
+  )[[1L]]
+  init_sp <- find_otel_spans(recorded$traces, "^ellmer\\.react\\.initial$")[[
+    1L
+  ]]
+  final_sp <- find_otel_spans(recorded$traces, "^ellmer\\.react\\.final$")[[1L]]
+
+  expect_identical(init_sp$parent, mod_sp$span_id)
+  expect_identical(init_sp$trace_id, mod_sp$trace_id)
+  expect_identical(final_sp$parent, mod_sp$span_id)
+  expect_identical(final_sp$trace_id, mod_sp$trace_id)
+})
