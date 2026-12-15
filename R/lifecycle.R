@@ -582,6 +582,162 @@ lifecycle_build_usage <- function(
   usage
 }
 
+#' Extract normalized metadata from one recorded trace entry
+#' @noRd
+lifecycle_trace_entry_metadata <- function(trace) {
+  if (!is.list(trace)) {
+    return(list())
+  }
+  meta <- if (is.list(trace$metadata)) trace$metadata else list()
+  tokens <- if (is.list(trace$tokens)) trace$tokens else list()
+
+  meta$input_tokens <- meta$input_tokens %||%
+    tokens$input_tokens %||%
+    trace$input_tokens
+  meta$output_tokens <- meta$output_tokens %||%
+    tokens$output_tokens %||%
+    trace$output_tokens
+  meta$cached_input_tokens <- meta$cached_input_tokens %||%
+    tokens$cached_input_tokens %||%
+    trace$cached_input_tokens
+  meta$cost <- meta$cost %||% trace$cost
+  meta$model <- meta$model %||% trace$model
+  meta$provider <- meta$provider %||% trace$provider
+  meta$cache <- meta$cache %||% trace$cache
+  meta$provider_calls <- meta$provider_calls %||% trace$provider_calls
+  meta
+}
+
+#' Aggregate multiple lifecycle usage summaries into one summary
+#' @noRd
+lifecycle_aggregate_usage_list <- function(usages) {
+  usages <- Filter(Negate(is.null), usages)
+  if (length(usages) == 0L) {
+    return(NULL)
+  }
+  if (length(usages) == 1L) {
+    return(usages[[1L]])
+  }
+
+  sum_int <- function(field) {
+    vals <- vapply(
+      usages,
+      function(u) u[[field]] %||% NA_integer_,
+      integer(1)
+    )
+    if (all(is.na(vals))) {
+      return(NA_integer_)
+    }
+    total <- sum(as.double(vals[!is.na(vals)]))
+    if (!is.finite(total) || total > .Machine$integer.max) {
+      return(NA_integer_)
+    }
+    as.integer(total)
+  }
+
+  sum_cost <- function() {
+    raw_vals <- vapply(
+      usages,
+      function(u) u$cost %||% NA_real_,
+      numeric(1)
+    )
+    if (all(is.na(raw_vals))) {
+      return(NA_real_)
+    }
+    vals <- vapply(
+      usages,
+      function(u) {
+        val <- u$cost %||% NA_real_
+        if (is.na(val) && identical(u$cache_status, "hit")) 0 else val
+      },
+      numeric(1)
+    )
+    sum_cost_values(vals)
+  }
+
+  common_chr <- function(field, mixed = NA_character_) {
+    vals <- vapply(
+      usages,
+      function(u) u[[field]] %||% NA_character_,
+      character(1)
+    )
+    present <- unique(vals[!is.na(vals) & nzchar(vals)])
+    if (length(present) == 0L) {
+      return(NA_character_)
+    }
+    if (length(present) == 1L) {
+      return(present[[1L]])
+    }
+    mixed
+  }
+
+  usage <- list(
+    tokens_in = sum_int("tokens_in"),
+    tokens_out = sum_int("tokens_out"),
+    cached_tokens = sum_int("cached_tokens"),
+    cost = sum_cost(),
+    model = common_chr("model"),
+    provider = common_chr("provider"),
+    cache_status = common_chr("cache_status", mixed = "mixed"),
+    provider_calls = sum_int("provider_calls")
+  )
+
+  has_any <- any(vapply(
+    usage,
+    function(v) !is.null(v) && length(v) == 1L && !is.na(v),
+    logical(1)
+  ))
+  if (!has_any) {
+    return(NULL)
+  }
+  usage
+}
+
+#' Compute module-level lifecycle usage for scalar or batch run() results
+#' @noRd
+lifecycle_module_run_usage <- function(
+  value,
+  module,
+  trace_cursor,
+  chat = NULL
+) {
+  if (inherits(value, "dsprrr_result")) {
+    return(lifecycle_build_usage(metadata = value$metadata, chat = value$chat))
+  }
+
+  if (inherits(value, "dsprrr_batch_result")) {
+    if (length(value) == 0L) {
+      return(NULL)
+    }
+    row_usages <- lapply(value, function(item) {
+      if (!is.list(item)) {
+        return(NULL)
+      }
+      lifecycle_build_usage(
+        metadata = item$metadata,
+        chat = item$chat %||% chat
+      )
+    })
+    aggregated <- lifecycle_aggregate_usage_list(row_usages)
+    if (!is.null(aggregated)) {
+      return(aggregated)
+    }
+  }
+
+  new_traces <- new_evaluation_trace_events(module, trace_cursor)
+  if (length(new_traces) == 0L) {
+    return(NULL)
+  }
+
+  trace_usages <- lapply(new_traces, function(tr) {
+    lifecycle_build_usage(
+      metadata = lifecycle_trace_entry_metadata(tr),
+      chat = if (is.list(tr)) tr$chat %||% chat else chat
+    )
+  })
+  lifecycle_aggregate_usage_list(trace_usages)
+}
+
 #' Format a condition into a safe lifecycle error descriptor
 #' @noRd
 lifecycle_format_error <- function(error) {

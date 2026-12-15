@@ -341,17 +341,12 @@ Module <- R6::R6Class(
         payload = list(inputs = inputs),
         module = self,
         on_end = function(value) {
-          usage <- if (inherits(value, "dsprrr_result")) {
-            lifecycle_build_usage(metadata = value$metadata, chat = value$chat)
-          } else {
-            new_traces <- new_evaluation_trace_events(self, trace_cursor)
-            if (length(new_traces) > 0L) {
-              last_trace <- new_traces[[length(new_traces)]]
-              lifecycle_build_usage(metadata = last_trace$metadata)
-            } else {
-              NULL
-            }
-          }
+          usage <- lifecycle_module_run_usage(
+            value,
+            self,
+            trace_cursor,
+            chat = .llm %||% self$chat
+          )
           list(
             usage = usage,
             payload = list(

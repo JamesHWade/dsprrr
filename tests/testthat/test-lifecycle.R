@@ -744,3 +744,168 @@ test_that("listener error isolation holds even when options(warn = 2) is active"
   expect_identical(res$y, "ok:hi")
   expect_true(length(sibling_events) >= 2L)
 })
+
+test_that("batch run() lifecycle end events aggregate token usage and cost across all rows", {
+  local_reset_cache()
+
+  call_n <- 0L
+  make_chat <- function() {
+    ellmer::chat_openai(
+      model = "gpt-4o-mini",
+      credentials = function() "test-key"
+    )
+  }
+  withr::local_options(
+    httr2_mock = function(req) {
+      call_n <<- call_n + 1L
+      in_tok <- if (call_n %% 2L == 1L) 10L else 15L
+      out_tok <- if (call_n %% 2L == 1L) 3L else 5L
+      body <- list(
+        id = paste0("resp_batch_", call_n),
+        object = "response",
+        created_at = 1L,
+        status = "completed",
+        model = "gpt-4o-mini",
+        output = list(list(
+          id = "msg_1",
+          type = "message",
+          status = "completed",
+          role = "assistant",
+          content = list(list(
+            type = "output_text",
+            annotations = list(),
+            logprobs = list(),
+            text = '{"answer":"ok"}'
+          ))
+        )),
+        usage = list(
+          input_tokens = in_tok,
+          input_tokens_details = list(cached_tokens = 0L),
+          output_tokens = out_tok,
+          output_tokens_details = list(reasoning_tokens = 0L),
+          total_tokens = in_tok + out_tok
+        )
+      )
+      httr2::response(
+        headers = list(`content-type` = "application/json"),
+        body = charToRaw(jsonlite::toJSON(body, auto_unbox = TRUE))
+      )
+    }
+  )
+
+  mod <- module(signature("question -> answer"))
+
+  # 1. Structured batch run()
+  col_struct <- collect_lifecycle_events()
+  res_struct <- with_lifecycle_listener(
+    col_struct$listener,
+    run(
+      mod,
+      question = c("q1", "q2"),
+      .llm = make_chat(),
+      .return_format = "structured",
+      .cache = FALSE,
+      .progress = FALSE
+    )
+  )
+  expect_s3_class(res_struct, "dsprrr_batch_result")
+  expected_cost <- res_struct[[1L]]$metadata$cost +
+    res_struct[[2L]]$metadata$cost
+  expect_true(
+    is.numeric(expected_cost) && !is.na(expected_cost) && expected_cost > 0
+  )
+  end_struct <- Filter(
+    function(e) e$component_kind == "module" && e$phase == "end",
+    col_struct$store$events
+  )[[1L]]
+  expect_identical(end_struct$usage$tokens_in, 25L)
+  expect_identical(end_struct$usage$tokens_out, 8L)
+  expect_equal(end_struct$usage$cost, expected_cost)
+  expect_identical(end_struct$usage$model, "gpt-4o-mini")
+  expect_identical(end_struct$usage$provider, "OpenAI")
+
+  # 2. Simple batch run()
+  col_simple <- collect_lifecycle_events()
+  res_simple <- with_lifecycle_listener(
+    col_simple$listener,
+    run(
+      mod,
+      question = c("q3", "q4"),
+      .llm = make_chat(),
+      .return_format = "simple",
+      .cache = FALSE,
+      .progress = FALSE
+    )
+  )
+  expect_length(res_simple, 2L)
+  end_simple <- Filter(
+    function(e) e$component_kind == "module" && e$phase == "end",
+    col_simple$store$events
+  )[[1L]]
+  expect_identical(end_simple$usage$tokens_in, 25L)
+  expect_identical(end_simple$usage$tokens_out, 8L)
+  expect_equal(end_simple$usage$cost, expected_cost)
+  expect_identical(end_simple$usage$model, "gpt-4o-mini")
+  expect_identical(end_simple$usage$provider, "OpenAI")
+
+  # 3. Direct $run() on Module (structured and simple)
+  col_method_struct <- collect_lifecycle_events()
+  with_lifecycle_listener(
+    col_method_struct$listener,
+    mod$run(
+      question = c("q5", "q6"),
+      .llm = make_chat(),
+      .return_format = "structured",
+      .cache = FALSE,
+      .progress = FALSE
+    )
+  )
+  end_method_struct <- Filter(
+    function(e) e$component_kind == "module" && e$phase == "end",
+    col_method_struct$store$events
+  )[[1L]]
+  expect_identical(end_method_struct$usage$tokens_in, 25L)
+  expect_identical(end_method_struct$usage$tokens_out, 8L)
+  expect_equal(end_method_struct$usage$cost, expected_cost)
+
+  col_method_simple <- collect_lifecycle_events()
+  with_lifecycle_listener(
+    col_method_simple$listener,
+    mod$run(
+      question = c("q7", "q8"),
+      .llm = make_chat(),
+      .return_format = "simple",
+      .cache = FALSE,
+      .progress = FALSE
+    )
+  )
+  end_method_simple <- Filter(
+    function(e) e$component_kind == "module" && e$phase == "end",
+    col_method_simple$store$events
+  )[[1L]]
+  expect_identical(end_method_simple$usage$tokens_in, 25L)
+  expect_identical(end_method_simple$usage$tokens_out, 8L)
+  expect_equal(end_method_simple$usage$cost, expected_cost)
+
+  # 4. Mixed cache miss + hit batch preserves known cost and marks mixed cache
+  col_mixed <- collect_lifecycle_events()
+  res_mixed <- with_lifecycle_listener(
+    col_mixed$listener,
+    run(
+      mod,
+      question = c("cached_q", "cached_q"),
+      .llm = make_chat(),
+      .return_format = "structured",
+      .cache = TRUE,
+      .progress = FALSE
+    )
+  )
+  end_mixed <- Filter(
+    function(e) e$component_kind == "module" && e$phase == "end",
+    col_mixed$store$events
+  )[[1L]]
+  expect_identical(end_mixed$usage$tokens_in, 10L)
+  expect_identical(end_mixed$usage$tokens_out, 3L)
+  expect_equal(end_mixed$usage$cost, res_mixed[[1L]]$metadata$cost)
+  expect_identical(end_mixed$usage$cache_status, "mixed")
+})
