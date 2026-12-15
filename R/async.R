@@ -113,9 +113,17 @@ run_async <- function(
   )
   if (inherits(module, "ReactModule")) {
     inputs <- list(...)
+    signature_inputs <- inputs
+    expected_fields <- setdiff(
+      module_expected_fields(module),
+      get_signature_input_names(module$signature)
+    )
+    for (expected_field in expected_fields) {
+      signature_inputs[[expected_field]] <- NULL
+    }
     validate_signature_inputs(
       module$signature,
-      inputs,
+      signature_inputs,
       missing = "error",
       extra = "warn",
       type = "warn",
@@ -150,9 +158,17 @@ run_async <- function(
       )
     }
     inputs <- list(...)
+    signature_inputs <- inputs
+    expected_fields <- setdiff(
+      module_expected_fields(module),
+      get_signature_input_names(module$signature)
+    )
+    for (expected_field in expected_fields) {
+      signature_inputs[[expected_field]] <- NULL
+    }
     validate_signature_inputs(
       module$signature,
-      inputs,
+      signature_inputs,
       missing = "error",
       extra = "warn",
       type = "warn",

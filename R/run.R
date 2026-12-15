@@ -2260,9 +2260,9 @@ run_dataset.Module <- function(
   }
 
   # Extract input columns as list
-  expected_field <- ensemble_expected_field(module)
+  expected_fields <- module_expected_fields(module)
   provided_input_names <- intersect(
-    c(declared_names, expected_field),
+    c(declared_names, expected_fields),
     names(data)
   )
   if (length(provided_input_names) > 0) {
@@ -2281,7 +2281,7 @@ run_dataset.Module <- function(
   factory_interpreter_adapter <- inherits(module, "RLMModule") &&
     factory_interpreter_module(module)
   scalar_row_adapter <- (specialized_predict ||
-    !is.null(expected_field) ||
+    length(expected_fields) > 0L ||
     inherits(module, "RLMModule") ||
     length(input_args) == 0L) &&
     !factory_interpreter_adapter

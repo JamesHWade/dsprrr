@@ -93,7 +93,10 @@ parallel_normalize_modules <- function(modules, call = rlang::caller_env()) {
 #' Subset shared inputs to the fields expected by one branch module
 #' @noRd
 parallel_branch_inputs <- function(branch, inputs) {
-  branch_input_names <- get_signature_input_names(branch$signature)
+  branch_input_names <- unique(c(
+    get_signature_input_names(branch$signature),
+    module_expected_fields(branch)
+  ))
   if (length(branch_input_names) == 0L) {
     return(list())
   }
@@ -113,7 +116,7 @@ parallel_branch_chats <- function(llm, n_branches) {
   batch_chat_branches(llm, n_branches)
 }
 
-#' Check whether a branch (or any non-function leaf inside it) needs a fallback Chat
+#' Check whether a branch (or any non-function leaf inside it) needs auto-detected default Chat
 #' @noRd
 parallel_branch_needs_default_chat <- function(branch) {
   if (!is.null(branch$chat) || inherits(branch, "FnModule")) {
@@ -130,11 +133,28 @@ parallel_branch_needs_default_chat <- function(branch) {
   ))
 }
 
+#' Collect distinct Chat addresses stored on descendant nodes of a branch
+#' @noRd
+parallel_branch_descendant_chat_addrs <- function(branch) {
+  nodes <- tryCatch(
+    named_modules(branch, include_root = FALSE, boundaries = "cross"),
+    error = function(e) list()
+  )
+  addrs <- character()
+  for (node in nodes) {
+    if (is_ellmer_chat(node$chat)) {
+      addrs <- c(addrs, rlang::obj_address(node$chat))
+    }
+  }
+  unique(addrs)
+}
+
 #' Resolve and isolate per-branch Chats across parallel branches
 #'
-#' Resolves call-level `.llm`, per-branch `$chat`, module-level `$chat`, and
-#' optionally the active default/scoped Chat so concurrent branches never share
-#' a live Chat instance while still respecting branch-specific `$chat` overrides.
+#' Resolves call-level `.llm`, per-branch `$chat`, descendant `$chat`,
+#' module-level `$chat`, and optionally the active default/scoped Chat so
+#' concurrent branches never share a live Chat instance while still respecting
+#' branch-specific `$chat` overrides and explicit `parallel(..., .chat = ...)`.
 #' @noRd
 parallel_resolve_branch_chat_plan <- function(
   branches,
@@ -143,28 +163,36 @@ parallel_resolve_branch_chat_plan <- function(
   isolate_default = FALSE
 ) {
   n_branches <- length(branches)
+  run_branches <- branches
   explicit <- rep(list(NULL), n_branches)
   scoped_lm <- rep(list(NULL), n_branches)
 
   if (!is.null(llm)) {
     return(list(
+      branches = run_branches,
       explicit = parallel_branch_chats(llm, n_branches),
       scoped_lm = scoped_lm
     ))
   }
 
-  needs_fallback <- vapply(
+  needs_default <- vapply(
     branches,
     parallel_branch_needs_default_chat,
     logical(1)
   )
+  accepts_parent <- vapply(
+    branches,
+    function(branch) {
+      is.null(branch$chat) &&
+        (!is.null(module_chat) || parallel_branch_needs_default_chat(branch))
+    },
+    logical(1)
+  )
 
   fallback_chat <- module_chat
-  if (
-    is.null(fallback_chat) && isTRUE(isolate_default) && any(needs_fallback)
-  ) {
+  if (is.null(fallback_chat) && isTRUE(isolate_default) && any(needs_default)) {
     fallback_chat <- get_default_chat(create = FALSE)
-    if (is.null(fallback_chat) && sum(needs_fallback) > 1L) {
+    if (is.null(fallback_chat) && sum(needs_default) > 1L) {
       fallback_chat <- tryCatch(
         get_default_chat(create = TRUE),
         error = function(e) NULL
@@ -179,7 +207,7 @@ parallel_resolve_branch_chat_plan <- function(
     if (!is.null(branch$chat)) {
       resolved[[i]] <- branch$chat
       sources[[i]] <- "branch"
-    } else if (needs_fallback[[i]] && !is.null(fallback_chat)) {
+    } else if (accepts_parent[[i]] && !is.null(fallback_chat)) {
       resolved[[i]] <- fallback_chat
       sources[[i]] <- "fallback"
     } else {
@@ -188,15 +216,38 @@ parallel_resolve_branch_chat_plan <- function(
     }
   }
 
-  addrs <- vapply(
+  top_addrs <- vapply(
     resolved,
     function(ch) if (is.null(ch)) "" else rlang::obj_address(ch),
     character(1)
   )
-  unique_addrs <- unique(addrs[nzchar(addrs)])
-  for (addr in unique_addrs) {
-    idx <- which(addrs == addr)
-    if (length(idx) > 1L) {
+  desc_addrs <- lapply(branches, parallel_branch_descendant_chat_addrs)
+
+  # Collect every Chat address referenced by each branch (top-level or nested)
+  branch_all_addrs <- lapply(seq_len(n_branches), function(i) {
+    unique(c(top_addrs[[i]][nzchar(top_addrs[[i]])], desc_addrs[[i]]))
+  })
+  all_addrs <- unique(unlist(branch_all_addrs, use.names = FALSE))
+  shared_addrs <- all_addrs[vapply(
+    all_addrs,
+    function(addr) {
+      sum(vapply(branch_all_addrs, function(a) addr %in% a, logical(1))) > 1L
+    },
+    logical(1)
+  )]
+
+  # Isolate branches whose nested descendants share a Chat with another branch
+  for (i in seq_len(n_branches)) {
+    if (any(desc_addrs[[i]] %in% shared_addrs)) {
+      run_branches[[i]] <- copy_module(branches[[i]])
+    }
+  }
+
+  # Isolate top-level shared Chats (either across top-level branches or with a nested branch)
+  unique_top_addrs <- unique(top_addrs[nzchar(top_addrs)])
+  for (addr in unique_top_addrs) {
+    idx <- which(top_addrs == addr)
+    if (addr %in% shared_addrs) {
       clones <- batch_chat_branches(resolved[[idx[[1L]]]], length(idx))
       for (k in seq_along(idx)) {
         j <- idx[[k]]
@@ -214,7 +265,7 @@ parallel_resolve_branch_chat_plan <- function(
     }
   }
 
-  list(explicit = explicit, scoped_lm = scoped_lm)
+  list(branches = run_branches, explicit = explicit, scoped_lm = scoped_lm)
 }
 
 #' Parallel Module R6 Class
@@ -499,7 +550,7 @@ ParallelModule <- R6::R6Class(
 
       for (i in seq_len(n_branches)) {
         name <- branch_names[[i]]
-        branch <- self$modules[[i]]
+        branch <- chat_plan$branches[[i]]
         branch_in <- parallel_branch_inputs(branch, inputs)
         branch_chat <- chat_plan$explicit[[i]]
         branch_scoped_lm <- chat_plan$scoped_lm[[i]]
@@ -531,7 +582,7 @@ ParallelModule <- R6::R6Class(
               module_class = class(branch)[1L]
             ),
             payload = list(inputs = branch_in),
-            module = branch,
+            module = self$modules[[i]],
             on_end = function(r) {
               list(
                 usage = lifecycle_build_usage(
@@ -668,14 +719,23 @@ ParallelModule <- R6::R6Class(
         add = TRUE
       )
 
-      task_timeout_ms <- if (is.finite(concurrency$task_timeout)) {
-        max(1, ceiling(concurrency$task_timeout * 1000))
+      effective_timeout <- min(
+        concurrency$task_timeout,
+        concurrency$total_timeout
+      )
+      task_timeout_ms <- if (is.finite(effective_timeout)) {
+        max(1, ceiling(effective_timeout * 1000))
       } else {
         NULL
       }
+      deadline <- if (is.finite(concurrency$total_timeout)) {
+        concurrency_elapsed() + concurrency$total_timeout
+      } else {
+        Inf
+      }
 
       for (i in seq_len(n_branches)) {
-        branch <- self$modules[[i]]
+        branch <- chat_plan$branches[[i]]
         branch_in <- parallel_branch_inputs(branch, inputs)
         tasks[[i]] <- mirai::mirai(
           .expr = worker_fn(
@@ -700,6 +760,35 @@ ParallelModule <- R6::R6Class(
         )
       }
 
+      raw_results <- vector("list", n_branches)
+      timed_out <- rep(FALSE, n_branches)
+      pending <- seq_len(n_branches)
+
+      while (length(pending) > 0L) {
+        if (concurrency_elapsed() >= deadline) {
+          for (idx in pending) {
+            tryCatch(mirai::stop_mirai(tasks[[idx]]), error = function(e) NULL)
+            timed_out[[idx]] <- TRUE
+          }
+          break
+        }
+        resolved <- pending[
+          !vapply(
+            tasks[pending],
+            mirai::unresolved,
+            logical(1)
+          )
+        ]
+        if (length(resolved) > 0L) {
+          for (idx in resolved) {
+            raw_results[idx] <- list(tasks[[idx]]$data)
+          }
+          pending <- setdiff(pending, resolved)
+        } else {
+          Sys.sleep(0.005)
+        }
+      }
+
       outputs <- stats::setNames(vector("list", n_branches), branch_names)
       metadata <- stats::setNames(vector("list", n_branches), branch_names)
       chats <- stats::setNames(vector("list", n_branches), branch_names)
@@ -707,10 +796,25 @@ ParallelModule <- R6::R6Class(
 
       for (i in seq_len(n_branches)) {
         name <- branch_names[[i]]
-        raw <- mirai::call_mirai(tasks[[i]])$data
-        is_mirai_err <- mirai::is_mirai_error(raw) ||
-          mirai::is_error_value(raw)
-        ok <- !is_mirai_err && is.list(raw) && isTRUE(raw$ok)
+        if (isTRUE(timed_out[[i]])) {
+          is_mirai_err <- FALSE
+          raw <- list(
+            ok = FALSE,
+            error = paste0(
+              "Parallel branch '",
+              name,
+              "' did not finish before the total timeout of ",
+              concurrency$total_timeout,
+              " seconds"
+            )
+          )
+          ok <- FALSE
+        } else {
+          raw <- raw_results[[i]]
+          is_mirai_err <- mirai::is_mirai_error(raw) ||
+            mirai::is_error_value(raw)
+          ok <- !is_mirai_err && is.list(raw) && isTRUE(raw$ok)
+        }
 
         if (!ok) {
           err_msg <- if (is_mirai_err) {
@@ -949,6 +1053,7 @@ parallel_run_async <- function(
     module_chat = module$chat,
     isolate_default = TRUE
   )
+  branch_modules <- chat_plan$branches
   branch_chats <- chat_plan$explicit
   branch_scoped_lms <- chat_plan$scoped_lm
 
@@ -973,7 +1078,8 @@ parallel_run_async <- function(
 
   launch_branch <- function(i) {
     name <- branch_names[[i]]
-    branch <- module$modules[[i]]
+    orig_branch <- module$modules[[i]]
+    branch <- branch_modules[[i]]
     branch_in <- parallel_branch_inputs(branch, inputs)
     branch_chat <- branch_chats[[i]]
     branch_scoped_lm <- branch_scoped_lms[[i]]
@@ -987,10 +1093,10 @@ parallel_run_async <- function(
         branch = name,
         step = as.integer(i),
         n_steps = as.integer(n_branches),
-        module_class = class(branch)[1L]
+        module_class = class(orig_branch)[1L]
       ),
       payload = list(inputs = branch_in),
-      module = branch,
+      module = orig_branch,
       parent_id = module_span$call_id,
       listeners = module_span$listeners
     )
@@ -998,7 +1104,7 @@ parallel_run_async <- function(
     branch_ctx <- invocation_context
     branch_ctx$lifecycle_call_id <- step_span$call_id
     branch_listeners <- active_lifecycle_listeners(
-      module = branch,
+      module = orig_branch,
       extra = module_span$listeners
     )
     if (length(branch_listeners) > 0L) {

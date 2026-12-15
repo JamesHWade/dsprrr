@@ -167,10 +167,14 @@ Module <- R6::R6Class(
       .return_format <- match.arg(.return_format, c("simple", "structured"))
       inputs <- list(...)
 
-      # A metric label is consumed by the ensemble, outside the signature.
+      # A metric label is consumed by the ensemble (or parallel ensemble branch),
+      # outside the signature.
       signature_inputs <- inputs
-      expected_field <- ensemble_expected_field(self)
-      if (!is.null(expected_field)) {
+      expected_fields <- setdiff(
+        module_expected_fields(self),
+        get_signature_input_names(self$signature)
+      )
+      for (expected_field in expected_fields) {
         signature_inputs[[expected_field]] <- NULL
       }
       validate_signature_inputs(

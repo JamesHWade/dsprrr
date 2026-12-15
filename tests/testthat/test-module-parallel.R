@@ -499,3 +499,169 @@ test_that("ParallelModule preserves explicit .output_type across copy_module, re
   expect_identical(get_signature_input_names(replaced$signature), "text")
   expect_identical(run(replaced, text = "hi")$final, "[HI!:2]")
 })
+
+test_that("parallel(.chat = ...) propagates parent Chat to function-backed branches", {
+  local_reset_cache()
+
+  parent_chat <- new_test_chat(model = "parent-fn-model")
+  own_chat <- new_test_chat(model = "own-fn-model")
+
+  fn_inherits <- module_fn("text -> model", function(text, .llm) {
+    list(model = if (is.null(.llm)) "none" else .llm$get_model())
+  })
+  fn_own <- module_fn(
+    "text -> model",
+    function(text, .llm) {
+      list(model = if (is.null(.llm)) "none" else .llm$get_model())
+    },
+    chat = own_chat
+  )
+  par_mod <- parallel(
+    inherited = fn_inherits,
+    own = fn_own,
+    .chat = parent_chat
+  )
+
+  # Sequential
+  res_seq <- run(par_mod, text = "hi")
+  expect_identical(res_seq$inherited$model, "parent-fn-model")
+  expect_identical(res_seq$own$model, "own-fn-model")
+
+  # Async
+  if (rlang::is_installed("promises") && rlang::is_installed("later")) {
+    settled <- NULL
+    p <- run_async(par_mod, text = "hi")
+    p |>
+      promises::then(function(x) {
+        settled <<- x
+      })
+    deadline <- Sys.time() + 5
+    while (is.null(settled) && Sys.time() < deadline) {
+      later::run_now(0.01)
+    }
+    expect_identical(settled$inherited$model, "parent-fn-model")
+    expect_identical(settled$own$model, "own-fn-model")
+  }
+})
+
+test_that("run_async(parallel()) isolates Chats shared between direct and nested branches", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  local_reset_cache()
+
+  shared_chat <- new_test_chat(model = "nested-shared")
+  shared_chat$chat_structured_async <- function(prompt, type, ...) {
+    promises::promise(function(resolve, reject) {
+      later::later(
+        function() {
+          if ("sentiment" %in% names(type@properties)) {
+            resolve(list(sentiment = "positive"))
+          } else {
+            resolve(list(summary = "compact"))
+          }
+        },
+        delay = 0.02
+      )
+    })
+  }
+
+  direct_mod <- module(signature("text -> sentiment"), chat = shared_chat)
+  nested_child <- module(signature("text -> summary"), chat = shared_chat)
+  nested_par <- parallel(child = nested_child)
+  outer_par <- parallel(direct = direct_mod, nested = nested_par)
+
+  settled <- NULL
+  err <- NULL
+  run_async(outer_par, text = "hi", .cache = FALSE) |>
+    promises::then(
+      onFulfilled = function(x) {
+        settled <<- x
+      },
+      onRejected = function(e) {
+        err <<- e
+      }
+    )
+  deadline <- Sys.time() + 5
+  while (is.null(settled) && is.null(err) && Sys.time() < deadline) {
+    later::run_now(0.01)
+  }
+  expect_null(err)
+  expect_identical(settled$direct$sentiment, "positive")
+  expect_identical(settled$nested$child$summary, "compact")
+})
+
+test_that("parallel() enforces concurrency_control(total_timeout = ...) on mirai backend", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  local_reset_cache()
+
+  fast_mod <- module_fn("x -> a", function(x) list(a = paste0("fast:", x)))
+  slow_mod <- module_fn("x -> b", function(x) {
+    Sys.sleep(10)
+    list(b = paste0("slow:", x))
+  })
+
+  par_null <- parallel(fast = fast_mod, slow = slow_mod, .on_error = "null")
+  res <- NULL
+  expect_warning(
+    {
+      res <- run(
+        par_null,
+        x = "go",
+        .concurrency = concurrency_control(
+          backend = "mirai",
+          max_active = 2L,
+          total_timeout = 2
+        ),
+        .return_format = "structured"
+      )
+    },
+    class = "dsprrr_parallel_branch_warning"
+  )
+  expect_identical(res$output$fast$a, "fast:go")
+  expect_null(res$output$slow)
+  expect_match(res$metadata$branch_errors[["slow"]], "total timeout")
+
+  par_err <- parallel(fast = fast_mod, slow = slow_mod, .on_error = "error")
+  expect_error(
+    run(
+      par_err,
+      x = "go",
+      .concurrency = concurrency_control(
+        backend = "mirai",
+        max_active = 2L,
+        total_timeout = 2
+      )
+    ),
+    class = "dsprrr_parallel_branch_error"
+  )
+})
+
+test_that("parallel() preserves reduce_best_by_metric() expected label for ensemble branches", {
+  local_reset_cache()
+
+  m1 <- module_fn("q -> answer", function(q) list(answer = "wrong"))
+  m2 <- module_fn("q -> answer", function(q) list(answer = "right"))
+  ens <- ensemble(
+    list(m1, m2),
+    reduce_fn = reduce_best_by_metric(
+      function(pred, expected) as.numeric(identical(pred$answer, expected)),
+      expected_field = "expected"
+    )
+  )
+  aux <- module_fn("q -> len: integer", function(q) list(len = nchar(q)))
+  par_mod <- parallel(best = ens, length = aux)
+
+  res <- expect_no_warning(
+    run(par_mod, q = "hello", expected = "right")
+  )
+  expect_identical(res$best$answer, "right")
+  expect_identical(res$length$len, 5L)
+
+  df <- tibble::tibble(q = c("hi", "world"), expected = c("right", "right"))
+  ds <- expect_no_warning(
+    run_dataset(par_mod, df, .progress = FALSE)
+  )
+  expect_identical(ds$result[[1L]]$best$answer, "right")
+  expect_identical(ds$result[[2L]]$length$len, 5L)
+})
