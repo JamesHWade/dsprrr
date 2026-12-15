@@ -916,6 +916,41 @@ test_that("optimize_grid applies wrapper params to nested wrappers and keeps Mul
   expect_identical(mc$temperature, 0.2)
   expect_identical(mc$config$params$temperature, 0.2)
   expect_null(mc$inner_module$config$params$temperature)
+
+  # 3. MultiChainComparisonModule applies non-temperature runtime params to
+  #    wrapper config (used by run_comparison()) without bypassing frozen inner
+  mc_runtime <- multi_chain_comparison("question -> answer", M = 2L)
+  optimize_grid(
+    mc_runtime,
+    data = mc_df,
+    metric = metric_exact_match(field = "answer"),
+    grid = data.frame(
+      max_tokens = c(64L, 128L),
+      top_p = c(0.8, 0.95)
+    ),
+    .llm = mc_chat,
+    control = list(progress = FALSE, evaluation_progress = FALSE)
+  )
+  expect_identical(mc_runtime$config$params$max_tokens, 64L)
+  expect_identical(mc_runtime$config$max_tokens, 64L)
+  expect_identical(mc_runtime$config$params$top_p, 0.8)
+  expect_identical(mc_runtime$inner_module$config$params$max_tokens, 64L)
+  expect_identical(mc_runtime$inner_module$config$params$top_p, 0.8)
+
+  mc_frozen <- multi_chain_comparison("question -> answer", M = 2L)
+  freeze_modules(mc_frozen, "$/inner_module")
+  optimize_grid(
+    mc_frozen,
+    data = mc_df,
+    metric = metric_exact_match(field = "answer"),
+    grid = data.frame(
+      max_tokens = c(64L, 128L)
+    ),
+    .llm = mc_chat,
+    control = list(progress = FALSE, evaluation_progress = FALSE)
+  )
+  expect_identical(mc_frozen$config$params$max_tokens, 64L)
+  expect_null(mc_frozen$inner_module$config$params$max_tokens)
 })
 
 test_that("BootstrapFewShot captures ReactModule traces inside mixed nested pipelines", {

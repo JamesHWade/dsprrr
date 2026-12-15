@@ -1740,6 +1740,7 @@ graph_apply_optimization_params <- function(
   )]
 
   multichain_paths <- character()
+  mc_extra_runtime_keys <- setdiff(runtime_param_names(), "temperature")
   for (row in canonical) {
     owned <- intersect(names(params), graph_wrapper_owned_keys(row$module))
     if (length(owned) > 0L) {
@@ -1757,6 +1758,16 @@ graph_apply_optimization_params <- function(
           "temperature" %in% owned
       ) {
         multichain_paths <- c(multichain_paths, row$path)
+      }
+    }
+    if (inherits(row$module, "MultiChainComparisonModule")) {
+      runtime_keys <- intersect(names(params), mc_extra_runtime_keys)
+      if (length(runtime_keys) > 0L) {
+        row$module$config$params <- row$module$config$params %||% list()
+        for (name in runtime_keys) {
+          row$module$config$params[[name]] <- params[[name]]
+          row$module$config[[name]] <- params[[name]]
+        }
       }
     }
   }
