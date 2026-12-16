@@ -402,6 +402,7 @@ ParallelModule <- R6::R6Class(
           inputs = inputs,
           llm = .llm,
           cache = .cache,
+          concurrency = concurrency,
           ...
         )
       }
@@ -533,9 +534,10 @@ ParallelModule <- R6::R6Class(
     }
   ),
   private = list(
-    forward_sequential = function(inputs, llm, cache, ...) {
+    forward_sequential = function(inputs, llm, cache, concurrency = NULL, ...) {
       n_branches <- length(self$modules)
       branch_names <- names(self$modules)
+      concurrency <- concurrency %||% resolve_concurrency_control(NULL)
       chat_plan <- parallel_resolve_branch_chat_plan(
         self$modules,
         llm = llm,
@@ -547,6 +549,7 @@ ParallelModule <- R6::R6Class(
       metadata <- stats::setNames(vector("list", n_branches), branch_names)
       chats <- stats::setNames(vector("list", n_branches), branch_names)
       errors <- stats::setNames(character(n_branches), branch_names)
+      error_count <- 0L
 
       for (i in seq_len(n_branches)) {
         name <- branch_names[[i]]
@@ -621,6 +624,43 @@ ParallelModule <- R6::R6Class(
           outputs[i] <- list(NULL)
           metadata[[i]] <- list(error = err_msg)
           chats[i] <- list(NULL)
+          error_count <- error_count + 1L
+
+          if (
+            i < n_branches &&
+              concurrency_error_budget_reached(
+                error_count,
+                concurrency$max_errors
+              )
+          ) {
+            for (j in seq.int(i + 1L, n_branches)) {
+              cancel_name <- branch_names[[j]]
+              cancel_msg <- paste0(
+                "Parallel branch '",
+                cancel_name,
+                "' was cancelled because the error budget (",
+                concurrency$max_errors,
+                ") was reached"
+              )
+              cli::cli_warn(
+                c(
+                  "Parallel branch {.field {cancel_name}} cancelled",
+                  "x" = "{cancel_msg}",
+                  "i" = "Returning {.code NULL} for branch {.field {cancel_name}} because {.code .on_error = \"null\"}."
+                ),
+                class = "dsprrr_parallel_branch_warning"
+              )
+              errors[[j]] <- cancel_msg
+              outputs[j] <- list(NULL)
+              metadata[[j]] <- list(
+                error = cancel_msg,
+                cancelled = TRUE,
+                cancellation_reason = "max_errors"
+              )
+              chats[j] <- list(NULL)
+            }
+            break
+          }
         } else {
           outputs[i] <- list(res$output[[1L]])
           metadata[[i]] <- res$metadata[[1L]] %||% list()
@@ -719,74 +759,145 @@ ParallelModule <- R6::R6Class(
         add = TRUE
       )
 
-      effective_timeout <- min(
-        concurrency$task_timeout,
-        concurrency$total_timeout
-      )
-      task_timeout_ms <- if (is.finite(effective_timeout)) {
-        max(1, ceiling(effective_timeout * 1000))
-      } else {
-        NULL
-      }
       deadline <- if (is.finite(concurrency$total_timeout)) {
         concurrency_elapsed() + concurrency$total_timeout
       } else {
         Inf
       }
 
-      for (i in seq_len(n_branches)) {
-        branch <- chat_plan$branches[[i]]
-        branch_in <- parallel_branch_inputs(branch, inputs)
-        tasks[[i]] <- mirai::mirai(
-          .expr = worker_fn(
-            branch,
-            branch_in,
-            branch_llm,
-            branch_scoped_lm,
-            cache,
-            ns_path
-          ),
-          .args = list(
-            worker_fn = worker_fn,
-            branch = branch,
-            branch_in = branch_in,
-            branch_llm = branch_llms[[i]],
-            branch_scoped_lm = branch_scoped_lms[[i]],
-            cache = cache,
-            ns_path = namespace_path
-          ),
-          .timeout = task_timeout_ms,
-          .compute = profile
-        )
+      raw_results <- vector("list", n_branches)
+      branch_status <- rep("pending", n_branches)
+      next_index <- 1L
+      active <- integer()
+      error_count <- 0L
+      stop_scheduling <- FALSE
+
+      is_raw_ok <- function(raw) {
+        is_mirai_err <- mirai::is_mirai_error(raw) || mirai::is_error_value(raw)
+        !is_mirai_err && is.list(raw) && isTRUE(raw$ok)
       }
 
-      raw_results <- vector("list", n_branches)
-      timed_out <- rep(FALSE, n_branches)
-      pending <- seq_len(n_branches)
-
-      while (length(pending) > 0L) {
-        if (concurrency_elapsed() >= deadline) {
-          for (idx in pending) {
-            tryCatch(mirai::stop_mirai(tasks[[idx]]), error = function(e) NULL)
-            timed_out[[idx]] <- TRUE
+      launch_available <- function() {
+        while (
+          !stop_scheduling &&
+            length(active) < n_workers &&
+            next_index <= n_branches
+        ) {
+          remaining <- deadline - concurrency_elapsed()
+          if (is.finite(deadline) && remaining <= 0) {
+            break
           }
+          idx <- next_index
+          next_index <<- next_index + 1L
+          branch <- chat_plan$branches[[idx]]
+          branch_in <- parallel_branch_inputs(branch, inputs)
+          iter_timeout <- if (is.finite(deadline)) {
+            min(concurrency$task_timeout, max(0.001, remaining))
+          } else {
+            concurrency$task_timeout
+          }
+          iter_timeout_ms <- if (is.finite(iter_timeout)) {
+            max(1, ceiling(iter_timeout * 1000))
+          } else {
+            NULL
+          }
+          tasks[[idx]] <<- mirai::mirai(
+            .expr = worker_fn(
+              branch,
+              branch_in,
+              branch_llm,
+              branch_scoped_lm,
+              cache,
+              ns_path
+            ),
+            .args = list(
+              worker_fn = worker_fn,
+              branch = branch,
+              branch_in = branch_in,
+              branch_llm = branch_llms[[idx]],
+              branch_scoped_lm = branch_scoped_lms[[idx]],
+              cache = cache,
+              ns_path = namespace_path
+            ),
+            .timeout = iter_timeout_ms,
+            .compute = profile
+          )
+          active <<- c(active, idx)
+        }
+      }
+
+      launch_available()
+
+      while (length(active) > 0L) {
+        if (is.finite(deadline) && concurrency_elapsed() >= deadline) {
+          queued <- if (next_index <= n_branches) {
+            seq.int(next_index, n_branches)
+          } else {
+            integer()
+          }
+          for (idx in active) {
+            tryCatch(mirai::stop_mirai(tasks[[idx]]), error = function(e) NULL)
+          }
+          branch_status[c(active, queued)] <- "timed_out"
+          active <- integer()
+          next_index <- n_branches + 1L
           break
         }
-        resolved <- pending[
+        resolved <- active[
           !vapply(
-            tasks[pending],
+            tasks[active],
             mirai::unresolved,
             logical(1)
           )
         ]
-        if (length(resolved) > 0L) {
-          for (idx in resolved) {
-            raw_results[idx] <- list(tasks[[idx]]$data)
-          }
-          pending <- setdiff(pending, resolved)
-        } else {
+        if (length(resolved) == 0L) {
           Sys.sleep(0.005)
+          next
         }
+        for (idx in resolved) {
+          raw <- tasks[[idx]]$data
+          raw_results[idx] <- list(raw)
+          branch_status[[idx]] <- "done"
+          if (!is_raw_ok(raw)) {
+            error_count <- error_count + 1L
+          }
+        }
+        active <- setdiff(active, resolved)
+
+        if (
+          !stop_scheduling &&
+            concurrency_error_budget_reached(
+              error_count,
+              concurrency$max_errors
+            )
+        ) {
+          stop_scheduling <- TRUE
+          queued <- if (next_index <= n_branches) {
+            seq.int(next_index, n_branches)
+          } else {
+            integer()
+          }
+          if (isTRUE(concurrency$cancel)) {
+            for (idx in active) {
+              tryCatch(
+                mirai::stop_mirai(tasks[[idx]]),
+                error = function(e) NULL
+              )
+            }
+            cancelled <- c(active, queued)
+            active <- integer()
+          } else {
+            cancelled <- queued
+          }
+          branch_status[cancelled] <- "cancelled"
+          next_index <- n_branches + 1L
+        }
+
+        launch_available()
+      }
+
+      if (next_index <= n_branches) {
+        branch_status[seq.int(next_index, n_branches)] <- "timed_out"
       }
 
       outputs <- stats::setNames(vector("list", n_branches), branch_names)
@@ -794,9 +905,21 @@ ParallelModule <- R6::R6Class(
       chats <- stats::setNames(vector("list", n_branches), branch_names)
       errors <- stats::setNames(character(n_branches), branch_names)
 
-      for (i in seq_len(n_branches)) {
+      # When on_error = "error", report a root-cause branch failure before any
+      # branch that was merely cancelled after hitting the error budget.
+      process_order <- if (identical(self$on_error, "error")) {
+        c(
+          which(branch_status != "cancelled"),
+          which(branch_status == "cancelled")
+        )
+      } else {
+        seq_len(n_branches)
+      }
+
+      for (i in process_order) {
         name <- branch_names[[i]]
-        if (isTRUE(timed_out[[i]])) {
+        st <- branch_status[[i]]
+        if (identical(st, "timed_out")) {
           is_mirai_err <- FALSE
           raw <- list(
             ok = FALSE,
@@ -806,6 +929,19 @@ ParallelModule <- R6::R6Class(
               "' did not finish before the total timeout of ",
               concurrency$total_timeout,
               " seconds"
+            )
+          )
+          ok <- FALSE
+        } else if (identical(st, "cancelled")) {
+          is_mirai_err <- FALSE
+          raw <- list(
+            ok = FALSE,
+            error = paste0(
+              "Parallel branch '",
+              name,
+              "' was cancelled because the error budget (",
+              concurrency$max_errors,
+              ") was reached"
             )
           )
           ok <- FALSE
@@ -878,7 +1014,23 @@ ParallelModule <- R6::R6Class(
           )
           errors[[i]] <- err_msg
           outputs[i] <- list(NULL)
-          metadata[[i]] <- list(error = err_msg, backend = "mirai")
+          metadata[[i]] <- if (identical(st, "cancelled")) {
+            list(
+              error = err_msg,
+              cancelled = TRUE,
+              cancellation_reason = "max_errors",
+              backend = "mirai"
+            )
+          } else if (identical(st, "timed_out")) {
+            list(
+              error = err_msg,
+              cancelled = TRUE,
+              cancellation_reason = "total_timeout",
+              backend = "mirai"
+            )
+          } else {
+            list(error = err_msg, backend = "mirai")
+          }
         } else {
           outputs[i] <- list(raw$output)
           metadata[[i]] <- raw$metadata

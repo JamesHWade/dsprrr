@@ -665,3 +665,168 @@ test_that("parallel() preserves reduce_best_by_metric() expected label for ensem
   expect_identical(ds$result[[1L]]$best$answer, "right")
   expect_identical(ds$result[[2L]]$length$len, 5L)
 })
+
+test_that("parallel() enforces finite max_errors budget in sequential and mirai modes", {
+  local_reset_cache()
+
+  # 1. Sequential mode with .on_error = "null" stops before queued branch
+  seq_ran <- FALSE
+  seq_fail <- module_fn("x -> out", function(x) stop("seq boom"))
+  seq_next <- module_fn("x -> out", function(x) {
+    seq_ran <<- TRUE
+    list(out = x)
+  })
+  par_seq <- parallel(first = seq_fail, second = seq_next, .on_error = "null")
+  seq_res <- NULL
+  warnings_seq <- character()
+  withCallingHandlers(
+    {
+      seq_res <- run(
+        par_seq,
+        x = "hi",
+        .return_format = "structured",
+        .concurrency = concurrency_control(
+          backend = "sequential",
+          max_errors = 0L
+        )
+      )
+    },
+    dsprrr_parallel_branch_warning = function(w) {
+      warnings_seq <<- c(warnings_seq, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_false(seq_ran)
+  expect_null(seq_res$output$first)
+  expect_null(seq_res$output$second)
+  expect_true(isTRUE(seq_res$metadata$branch_metadata$second$cancelled))
+  expect_identical(
+    seq_res$metadata$branch_metadata$second$cancellation_reason,
+    "max_errors"
+  )
+  expect_length(warnings_seq, 2L)
+
+  skip_if_not_installed("mirai")
+
+  # 2. mirai mode with max_active = 1L, max_errors = 0L (.on_error = "null")
+  sentinel_null <- withr::local_tempfile(fileext = ".txt")
+  b_fail <- module_fn("x -> out", function(x) stop("first failed"))
+  b_queued <- module_fn(
+    "x -> out",
+    local({
+      path <- sentinel_null
+      function(x) {
+        writeLines("ran", path)
+        list(out = "ran")
+      }
+    })
+  )
+  par_null <- parallel(first = b_fail, second = b_queued, .on_error = "null")
+  res_null <- NULL
+  warnings_mirai <- character()
+  withCallingHandlers(
+    {
+      res_null <- run(
+        par_null,
+        x = "hi",
+        .return_format = "structured",
+        .concurrency = concurrency_control(
+          backend = "mirai",
+          max_active = 1L,
+          max_errors = 0L
+        )
+      )
+    },
+    dsprrr_parallel_branch_warning = function(w) {
+      warnings_mirai <<- c(warnings_mirai, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_false(file.exists(sentinel_null))
+  expect_null(res_null$output$first)
+  expect_null(res_null$output$second)
+  expect_true(isTRUE(res_null$metadata$branch_metadata$second$cancelled))
+  expect_identical(
+    res_null$metadata$branch_metadata$second$cancellation_reason,
+    "max_errors"
+  )
+  expect_length(warnings_mirai, 2L)
+
+  # 3. mirai mode with max_active = 1L, max_errors = 0L (.on_error = "error")
+  sentinel_err <- withr::local_tempfile(fileext = ".txt")
+  b_queued_err <- module_fn(
+    "x -> out",
+    local({
+      path <- sentinel_err
+      function(x) {
+        writeLines("ran", path)
+        list(out = "ran")
+      }
+    })
+  )
+  par_err <- parallel(
+    first = b_fail,
+    second = b_queued_err,
+    .on_error = "error"
+  )
+  expect_error(
+    run(
+      par_err,
+      x = "hi",
+      .concurrency = concurrency_control(
+        backend = "mirai",
+        max_active = 1L,
+        max_errors = 0L
+      )
+    ),
+    class = "dsprrr_parallel_branch_error"
+  )
+  expect_false(file.exists(sentinel_err))
+
+  # 4. mirai mode with cancel = FALSE lets active branch finish but skips queued
+  sentinel_cancel_false <- withr::local_tempfile(fileext = ".txt")
+  b_active_ok <- module_fn("x -> out", function(x) {
+    Sys.sleep(0.15)
+    list(out = paste0("ok:", x))
+  })
+  b_queued_third <- module_fn(
+    "x -> out",
+    local({
+      path <- sentinel_cancel_false
+      function(x) {
+        writeLines("ran", path)
+        list(out = "third")
+      }
+    })
+  )
+  par_no_cancel <- parallel(
+    first = b_fail,
+    second = b_active_ok,
+    third = b_queued_third,
+    .on_error = "null"
+  )
+  res_no_cancel <- NULL
+  withCallingHandlers(
+    {
+      res_no_cancel <- run(
+        par_no_cancel,
+        x = "hi",
+        .return_format = "structured",
+        .concurrency = concurrency_control(
+          backend = "mirai",
+          max_active = 2L,
+          max_errors = 0L,
+          cancel = FALSE
+        )
+      )
+    },
+    dsprrr_parallel_branch_warning = function(w) {
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_false(file.exists(sentinel_cancel_false))
+  expect_null(res_no_cancel$output$first)
+  expect_identical(res_no_cancel$output$second$out, "ok:hi")
+  expect_null(res_no_cancel$output$third)
+  expect_true(isTRUE(res_no_cancel$metadata$branch_metadata$third$cancelled))
+})
