@@ -1055,3 +1055,134 @@ test_that("BootstrapFewShot harvests the selected AssertModule attempt on warn f
   expect_length(compiled$module$demos, 1L)
   expect_identical(compiled$module$demos[[1L]]$output, list(answer = "4"))
 })
+
+test_that("KNNFewShot per-target demo pools and original demos survive artifact round trips", {
+  local_reset_cache()
+
+  sent <- module(signature("text -> sentiment"))
+  sent$demos <- list(list(
+    inputs = list(text = "seed"),
+    output = list(sentiment = "neutral")
+  ))
+  summ <- module(signature("text -> summary"))
+  summ$demos <- list(list(
+    inputs = list(text = "seed"),
+    output = list(summary = "seed summary")
+  ))
+  par_mod <- parallel(sentiment = sent, summary = summ)
+
+  vec_fn <- function(texts) {
+    do.call(
+      rbind,
+      lapply(texts, function(t) {
+        if (grepl("great", t, fixed = TRUE)) c(1, 0) else c(0, 1)
+      })
+    )
+  }
+  input_fn <- function(example) as.character(example$text)
+
+  train <- data.frame(
+    text = c("great day", "bad rain"),
+    sentiment = c("pos", "neg"),
+    summary = c("sunny", "stormy"),
+    stringsAsFactors = FALSE
+  )
+
+  compiled <- compile(
+    par_mod,
+    KNNFewShot(
+      k = 1L,
+      vectorizer = vec_fn,
+      input_text = input_fn,
+      merge_demos = TRUE
+    ),
+    train
+  )
+
+  # Execute once before saving so branch $demos are already mutated with dynamic
+  # demos; reloading must still preserve true target_original_demos.
+  chat <- make_graph_chat(function(prompt, type, ...) {
+    if ("sentiment" %in% names(type@properties)) {
+      list(sentiment = "pos")
+    } else {
+      list(summary = "sunny")
+    }
+  })
+  run(compiled, text = "great morning", .llm = chat, .cache = FALSE)
+
+  reg <- list(vec = vec_fn, txt = input_fn)
+  path <- withr::local_tempfile(fileext = ".rds")
+  save_program(compiled, path, registry = reg)
+  reloaded <- load_program(path, registry = reg)
+
+  expect_identical(
+    reloaded$target_paths,
+    c("$/modules/sentiment", "$/modules/summary")
+  )
+  expect_identical(
+    reloaded$target_trainset_demos[["$/modules/sentiment"]][[1L]]$output,
+    "pos"
+  )
+  expect_identical(
+    reloaded$target_trainset_demos[["$/modules/summary"]][[1L]]$output,
+    "sunny"
+  )
+  expect_length(reloaded$target_original_demos[["$/modules/sentiment"]], 1L)
+  expect_length(reloaded$target_original_demos[["$/modules/summary"]], 1L)
+
+  # Running the reloaded program selects each branch's own schema demos and
+  # merges with each branch's true original demo (2 demos total, not 3)
+  run(reloaded, text = "bad storm", .llm = chat, .cache = FALSE)
+  expect_length(reloaded$module$modules$sentiment$demos, 2L)
+  expect_identical(
+    reloaded$module$modules$sentiment$demos[[1L]]$output,
+    list(sentiment = "neutral")
+  )
+  expect_identical(
+    reloaded$module$modules$sentiment$demos[[2L]]$output,
+    "neg"
+  )
+  expect_length(reloaded$module$modules$summary$demos, 2L)
+  expect_identical(
+    reloaded$module$modules$summary$demos[[1L]]$output,
+    list(summary = "seed summary")
+  )
+  expect_identical(
+    reloaded$module$modules$summary$demos[[2L]]$output,
+    "stormy"
+  )
+
+  # Malformed per-target pool length is rejected on load
+  bad_artifact <- readRDS(path)
+  bad_artifact$graph$nodes[["$"]]$fields$target_trainset_demos[[
+    "$/modules/summary"
+  ]] <- list()
+  bad_artifact$integrity <- dsprrr:::artifact_integrity(bad_artifact)
+  bad_path <- withr::local_tempfile(fileext = ".rds")
+  saveRDS(bad_artifact, bad_path)
+  expect_error(
+    load_program(bad_path, registry = reg),
+    class = "dsprrr_artifact_malformed"
+  )
+
+  # Legacy 7-field KNN artifacts remain backward-compatible
+  single <- compile(
+    module(signature("text -> sentiment")),
+    KNNFewShot(k = 1L, vectorizer = vec_fn, input_text = input_fn),
+    train[, c("text", "sentiment")]
+  )
+  single_path <- withr::local_tempfile(fileext = ".rds")
+  save_program(single, single_path, registry = reg)
+  legacy_artifact <- readRDS(single_path)
+  legacy_artifact$graph$nodes[["$"]]$fields[c(
+    "target_paths",
+    "target_trainset_demos",
+    "target_original_demos"
+  )] <- NULL
+  legacy_artifact$integrity <- dsprrr:::artifact_integrity(legacy_artifact)
+  legacy_path <- withr::local_tempfile(fileext = ".rds")
+  saveRDS(legacy_artifact, legacy_path)
+  restored_legacy <- load_program(legacy_path, registry = reg)
+  expect_s3_class(restored_legacy, "KNNFewShotModule")
+  expect_identical(restored_legacy$target_paths, "$")
+})
