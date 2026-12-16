@@ -268,6 +268,70 @@ parallel_resolve_branch_chat_plan <- function(
   list(branches = run_branches, explicit = explicit, scoped_lm = scoped_lm)
 }
 
+#' Resolve effective branch execution backend for ParallelModule
+#' @noRd
+parallel_resolve_backend <- function(concurrency) {
+  requested <- concurrency$backend
+  finite_timeout <- is.finite(concurrency$task_timeout) ||
+    is.finite(concurrency$total_timeout)
+
+  if (identical(requested, "auto")) {
+    if (finite_timeout) {
+      if (concurrency_backend_available("mirai")) {
+        return("mirai")
+      }
+      cli::cli_abort(
+        c(
+          "No available backend can enforce the requested timeouts",
+          "i" = "Finite timeouts require {.code backend = \"mirai\"} with {.pkg mirai} installed."
+        ),
+        class = "dsprrr_concurrency_unsupported_error"
+      )
+    }
+    return("sequential")
+  }
+
+  if (identical(requested, "mirai")) {
+    if (!concurrency_backend_available("mirai")) {
+      cli::cli_abort(
+        "Requested concurrency backend {.val mirai} is unavailable",
+        class = "dsprrr_concurrency_backend_unavailable"
+      )
+    }
+    return("mirai")
+  }
+
+  if (identical(requested, "sequential")) {
+    if (finite_timeout) {
+      cli::cli_abort(
+        c(
+          "The {.val sequential} backend cannot enforce finite timeouts",
+          "i" = "Use {.code backend = \"mirai\"} or set both timeouts to {.code Inf}."
+        ),
+        class = "dsprrr_concurrency_unsupported_error"
+      )
+    }
+    return("sequential")
+  }
+
+  if (finite_timeout) {
+    cli::cli_abort(
+      c(
+        "The {.val {requested}} backend cannot enforce finite timeouts",
+        "i" = "Use {.code backend = \"mirai\"} or set both timeouts to {.code Inf}."
+      ),
+      class = "dsprrr_concurrency_unsupported_error"
+    )
+  }
+  cli::cli_abort(
+    c(
+      "ParallelModule does not support the {.val {requested}} concurrency backend",
+      "i" = "Use {.code backend = \"sequential\"}, {.code backend = \"mirai\"}, or {.fn run_async}."
+    ),
+    class = "dsprrr_concurrency_unsupported_error"
+  )
+}
+
 #' Parallel Module R6 Class
 #'
 #' @description
@@ -388,7 +452,8 @@ ParallelModule <- R6::R6Class(
       branch_names <- names(self$modules)
 
       concurrency <- resolve_concurrency_control(.concurrency)
-      use_mirai <- identical(concurrency$backend, "mirai") && n_branches > 1L
+      effective_backend <- parallel_resolve_backend(concurrency)
+      use_mirai <- identical(effective_backend, "mirai")
 
       if (use_mirai) {
         outcome <- private$forward_mirai(

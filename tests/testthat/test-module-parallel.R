@@ -830,3 +830,77 @@ test_that("parallel() enforces finite max_errors budget in sequential and mirai 
   expect_null(res_no_cancel$output$third)
   expect_true(isTRUE(res_no_cancel$metadata$branch_metadata$third$cancelled))
 })
+
+test_that("parallel() normalizes timeout policies before choosing sequential vs mirai backend", {
+  local_reset_cache()
+
+  ran <- FALSE
+  b1 <- module_fn("x -> out", function(x) {
+    ran <<- TRUE
+    list(out = x)
+  })
+  b2 <- module_fn("x -> out", function(x) list(out = paste0(x, "!")))
+  par_mod <- parallel(a = b1, b = b2)
+
+  # Explicit sequential backend rejects finite task_timeout and total_timeout
+  expect_error(
+    run(
+      par_mod,
+      x = "hi",
+      .concurrency = concurrency_control(
+        backend = "sequential",
+        total_timeout = 1
+      )
+    ),
+    class = "dsprrr_concurrency_unsupported_error"
+  )
+  expect_error(
+    run(
+      par_mod,
+      x = "hi",
+      .concurrency = concurrency_control(
+        backend = "sequential",
+        task_timeout = 1
+      )
+    ),
+    class = "dsprrr_concurrency_unsupported_error"
+  )
+  expect_error(
+    run(
+      par_mod,
+      x = "hi",
+      .concurrency = concurrency_control(backend = "ellmer")
+    ),
+    class = "dsprrr_concurrency_unsupported_error"
+  )
+  expect_false(ran)
+
+  skip_if_not_installed("mirai")
+
+  # Default backend = "auto" with finite total_timeout selects mirai and
+  # enforces the timeout on a stalled branch
+  fast <- module_fn("x -> out", function(x) list(out = paste0("fast:", x)))
+  slow <- module_fn("x -> out", function(x) {
+    Sys.sleep(10)
+    list(out = "late")
+  })
+  par_auto <- parallel(fast = fast, slow = slow)
+  expect_error(
+    run(
+      par_auto,
+      x = "hi",
+      .concurrency = concurrency_control(total_timeout = 1)
+    ),
+    class = "dsprrr_parallel_branch_error"
+  )
+
+  # Fast branches under backend = "auto" + finite timeout record backend = "mirai"
+  res_auto <- run(
+    parallel(a = fast, b = b2),
+    x = "hi",
+    .return_format = "structured",
+    .concurrency = concurrency_control(total_timeout = 10)
+  )
+  expect_identical(res_auto$metadata$backend, "mirai")
+  expect_identical(res_auto$output$a$out, "fast:hi")
+})
