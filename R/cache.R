@@ -570,7 +570,29 @@ increment_cache_stats <- function(type) {
 chat_structured_parts <- function(llm, prompt, output_type) {
   args <- c(prompt_parts(prompt), list(type = output_type, echo = "none"))
   args$run_context <- chat_run_context(llm)
-  do.call(llm$chat_structured, args)
+  turns_before <- batch_chat_turns(llm)
+  lifecycle_with_span(
+    component_kind = "provider",
+    component_name = "chat_structured",
+    expr = do.call(llm$chat_structured, args),
+    attributes = list(
+      model = tryCatch(llm$get_model(), error = function(e) NA_character_),
+      provider = tryCatch(detect_provider_name(llm), error = function(e) {
+        NA_character_
+      })
+    ),
+    payload = list(prompt = prompt),
+    on_end = function(res) {
+      usage_raw <- tryCatch(
+        chat_usage_metadata(llm, turns_before = turns_before),
+        error = function(e) NULL
+      )
+      list(
+        usage = lifecycle_build_usage(metadata = usage_raw, chat = llm),
+        payload = list(response = res)
+      )
+    }
+  )
 }
 
 #' Split a prompt payload into the parts ellmer expects
@@ -637,7 +659,16 @@ cache_structured_lookup <- function(
   .cache = NULL,
   async = FALSE
 ) {
-  bypass <- function(reason) list(status = "bypass", reason = reason)
+  bypass <- function(reason) {
+    lifecycle_emit(
+      component_kind = "cache",
+      component_name = "response_cache",
+      phase = "event",
+      status = "bypass",
+      attributes = list(reason = reason, async = isTRUE(async))
+    )
+    list(status = "bypass", reason = reason)
+  }
 
   # Per-call override takes precedence over global config
   use_cache <- if (!is.null(.cache)) {
@@ -732,6 +763,19 @@ cache_structured_lookup <- function(
       .dsprrr_env$cache_first_hit_shown <- TRUE
     }
 
+    lifecycle_emit(
+      component_kind = "cache",
+      component_name = "response_cache",
+      phase = "event",
+      status = "hit",
+      usage = lifecycle_build_usage(
+        chat = llm,
+        cache_status = "hit",
+        provider_calls = 0L
+      ),
+      attributes = list(reason = "cache_hit", async = isTRUE(async))
+    )
+
     return(list(
       status = "hit",
       reason = "cache_hit",
@@ -740,6 +784,14 @@ cache_structured_lookup <- function(
   }
 
   increment_cache_stats("misses")
+  lifecycle_emit(
+    component_kind = "cache",
+    component_name = "response_cache",
+    phase = "event",
+    status = "miss",
+    usage = lifecycle_build_usage(chat = llm, cache_status = "miss"),
+    attributes = list(reason = "cache_miss", async = isTRUE(async))
+  )
   before <- tryCatch(cache_turn_snapshot(llm), error = function(e) e)
   if (inherits(before, "condition")) {
     cli::cli_warn(
@@ -792,6 +844,13 @@ cache_structured_store <- function(lookup, llm, result) {
   set_error <- tryCatch(
     {
       lookup$cache$set(lookup$key, cache_envelope(result, turn_delta))
+      lifecycle_emit(
+        component_kind = "cache",
+        component_name = "response_cache",
+        phase = "event",
+        status = "store",
+        usage = lifecycle_build_usage(chat = llm, cache_status = "store")
+      )
       NULL
     },
     error = function(error) error

@@ -216,22 +216,50 @@ PipelineModule <- R6::R6Class(
           ))
         }
 
-        # Run the module
-        result <- tryCatch(
-          step@module$forward(
-            merged_inputs,
-            .llm = .llm,
-            trace = FALSE,
-            .cache = .cache,
-            ...
+        step_name <- if (
+          !is.null(names(self$steps)) && nzchar(names(self$steps)[[i]])
+        ) {
+          names(self$steps)[[i]]
+        } else {
+          paste0("step_", i)
+        }
+
+        # Run the module inside a pipeline_step lifecycle span
+        result <- lifecycle_with_span(
+          component_kind = "pipeline_step",
+          component_name = step_name,
+          expr = tryCatch(
+            step@module$forward(
+              merged_inputs,
+              .llm = .llm,
+              trace = FALSE,
+              .cache = .cache,
+              ...
+            ),
+            error = function(e) {
+              cli::cli_abort(
+                c(
+                  "Pipeline step {i} failed",
+                  "x" = e$message
+                ),
+                parent = e
+              )
+            }
           ),
-          error = function(e) {
-            cli::cli_abort(
-              c(
-                "Pipeline step {i} failed",
-                "x" = e$message
+          attributes = list(
+            step = as.integer(i),
+            n_steps = length(self$steps),
+            module_class = class(step@module)[1L]
+          ),
+          payload = list(inputs = merged_inputs),
+          module = step@module,
+          on_end = function(res) {
+            list(
+              usage = lifecycle_build_usage(
+                metadata = res$metadata[[1L]],
+                chat = res$chat[[1L]]
               ),
-              parent = e
+              payload = list(output = res$output[[1L]])
             )
           }
         )
@@ -339,6 +367,18 @@ PipelineModule <- R6::R6Class(
       listeners = list(),
       on_status = NULL
     ) {
+      if (!is.null(on_status)) {
+        return(with_lifecycle_listener(
+          lifecycle_stream_status_listener(on_status),
+          self$forward_stream(
+            batch = batch,
+            .llm = .llm,
+            listeners = listeners,
+            on_status = NULL
+          )
+        ))
+      }
+
       current_data <- single_row_forward_inputs(batch, self, "forward_stream")
 
       n_steps <- length(self$steps)

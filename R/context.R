@@ -268,7 +268,10 @@ prompt_history_limit <- function(store = active_prompt_history_store()) {
 
 #' Capture task-local execution context for an asynchronous invocation
 #' @noRd
-capture_async_execution_context <- function(trace_fields = NULL) {
+capture_async_execution_context <- function(
+  trace_fields = NULL,
+  module = NULL
+) {
   ctx <- dsprrr_context_snapshot()
   ctx$prompt_history_store <- active_prompt_history_store()
   if (!dsprrr_context_has("scoped_lm") && !is.null(.dsprrr_env$scoped_lm)) {
@@ -277,6 +280,14 @@ capture_async_execution_context <- function(trace_fields = NULL) {
   if (!is.null(trace_fields)) {
     ctx$trace_context <- trace_fields$trace_context
     ctx$trace_program_artifact_id <- trace_fields$program_artifact_id
+  }
+  listeners <- active_lifecycle_listeners(module = module)
+  if (length(listeners) > 0L) {
+    ctx$lifecycle_listeners <- listeners
+  }
+  call_id <- current_lifecycle_call_id()
+  if (!is.na(call_id)) {
+    ctx$lifecycle_call_id <- call_id
   }
   ctx
 }

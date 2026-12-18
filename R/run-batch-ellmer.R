@@ -538,29 +538,42 @@ call_ellmer_wave <- function(plan) {
   include_cost <- plan$include_cost
   .concurrency <- plan$concurrency
   start_time <- plan$start_time
-  # Call ellmer's parallel_chat_structured
-  responses <- tryCatch(
-    {
-      ellmer::parallel_chat_structured(
-        chat = chat,
-        prompts = prompts,
-        type = native_output$type,
-        include_tokens = include_tokens,
-        include_cost = include_cost,
-        max_active = .concurrency$requested_workers,
-        on_error = "continue"
+  # Call ellmer's parallel_chat_structured inside a provider lifecycle span
+  responses <- lifecycle_with_span(
+    component_kind = "provider",
+    component_name = "parallel_chat_structured",
+    expr = tryCatch(
+      {
+        ellmer::parallel_chat_structured(
+          chat = chat,
+          prompts = prompts,
+          type = native_output$type,
+          include_tokens = include_tokens,
+          include_cost = include_cost,
+          max_active = .concurrency$requested_workers,
+          on_error = "continue"
+        )
+      },
+      error = function(e) {
+        cli::cli_abort(
+          c(
+            "Parallel LLM call failed",
+            "x" = "{e$message}",
+            "i" = "Try {.code .concurrency = concurrency_control(backend = \"sequential\")}"
+          ),
+          parent = e
+        )
+      }
+    ),
+    attributes = list(
+      backend = "ellmer",
+      n_prompts = length(prompts),
+      model = tryCatch(chat$get_model(), error = function(e) NA_character_),
+      provider = tryCatch(
+        detect_provider_name(chat),
+        error = function(e) NA_character_
       )
-    },
-    error = function(e) {
-      cli::cli_abort(
-        c(
-          "Parallel LLM call failed",
-          "x" = "{e$message}",
-          "i" = "Try {.code .concurrency = concurrency_control(backend = \"sequential\")}"
-        ),
-        parent = e
-      )
-    }
+    )
   )
 
   end_time <- Sys.time()

@@ -108,7 +108,8 @@ run_async <- function(
     supplied = trace_context_supplied
   )
   invocation_context <- capture_async_execution_context(
-    invocation_trace_fields
+    invocation_trace_fields,
+    module = module
   )
   if (inherits(module, "ReactModule")) {
     inputs <- list(...)
@@ -209,6 +210,28 @@ run_async <- function(
   trace_recorded$value <- FALSE
   trace_recorded$local_only <- FALSE
 
+  module_span <- with_dsprrr_context_sync(
+    invocation_context,
+    lifecycle_start_span(
+      component_kind = "module",
+      component_name = class(module)[1L],
+      attributes = list(
+        module_class = class(module)[1L],
+        return_format = .return_format,
+        backend = "async"
+      ),
+      payload = list(inputs = inputs),
+      module = module,
+      parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
+      listeners = invocation_context$lifecycle_listeners %||% list()
+    )
+  )
+  invocation_context$lifecycle_call_id <- module_span$call_id
+  if (length(module_span$listeners) > 0L) {
+    invocation_context$lifecycle_listeners <- module_span$listeners
+  }
+  provider_span <- NULL
+
   commit_async_trace <- function(trace, keep_local_on_error = FALSE) {
     trace_result <- commit_async_trace_transaction(
       module,
@@ -268,6 +291,19 @@ run_async <- function(
   }
 
   record_failure <- function(error, error_stage) {
+    with_dsprrr_context_sync(
+      invocation_context,
+      {
+        if (!is.null(provider_span)) {
+          lifecycle_error_span(provider_span, error = error)
+        }
+        lifecycle_error_span(
+          module_span,
+          error = error,
+          attributes = list(error_stage = error_stage)
+        )
+      }
+    )
     if (isTRUE(trace_recorded$value)) {
       return(invisible(NULL))
     }
@@ -314,6 +350,23 @@ run_async <- function(
       if (identical(lookup$status, "hit")) {
         lookup$result
       } else {
+        provider_span <- lifecycle_start_span(
+          component_kind = "provider",
+          component_name = "chat_structured_async",
+          attributes = list(
+            model = tryCatch(llm$get_model(), error = function(e) {
+              NA_character_
+            }),
+            provider = tryCatch(
+              detect_provider_name(llm),
+              error = function(e) NA_character_
+            ),
+            backend = "async"
+          ),
+          payload = list(prompt = request$payload),
+          parent_id = module_span$call_id,
+          listeners = module_span$listeners
+        )
         args <- c(prompt_parts(request$payload), list(type = type))
         run_context <- chat_run_context(llm, "chat_structured_async")
         if (!is.null(run_context)) {
@@ -353,6 +406,23 @@ run_async <- function(
       promises::then(
         provider_promise,
         onFulfilled = function(response) {
+          if (!is.null(provider_span)) {
+            provider_usage <- tryCatch(
+              lifecycle_build_usage(
+                metadata = chat_usage_metadata(
+                  llm,
+                  turns_before = turns_before
+                ),
+                chat = llm
+              ),
+              error = function(e) NULL
+            )
+            lifecycle_end_span(
+              provider_span,
+              usage = provider_usage,
+              payload = list(response = response)
+            )
+          }
           tryCatch(
             with_dsprrr_context_sync(invocation_context, {
               decoded <- tryCatch(
@@ -393,6 +463,15 @@ run_async <- function(
               )
               commit_async_trace(trace)
               cache_structured_store(lookup, llm, response)
+              usage_summary <- lifecycle_build_usage(
+                metadata = metadata,
+                chat = llm
+              )
+              lifecycle_end_span(
+                module_span,
+                usage = usage_summary,
+                payload = list(output = output)
+              )
               result
             }),
             error = function(error) {
@@ -855,23 +934,49 @@ run_stream <- function(
 
   inputs <- list(...)
 
-  if (inherits(module, "PipelineModule")) {
-    result <- module$forward_stream(
-      inputs,
-      .llm = .llm,
-      listeners = listeners,
-      on_status = on_status
+  execute_stream <- function() {
+    if (inherits(module, "PipelineModule")) {
+      module$forward_stream(
+        inputs,
+        .llm = .llm,
+        listeners = listeners,
+        on_status = NULL
+      )
+    } else {
+      stream_module_step(
+        module,
+        inputs,
+        .llm = .llm,
+        listeners = listeners,
+        on_status = NULL,
+        step = 1L,
+        n_steps = 1L
+      )
+    }
+  }
+
+  run_body <- function() {
+    lifecycle_with_span(
+      component_kind = "module",
+      component_name = class(module)[1L],
+      expr = execute_stream(),
+      attributes = list(
+        module_class = class(module)[1L],
+        streaming = TRUE
+      ),
+      payload = list(inputs = inputs),
+      module = module,
+      on_end = function(value) list(payload = list(output = value))
+    )
+  }
+
+  result <- if (!is.null(on_status)) {
+    with_lifecycle_listener(
+      lifecycle_stream_status_listener(on_status),
+      run_body()
     )
   } else {
-    result <- stream_module_step(
-      module,
-      inputs,
-      .llm = .llm,
-      listeners = listeners,
-      on_status = on_status,
-      step = 1L,
-      n_steps = 1L
-    )
+    run_body()
   }
 
   invisible(result)
@@ -934,8 +1039,16 @@ streamable_output_field <- function(output_type) {
 #' Emit a status event if a handler is registered
 #' @noRd
 emit_stream_status <- function(on_status, ...) {
+  payload <- list(...)
+  lifecycle_emit(
+    component_kind = "stream",
+    component_name = payload$module %||% "stream",
+    phase = "event",
+    status = payload$type %||% "event",
+    attributes = payload
+  )
   if (!is.null(on_status)) {
-    on_status(list(...))
+    on_status(payload)
   }
   invisible(NULL)
 }

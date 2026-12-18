@@ -1992,7 +1992,17 @@ Code:
         tool_outcome <- tryCatch(
           list(
             success = TRUE,
-            value = do.call(self$tools[[request$name]], request$arguments),
+            value = lifecycle_with_span(
+              component_kind = "tool",
+              component_name = request$name,
+              expr = do.call(self$tools[[request$name]], request$arguments),
+              attributes = list(
+                tool_name = request$name,
+                rlm_host_tool = TRUE
+              ),
+              payload = list(arguments = request$arguments),
+              on_end = function(val) list(payload = list(result = val))
+            ),
             error = NULL
           ),
           interrupt = function(condition) resignal_condition(condition),

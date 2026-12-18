@@ -9,7 +9,8 @@ default_module_state <- function() {
     best_score = NULL,
     best_params = NULL,
     best_trial = NULL,
-    optimization_result = NULL
+    optimization_result = NULL,
+    lifecycle_listeners = list()
   )
 }
 
@@ -189,10 +190,69 @@ Module <- R6::R6Class(
         "module$run()"
       )
 
-      if (identical(input_contract$kind, "batch")) {
-        assert_native_reasoning_batch_supported(self)
-        if (interpreter_workflow_module(self)) {
-          assert_factory_interpreter_async_supported(self, "run")
+      execute_run <- function() {
+        if (identical(input_contract$kind, "batch")) {
+          assert_native_reasoning_batch_supported(self)
+          if (interpreter_workflow_module(self)) {
+            assert_factory_interpreter_async_supported(self, "run")
+            runtime_chat <- .llm %||%
+              self$chat %||%
+              get_default_chat(create = FALSE)
+            runtime <- .concurrency_runtime %||%
+              normalize_concurrency_runtime(
+                concurrency,
+                .llm = .llm,
+                .chat = runtime_chat
+              )
+            runtime <- normalize_factory_interpreter_batch_runtime(
+              runtime,
+              explicit_llm = !is.null(.llm)
+            )
+            inputs <- lapply(
+              inputs,
+              function(value) {
+                module_batch_recycle_input(self, value, input_contract$size)
+              }
+            )
+            return(trace_context_annotate_result(
+              run_factory_interpreter_batch(
+                module = self,
+                inputs = inputs,
+                n = input_contract$size,
+                .llm = .llm,
+                .progress = .progress,
+                .return_format = .return_format,
+                .concurrency = runtime,
+                .cache = .cache
+              ),
+              fields = invocation_trace_fields
+            ))
+          }
+          if (
+            inherits(self, "PredictModule") &&
+              !identical(class(self)[1], "PredictModule")
+          ) {
+            cli::cli_abort(
+              c(
+                "Batch execution is not yet supported for specialized Predict modules",
+                "x" = "{.cls {class(self)[1]}} overrides the row execution contract.",
+                "i" = "Run scalar inputs so the module's specialized {.fn forward} method is preserved."
+              ),
+              class = "dsprrr_batch_unsupported_module",
+              module_class = class(self)[1]
+            )
+          }
+          if (!identical(class(self)[1], "PredictModule")) {
+            cli::cli_abort(
+              c(
+                "Batch execution is not supported for this module",
+                "x" = "{.cls {class(self)[1]}} does not implement the isolated Predict row contract.",
+                "i" = "Run scalar inputs or implement a dedicated isolated row adapter."
+              ),
+              class = "dsprrr_batch_unsupported_module",
+              module_class = class(self)[1]
+            )
+          }
           runtime_chat <- .llm %||%
             self$chat %||%
             get_default_chat(create = FALSE)
@@ -202,129 +262,160 @@ Module <- R6::R6Class(
               .llm = .llm,
               .chat = runtime_chat
             )
-          runtime <- normalize_factory_interpreter_batch_runtime(
-            runtime,
-            explicit_llm = !is.null(.llm)
-          )
+        }
+
+        if (identical(input_contract$kind, "empty")) {
+          return(trace_context_annotate_result(
+            empty_batch_result(.return_format),
+            fields = invocation_trace_fields
+          ))
+        }
+
+        # Exact Predict modules share the same scheduler whether callers use the
+        # generic or the public R6 method. This avoids mutating one caller Chat
+        # across rows and commits canonical traces in deterministic order.
+        if (identical(input_contract$kind, "batch")) {
           inputs <- lapply(
             inputs,
-            function(value) {
-              module_batch_recycle_input(self, value, input_contract$size)
-            }
+            batch_recycle_input,
+            size = input_contract$size
           )
           return(trace_context_annotate_result(
-            run_factory_interpreter_batch(
+            run_batch(
               module = self,
               inputs = inputs,
               n = input_contract$size,
               .llm = .llm,
+              .verbose = .verbose,
               .progress = .progress,
               .return_format = .return_format,
-              .concurrency = runtime,
-              .cache = .cache
+              .cache = .cache,
+              .concurrency = runtime
             ),
             fields = invocation_trace_fields
           ))
         }
-        if (
-          inherits(self, "PredictModule") &&
-            !identical(class(self)[1], "PredictModule")
-        ) {
-          cli::cli_abort(
-            c(
-              "Batch execution is not yet supported for specialized Predict modules",
-              "x" = "{.cls {class(self)[1]}} overrides the row execution contract.",
-              "i" = "Run scalar inputs so the module's specialized {.fn forward} method is preserved."
-            ),
-            class = "dsprrr_batch_unsupported_module",
-            module_class = class(self)[1]
-          )
-        }
-        if (!identical(class(self)[1], "PredictModule")) {
-          cli::cli_abort(
-            c(
-              "Batch execution is not supported for this module",
-              "x" = "{.cls {class(self)[1]}} does not implement the isolated Predict row contract.",
-              "i" = "Run scalar inputs or implement a dedicated isolated row adapter."
-            ),
-            class = "dsprrr_batch_unsupported_module",
-            module_class = class(self)[1]
-          )
-        }
-        runtime_chat <- .llm %||%
-          self$chat %||%
-          get_default_chat(create = FALSE)
-        runtime <- .concurrency_runtime %||%
-          normalize_concurrency_runtime(
-            concurrency,
-            .llm = .llm,
-            .chat = runtime_chat
-          )
-      }
 
-      if (identical(input_contract$kind, "empty")) {
-        return(trace_context_annotate_result(
-          empty_batch_result(.return_format),
-          fields = invocation_trace_fields
-        ))
-      }
-
-      # Exact Predict modules share the same scheduler whether callers use the
-      # generic or the public R6 method. This avoids mutating one caller Chat
-      # across rows and commits canonical traces in deterministic order.
-      if (identical(input_contract$kind, "batch")) {
-        inputs <- lapply(
-          inputs,
-          batch_recycle_input,
-          size = input_contract$size
-        )
-        return(trace_context_annotate_result(
-          run_batch(
-            module = self,
-            inputs = inputs,
-            n = input_contract$size,
-            .llm = .llm,
-            .verbose = .verbose,
-            .progress = .progress,
-            .return_format = .return_format,
-            .cache = .cache,
-            .concurrency = runtime
-          ),
-          fields = invocation_trace_fields
-        ))
-      }
-
-      # Single input processing
-      result <- if (is.null(.history)) {
-        self$forward(inputs, .llm = .llm, trace = TRUE, .cache = .cache)
-      } else {
-        do.call(
-          self$forward,
-          list(
-            inputs,
-            .llm = .llm,
-            trace = TRUE,
-            .cache = .cache,
-            .history = .history
-          )
-        )
-      }
-
-      if (.return_format == "simple") {
-        return(result$output[[1]])
-      } else {
-        return(trace_context_annotate_result(
-          structure(
+        # Single input processing
+        result <- if (is.null(.history)) {
+          self$forward(inputs, .llm = .llm, trace = TRUE, .cache = .cache)
+        } else {
+          do.call(
+            self$forward,
             list(
-              output = result$output[[1]],
-              chat = result$chat[[1]],
-              metadata = result$metadata[[1]]
+              inputs,
+              .llm = .llm,
+              trace = TRUE,
+              .cache = .cache,
+              .history = .history
+            )
+          )
+        }
+
+        if (.return_format == "simple") {
+          result$output[[1]]
+        } else {
+          trace_context_annotate_result(
+            structure(
+              list(
+                output = result$output[[1]],
+                chat = result$chat[[1]],
+                metadata = result$metadata[[1]]
+              ),
+              class = "dsprrr_result"
             ),
-            class = "dsprrr_result"
-          ),
-          fields = invocation_trace_fields
-        ))
+            fields = invocation_trace_fields
+          )
+        }
       }
+
+      lifecycle_with_span(
+        component_kind = "module",
+        component_name = class(self)[1L],
+        expr = execute_run(),
+        attributes = list(
+          module_class = class(self)[1L],
+          return_format = .return_format,
+          input_kind = input_contract$kind
+        ),
+        payload = list(inputs = inputs),
+        module = self,
+        on_end = function(value) {
+          usage <- lifecycle_module_run_usage(
+            value,
+            self,
+            trace_cursor,
+            chat = .llm %||% self$chat
+          )
+          list(
+            usage = usage,
+            payload = list(
+              output = if (inherits(value, "dsprrr_result")) {
+                value$output
+              } else {
+                value
+              }
+            )
+          )
+        }
+      )
+    },
+
+    #' @description
+    #' Attach a lifecycle event listener to this module instance
+    #' @param listener A [lifecycle_listener()] or callback function.
+    #' @return A zero-argument remover function, invisibly.
+    add_listener = function(listener) {
+      normalized <- as_lifecycle_listener(listener, arg = "listener")
+      current <- self$state$lifecycle_listeners %||% list()
+      self$state$lifecycle_listeners <- c(current, list(normalized))
+      id <- normalized$id
+      invisible(function() {
+        self$remove_listener(id)
+      })
+    },
+
+    #' @description
+    #' Remove a previously attached lifecycle listener from this module
+    #' @param id Listener identifier string or `dsprrr_lifecycle_listener`.
+    #' @return Logical scalar indicating whether a listener was removed,
+    #'   invisibly.
+    remove_listener = function(id) {
+      target_id <- if (inherits(id, "dsprrr_lifecycle_listener")) {
+        id$id
+      } else {
+        id
+      }
+      current <- self$state$lifecycle_listeners %||% list()
+      if (length(current) == 0L) {
+        return(invisible(FALSE))
+      }
+      keep <- vapply(
+        current,
+        function(item) !identical(item$id, target_id),
+        logical(1)
+      )
+      removed <- !all(keep)
+      if (removed) {
+        self$state$lifecycle_listeners <- current[keep]
+      }
+      invisible(removed)
+    },
+
+    #' @description
+    #' Return lifecycle listeners attached to this module instance
+    #' @return A list of `dsprrr_lifecycle_listener` objects.
+    get_listeners = function() {
+      self$state$lifecycle_listeners %||% list()
+    },
+
+    #' @description
+    #' Remove all lifecycle listeners attached to this module instance
+    #' @return Number of listeners removed, invisibly.
+    clear_listeners = function() {
+      n <- length(self$state$lifecycle_listeners %||% list())
+      self$state$lifecycle_listeners <- list()
+      invisible(n)
     },
 
     #' @description
