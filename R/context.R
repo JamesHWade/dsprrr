@@ -1,13 +1,24 @@
 # Task-local execution context ---------------------------------------------
 
+# Promise callbacks can restore an outer binding after a suspended coroutine
+# has opened a local scope. Keep the original nesting order on resumption.
+next_context_order <- function() {
+  .dsprrr_env$context_order <- (.dsprrr_env$context_order %||% 0) + 1
+  .dsprrr_env$context_order
+}
+
 #' Push a task-local context frame onto the active stack
 #' @noRd
-dsprrr_context_push <- function(fields) {
+dsprrr_context_push <- function(
+  fields,
+  owner = NULL,
+  order = next_context_order()
+) {
   token <- new.env(parent = emptyenv())
   stack <- .dsprrr_env$context_stack %||% list()
   .dsprrr_env$context_stack <- c(
     stack,
-    list(list(id = token, fields = fields))
+    list(list(id = token, fields = fields, owner = owner, order = order))
   )
   token
 }
@@ -32,10 +43,30 @@ dsprrr_context_pop <- function(token) {
   invisible(FALSE)
 }
 
+dsprrr_context_visible_stack <- function() {
+  stack <- .dsprrr_env$context_stack %||% list()
+  local <- vapply(stack, \(frame) !is.null(frame$owner), logical(1))
+  if (!any(local)) {
+    return(stack)
+  }
+
+  # A coroutine keeps its frame until it finishes, but that frame only
+  # appears on the call stack while the coroutine is running.
+  frames <- sys.frames()
+  visible <- !local
+  for (i in which(local)) {
+    owner <- stack[[i]]$owner
+    visible[[i]] <- identical(owner, globalenv()) ||
+      any(vapply(frames, identical, logical(1), y = owner))
+  }
+  stack <- stack[visible]
+  stack[order(vapply(stack, \(frame) frame$order, numeric(1)))]
+}
+
 #' Test whether a field is bound on the active context stack
 #' @noRd
 dsprrr_context_has <- function(name) {
-  stack <- .dsprrr_env$context_stack %||% list()
+  stack <- dsprrr_context_visible_stack()
   n <- length(stack)
   if (n == 0L) {
     return(FALSE)
@@ -51,7 +82,7 @@ dsprrr_context_has <- function(name) {
 #' Read the innermost bound value of a field on the active context stack
 #' @noRd
 dsprrr_context_get <- function(name, default = NULL) {
-  stack <- .dsprrr_env$context_stack %||% list()
+  stack <- dsprrr_context_visible_stack()
   n <- length(stack)
   if (n == 0L) {
     return(default)
@@ -68,7 +99,7 @@ dsprrr_context_get <- function(name, default = NULL) {
 #' Snapshot all active task-local context fields
 #' @noRd
 dsprrr_context_snapshot <- function() {
-  stack <- .dsprrr_env$context_stack %||% list()
+  stack <- dsprrr_context_visible_stack()
   snapshot <- list()
   for (frame in stack) {
     fields <- frame$fields
@@ -81,8 +112,12 @@ dsprrr_context_snapshot <- function() {
 
 #' Evaluate an expression synchronously with task-local context bindings
 #' @noRd
-with_dsprrr_context_sync <- function(fields, expr) {
-  token <- dsprrr_context_push(fields)
+with_dsprrr_context_sync <- function(
+  fields,
+  expr,
+  order = next_context_order()
+) {
+  token <- dsprrr_context_push(fields, order = order)
   on.exit(dsprrr_context_pop(token), add = TRUE)
   expr
 }
@@ -90,7 +125,7 @@ with_dsprrr_context_sync <- function(fields, expr) {
 #' Bind task-local context fields until an environment exits
 #' @noRd
 local_dsprrr_context <- function(fields, .env = parent.frame()) {
-  token <- dsprrr_context_push(fields)
+  token <- dsprrr_context_push(fields, owner = .env)
   withr::defer(dsprrr_context_pop(token), envir = .env)
   invisible(token)
 }
@@ -99,16 +134,17 @@ local_dsprrr_context <- function(fields, .env = parent.frame()) {
 #' @noRd
 new_dsprrr_context_domain <- function(fields) {
   force(fields)
+  order <- next_context_order()
   wrap_callback <- function(callback) {
     force(callback)
     function(...) {
-      with_dsprrr_context_sync(fields, callback(...))
+      with_dsprrr_context_sync(fields, callback(...), order = order)
     }
   }
 
   domain_args <- list(
     wrapSync = function(expr) {
-      with_dsprrr_context_sync(fields, expr)
+      with_dsprrr_context_sync(fields, expr, order = order)
     },
     wrapOnFulfilled = wrap_callback,
     wrapOnRejected = wrap_callback
@@ -264,9 +300,9 @@ capture_async_execution_context <- function(trace_fields = NULL) {
 #'
 #' For concurrent async workflows, prefer `with_prompt_history()`, which
 #' suspends and restores the scope across promise callbacks.
-#' `local_prompt_history()` is scoped to its calling frame's exit; any
-#' [run_async()] call started while it is active still captures that store for
-#' its own completion.
+#' `local_prompt_history()` follows its calling frame. While a coroutine is
+#' suspended, other tasks cannot see its local store. A [run_async()] call
+#' captures the active store for its own completion.
 #'
 #' @param code Code to evaluate with an isolated prompt history store.
 #' @param max_entries Optional positive integer limit for entries retained in

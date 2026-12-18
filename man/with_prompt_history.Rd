@@ -41,9 +41,9 @@ explicit scope is active.
 
 For concurrent async workflows, prefer \code{with_prompt_history()}, which
 suspends and restores the scope across promise callbacks.
-\code{local_prompt_history()} is scoped to its calling frame's exit; any
-\code{\link[=run_async]{run_async()}} call started while it is active still captures that store for
-its own completion.
+\code{local_prompt_history()} follows its calling frame. While a coroutine is
+suspended, other tasks cannot see its local store. A \code{\link[=run_async]{run_async()}} call
+captures the active store for its own completion.
 }
 \examples{
 with_prompt_history({

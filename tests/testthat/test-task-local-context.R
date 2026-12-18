@@ -145,6 +145,55 @@ test_that("with_lm and with_prompt_history isolate concurrent coro::async tasks"
   expect_equal(nrow(suppressMessages(inspect_history())), 0L)
 })
 
+test_that("local scopes isolate interleaved coroutines and the outer caller", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  skip_if_not_installed("coro")
+  local_reset_cache()
+
+  bind_chat <- function(chat) local_lm(chat, .env = parent.frame())
+  task <- coro::async(function(id) {
+    chat <- new_test_chat(model = id, chat_structured = \(...) {
+      list(answer = id)
+    })
+    bind_chat(chat)
+    local_prompt_history()
+    qa <- module(signature("question -> answer"))
+    run(qa, question = paste(id, "first"), .cache = FALSE)
+    await(promises::promise_resolve(TRUE))
+
+    previous <- get_last_prompt()$prompt
+    second <- run(qa, question = paste(id, "second"), .cache = FALSE)
+    list(
+      previous = previous,
+      answer = second$answer,
+      models = inspect_history()$model
+    )
+  })
+
+  outer <- new_test_chat(model = "outer")
+  results <- NULL
+  with_prompt_history({
+    a <- with_lm(outer, task("a"))
+    b <- task("b")
+    expect_null(dsprrr:::get_scoped_lm())
+    expect_equal(nrow(suppressMessages(inspect_history())), 0L)
+    promises::promise_all(a = a, b = b) |>
+      promises::then(function(value) {
+        results <<- value
+      })
+    settle_promises()
+    expect_null(dsprrr:::get_scoped_lm())
+    expect_equal(nrow(suppressMessages(inspect_history())), 0L)
+  })
+
+  for (id in c("a", "b")) {
+    expect_match(results[[id]]$previous, paste(id, "first"))
+    expect_identical(results[[id]]$answer, id)
+    expect_identical(results[[id]]$models, rep(id, 2L))
+  }
+})
+
 test_that("with_lm and local_lm clean up automatically on error without manual reset", {
   mock_outer <- new_test_chat(model = "outer")
   mock_inner <- new_test_chat(model = "inner")

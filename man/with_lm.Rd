@@ -39,9 +39,9 @@ When the \code{promises} package is installed, \code{with_lm()} installs a promi
 domain so concurrent async tasks (\code{promises::then()}, \code{coro::async()},
 \code{\link[=run_async]{run_async()}}, and concurrent Shiny sessions) keep their own scoped chat
 without cross-talk. Prefer \code{with_lm()} over \code{local_lm()} around asynchronous
-continuations; \code{local_lm()} is bound to its calling frame's exit (though any
-\code{\link[=run_async]{run_async()}} call started while \code{local_lm()} is active still captures that
-chat for its execution).
+continuations. \code{local_lm()} follows its calling frame. While a coroutine
+is suspended, other tasks cannot see its local chat. A \code{\link[=run_async]{run_async()}} call
+captures the active chat for its own execution.
 }
 \examples{
 # Building chats makes no request, so this runs without an API key

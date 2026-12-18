@@ -398,9 +398,9 @@ get_scoped_lm <- function() {
 #' domain so concurrent async tasks (`promises::then()`, `coro::async()`,
 #' [run_async()], and concurrent Shiny sessions) keep their own scoped chat
 #' without cross-talk. Prefer `with_lm()` over `local_lm()` around asynchronous
-#' continuations; `local_lm()` is bound to its calling frame's exit (though any
-#' [run_async()] call started while `local_lm()` is active still captures that
-#' chat for its execution).
+#' continuations. `local_lm()` follows its calling frame. While a coroutine
+#' is suspended, other tasks cannot see its local chat. A [run_async()] call
+#' captures the active chat for its own execution.
 #'
 #' @param lm An ellmer Chat. For `local_lm()`, `NULL` removes any scoped chat
 #'   until the calling function returns.

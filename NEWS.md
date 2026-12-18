@@ -1,8 +1,8 @@
 # dsprrr (development version)
 
-* `with_lm()` and `local_lm()` now use a task-local execution context backed by
-  promise domains so concurrent `promises`, `coro::async()`, and Shiny tasks do
-  not cross-talk. New `with_prompt_history()` and `local_prompt_history()`
+* `with_lm()` keeps a scoped chat across promise callbacks. `local_lm()`
+  and `local_prompt_history()` keep their settings private while a
+  `coro::async()` task waits. New `with_prompt_history()` and `local_prompt_history()`
   scope `inspect_history()`, `get_last_prompt()`, `session_cost()`, and
   `clear_prompt_history()` to a task, and Shiny reactive sessions isolate prompt
   history per session automatically (#198).
