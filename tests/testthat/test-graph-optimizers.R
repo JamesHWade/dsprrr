@@ -551,6 +551,79 @@ test_that("GridSearchTeleprompter and optimize_grid() operate cleanly on composi
   expect_equal(optimization_result(compiled)$best_score, 1)
 })
 
+test_that("GridSearchTeleprompter preserves per-target instructions in composites", {
+  local_reset_cache()
+
+  make_pipeline <- function() {
+    module(signature("question -> draft", instructions = "first")) %>>%
+      module(signature("draft -> answer", instructions = "second"))
+  }
+  train <- data.frame(question = "q", answer = "answer")
+  chat <- make_graph_chat(function(prompt, type, ...) {
+    if ("draft" %in% names(type@properties)) {
+      list(draft = "draft")
+    } else {
+      list(answer = "answer")
+    }
+  })
+  compile_grid <- function(variants, program = make_pipeline()) {
+    compile(
+      program,
+      GridSearchTeleprompter(
+        metric = metric_exact_match(field = "answer"),
+        variants = variants,
+        k = 0L,
+        verbose = FALSE
+      ),
+      train,
+      valset = train,
+      .llm = chat
+    )
+  }
+  instructions <- function(program) {
+    vapply(
+      program$steps,
+      \(step) step@module$signature@instructions,
+      character(1),
+      USE.NAMES = FALSE
+    )
+  }
+
+  sampling <- compile_grid(data.frame(
+    id = c("cool", "warm"),
+    temperature = c(0.1, 0.9)
+  ))
+  expect_identical(instructions(sampling), c("first", "second"))
+  expect_named(sampling$config$all_scores, c("cool", "warm"))
+  expect_identical(nrow(sampling$state$trials), 2L)
+  kept <- compile_grid(data.frame(id = "keep", instructions = NA_character_))
+  expect_identical(instructions(kept), c("first", "second"))
+  explicit <- compile_grid(data.frame(id = "replace", instructions = "new"))
+  expect_identical(instructions(explicit), c("new", "new"))
+
+  suffix <- data.frame(id = "suffix", instructions_suffix = "briefly")
+  expect_identical(
+    instructions(compile_grid(suffix)),
+    c("first briefly", "second briefly")
+  )
+  frozen <- make_pipeline()
+  freeze_modules(frozen, "$/steps/1")
+  compiled <- make_pipeline()
+  compiled$steps[[1L]]@module$config$compiled <- TRUE
+  for (protected in list(frozen, compiled)) {
+    expect_identical(
+      instructions(compile_grid(suffix, protected)),
+      c("first", "second briefly")
+    )
+  }
+
+  single <- compile_grid(
+    data.frame(id = "keep", instructions_suffix = NA_character_),
+    module(signature("question -> answer", instructions = "single"))
+  )
+  expect_identical(single$signature@instructions, "single")
+})
+
 test_that("KNNFewShot dynamically labels compatible composites, respects freeze_modules(), and rejects mismatched pipelines", {
   local_reset_cache()
 

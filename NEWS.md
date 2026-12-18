@@ -7,8 +7,10 @@
   custom `graph_children()` composites; `COPRO()` and `SIMBA()` coordinate
   updates across unfrozen child predictors; `LabeledFewShot()`,
   `GridSearchTeleprompter()`, and `KNNFewShot()` target mutable graph
-  predictors cleanly while respecting `freeze_modules()`; and `module_fn()`
-  nodes are excluded from `named_parameters()` (#196).
+  predictors while respecting `freeze_modules()`. Grid search preserves each
+  predictor's instructions unless a variant replaces them and applies suffixes
+  to each predictor separately. `named_parameters()` excludes `module_fn()`
+  nodes (#196).
 
 * Added `parallel()` (`ParallelModule`) for executing heterogeneous submodules
   on the same input sequentially, concurrently across `mirai` workers via

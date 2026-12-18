@@ -790,30 +790,23 @@ compile_gridsearch <- function(
   variants <- tibble::as_tibble(teleprompter@variants)
   variants$id <- as.character(variants$id)
 
+  # Keep the resolved variant table for a single predictor. With multiple
+  # predictors each one must apply the suffix to its own instructions.
   instr_targets <- graph_instruction_targets(program, boundaries = "respect")
-  base_instructions <- if (
-    length(instr_targets) == 1L && identical(names(instr_targets), "$")
-  ) {
-    program$signature@instructions
-  } else if (length(instr_targets) > 0L) {
-    instr_targets[[1L]]$signature@instructions
-  } else {
-    program$signature@instructions
-  }
-  if ("instructions_suffix" %in% names(variants)) {
-    variants$instructions <- ifelse(
-      !is.na(variants$instructions_suffix),
-      paste(base_instructions, variants$instructions_suffix),
-      variants$instructions
-    )
-    variants$instructions_suffix <- NULL
-  }
-
-  # Ensure instructions column defaults to base instructions when missing/NA
-  if (!"instructions" %in% names(variants)) {
-    variants$instructions <- base_instructions
-  } else {
-    variants$instructions[is.na(variants$instructions)] <- base_instructions
+  if (length(instr_targets) == 1L) {
+    base <- instr_targets[[1L]]$signature@instructions
+    instructions <- variants[["instructions"]] %||% rep(base, nrow(variants))
+    instructions <- as.character(instructions)
+    instructions[is.na(instructions)] <- base
+    if ("instructions_suffix" %in% names(variants)) {
+      has_suffix <- !is.na(variants$instructions_suffix)
+      instructions[has_suffix] <- paste(
+        base,
+        variants$instructions_suffix[has_suffix]
+      )
+      variants$instructions_suffix <- NULL
+    }
+    variants$instructions <- instructions
   }
 
   optimized <- copy_module(program)
