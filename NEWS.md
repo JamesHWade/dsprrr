@@ -9,8 +9,9 @@
   `GridSearchTeleprompter()`, and `KNNFewShot()` target mutable graph
   predictors while respecting `freeze_modules()`. Grid search preserves each
   predictor's instructions unless a variant replaces them and applies suffixes
-  to each predictor separately. `named_parameters()` excludes `module_fn()`
-  nodes (#196).
+  to each predictor separately. It can still tune wrapper settings when
+  the inner predictor is frozen or independently compiled.
+  `named_parameters()` excludes `module_fn()` nodes (#196).
 
 * Added `parallel()` (`ParallelModule`) for executing heterogeneous submodules
   on the same input sequentially, concurrently across `mirai` workers via

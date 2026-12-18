@@ -551,6 +551,58 @@ test_that("GridSearchTeleprompter and optimize_grid() operate cleanly on composi
   expect_equal(optimization_result(compiled)$best_score, 1)
 })
 
+test_that("grid search tunes wrapper settings while protecting the inner predictor", {
+  local_reset_cache()
+  data <- data.frame(question = "2+2?", answer = "4")
+  chat <- make_graph_chat(function(prompt, type, ...) {
+    if ("reasoning" %in% names(type@properties)) {
+      list(reasoning = "step", answer = "4")
+    } else {
+      list(answer = "4")
+    }
+  })
+  search <- function(program, variants) {
+    compile(
+      program,
+      GridSearchTeleprompter(
+        metric = metric_exact_match(field = "answer"),
+        variants = variants,
+        k = 0L,
+        verbose = FALSE
+      ),
+      data,
+      valset = data,
+      .llm = chat
+    )
+  }
+
+  frozen <- multi_chain_comparison("question -> answer", M = 2L)
+  freeze_modules(frozen, "$/inner_module")
+  grid <- data.frame(id = "three", M = 3L)
+  result <- search(frozen, grid)
+  expect_identical(result$M, 3L)
+  expect_identical(frozen$M, 2L)
+  expect_identical(optimization_result(result)$stop_reason, "completed")
+
+  compiled <- multi_chain_comparison("question -> answer", M = 2L)
+  compiled$inner_module$config$compiled <- TRUE
+  runtime <- search(compiled, data.frame(id = "short", max_tokens = 64L))
+  expect_identical(runtime$config$params$max_tokens, 64L)
+  expect_null(runtime$inner_module$config$params$max_tokens)
+  expect_null(compiled$config$params$max_tokens)
+
+  expect_warning(
+    search(frozen, data.frame(id = "leaf", instructions = "protected")),
+    "frozen or protected"
+  )
+  freeze_modules(frozen, "$")
+  expect_warning(unchanged <- search(frozen, grid), "frozen or protected")
+  expect_identical(
+    optimization_result(unchanged)$stop_reason,
+    "no_mutable_parameters"
+  )
+})
+
 test_that("GridSearchTeleprompter preserves per-target instructions in composites", {
   local_reset_cache()
 

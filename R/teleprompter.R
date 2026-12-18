@@ -753,10 +753,9 @@ compile_gridsearch <- function(
     return(copy_module(program))
   }
 
-  targets <- graph_optimizer_parameters(program, boundaries = "respect")
-  if (length(targets) == 0L) {
-    all_targets <- graph_optimizer_parameters(program, boundaries = "cross")
-    if (length(all_targets) > 0L) {
+  keys <- names(teleprompter@variants)
+  if (!graph_has_grid_target(program, keys, boundaries = "respect")) {
+    if (graph_has_grid_target(program, keys, boundaries = "cross")) {
       cli::cli_warn(
         "All tunable modules are frozen or protected; returning unmodified copy"
       )

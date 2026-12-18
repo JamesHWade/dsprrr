@@ -1693,6 +1693,44 @@ graph_optimizer_protected_ids <- function(
   ))
 }
 
+#' Select the same unprotected nodes for grid eligibility and application
+#' @noRd
+graph_grid_rows <- function(program, boundaries, allow_compiled_root = TRUE) {
+  walk <- module_graph_walk(program, boundaries = "cross", cycles = "record")
+  protected_ids <- graph_optimizer_protected_ids(
+    program,
+    walk,
+    boundaries = boundaries,
+    allow_compiled_root = allow_compiled_root
+  )
+  walk$rows[vapply(
+    walk$rows,
+    function(row) {
+      !row$shared && !row$cycle && !(row$id %in% protected_ids)
+    },
+    logical(1)
+  )]
+}
+
+#' Check whether a grid can tune a predictor or a wrapper setting
+#' @noRd
+graph_has_grid_target <- function(program, keys, boundaries) {
+  for (row in graph_grid_rows(program, boundaries)) {
+    if (module_graph_is_parameter(row$module)) {
+      return(TRUE)
+    }
+    owned <- graph_wrapper_owned_keys(row$module)
+    if (inherits(row$module, "MultiChainComparisonModule")) {
+      # Runtime settings also apply to the wrapper's synthesis call.
+      owned <- c(owned, runtime_param_names())
+    }
+    if (any(keys %in% owned)) {
+      return(TRUE)
+    }
+  }
+  FALSE
+}
+
 #' Apply optimization parameters cleanly across a module graph
 #' @noRd
 graph_apply_optimization_params <- function(
@@ -1724,21 +1762,7 @@ graph_apply_optimization_params <- function(
     return(invisible(program))
   }
 
-  walk <- module_graph_walk(program, boundaries = "cross", cycles = "record")
-  protected_ids <- graph_optimizer_protected_ids(
-    program,
-    walk,
-    boundaries = boundaries,
-    allow_compiled_root = allow_compiled_root
-  )
-  canonical <- walk$rows[vapply(
-    walk$rows,
-    function(row) {
-      !row$shared && !row$cycle && !(row$id %in% protected_ids)
-    },
-    logical(1)
-  )]
-
+  canonical <- graph_grid_rows(program, boundaries, allow_compiled_root)
   multichain_paths <- character()
   mc_extra_runtime_keys <- setdiff(runtime_param_names(), "temperature")
   for (row in canonical) {
