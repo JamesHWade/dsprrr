@@ -89,6 +89,7 @@ Collate:
     'chat-default.R'
     'compile.R'
     'concurrency-control.R'
+    'context.R'
     'decision.R'
     'demo.R'
     'dsprrr-package.R'

@@ -35,12 +35,18 @@ compose_rollout_id <- function(rollout_id, i) {
 #' `NULL` leaves the current partition unchanged.
 #' @noRd
 with_rollout_scope <- function(scope, code) {
-  old <- .dsprrr_env$rollout_scope
-  if (!is.null(scope)) {
-    .dsprrr_env$rollout_scope <- compose_rollout_id(old, scope)
+  if (is.null(scope)) {
+    return(code)
   }
-  on.exit(assign("rollout_scope", old, envir = .dsprrr_env), add = TRUE)
-  force(code)
+  old <- if (dsprrr_context_has("rollout_scope")) {
+    dsprrr_context_get("rollout_scope")
+  } else {
+    .dsprrr_env$rollout_scope
+  }
+  with_dsprrr_context(
+    list(rollout_scope = compose_rollout_id(old, scope)),
+    code
+  )
 }
 
 #' Signature inputs a caller must provide
@@ -60,7 +66,11 @@ caller_input_specs <- function(module) {
 #' Combine the active rollout scope with a call's own rollout id
 #' @noRd
 scoped_rollout_id <- function(rollout_id) {
-  scope <- .dsprrr_env$rollout_scope
+  scope <- if (dsprrr_context_has("rollout_scope")) {
+    dsprrr_context_get("rollout_scope")
+  } else {
+    .dsprrr_env$rollout_scope
+  }
   if (is.null(scope)) {
     rollout_id
   } else {

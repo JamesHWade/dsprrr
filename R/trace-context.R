@@ -196,18 +196,34 @@ trace_context_size_abort <- function(arg, path) {
 }
 
 current_trace_context <- function() {
+  raw <- if (dsprrr_context_has("trace_context")) {
+    dsprrr_context_get("trace_context")
+  } else {
+    .dsprrr_env$trace_context %||% list()
+  }
   trace_context_validate(
-    .dsprrr_env$trace_context %||% list(),
+    raw %||% list(),
     arg = ".trace_context"
   )
 }
 
 current_trace_program_artifact_id <- function() {
-  value <- .dsprrr_env$trace_program_artifact_id %||% NA_character_
+  value <- if (dsprrr_context_has("trace_program_artifact_id")) {
+    dsprrr_context_get("trace_program_artifact_id")
+  } else {
+    .dsprrr_env$trace_program_artifact_id %||% NA_character_
+  }
   if (!is.character(value) || length(value) != 1L || is.na(value)) {
     return(NA_character_)
   }
   value
+}
+
+current_trace_program <- function() {
+  if (dsprrr_context_has("trace_program")) {
+    return(dsprrr_context_get("trace_program"))
+  }
+  .dsprrr_env$trace_program
 }
 
 trace_context_program_artifact_id <- function(
@@ -217,7 +233,7 @@ trace_context_program_artifact_id <- function(
   inherited <- current_trace_program_artifact_id()
   if (
     isTRUE(inherit) &&
-      identical(program, .dsprrr_env$trace_program) &&
+      identical(program, current_trace_program()) &&
       !is.na(inherited)
   ) {
     return(inherited)
@@ -242,29 +258,31 @@ trace_context_enter <- function(
   inherit_program_id = FALSE
 ) {
   context <- trace_context_validate(value, arg = arg)
-  previous <- list(
-    context = .dsprrr_env$trace_context %||% list(),
-    program_artifact_id = .dsprrr_env$trace_program_artifact_id %||%
-      NA_character_,
-    program = .dsprrr_env$trace_program
-  )
+  previous_artifact_id <- current_trace_program_artifact_id()
   program_artifact_id <- if (is.null(program)) {
-    previous$program_artifact_id
+    previous_artifact_id
   } else {
     trace_context_program_artifact_id(
       program,
       inherit = inherit_program_id
     )
   }
-  .dsprrr_env$trace_context <- context
-  .dsprrr_env$trace_program_artifact_id <- program_artifact_id
+  fields <- list(
+    trace_context = context,
+    trace_program_artifact_id = program_artifact_id
+  )
   if (!is.null(program)) {
-    .dsprrr_env$trace_program <- program
+    fields$trace_program <- program
   }
-  previous
+  token <- dsprrr_context_push(fields)
+  list(token = token)
 }
 
 trace_context_restore <- function(previous) {
+  if (is.list(previous) && !is.null(previous$token)) {
+    dsprrr_context_pop(previous$token)
+    return(invisible(NULL))
+  }
   .dsprrr_env$trace_context <- previous$context
   .dsprrr_env$trace_program_artifact_id <- previous$program_artifact_id
   .dsprrr_env$trace_program <- previous$program

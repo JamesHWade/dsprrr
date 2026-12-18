@@ -34,6 +34,14 @@ the module, and above the default chat; see \code{\link[=get_default_chat]{get_d
 full order. A module created with a \code{chat} argument therefore keeps using
 its own chat inside \code{with_lm()}. Blocks can be nested; the innermost chat
 wins.
+
+When the \code{promises} package is installed, \code{with_lm()} installs a promise
+domain so concurrent async tasks (\code{promises::then()}, \code{coro::async()},
+\code{\link[=run_async]{run_async()}}, and concurrent Shiny sessions) keep their own scoped chat
+without cross-talk. Prefer \code{with_lm()} over \code{local_lm()} around asynchronous
+continuations. \code{local_lm()} follows its calling frame. While a coroutine
+is suspended, other tasks cannot see its local chat. A \code{\link[=run_async]{run_async()}} call
+captures the active chat for its own execution.
 }
 \examples{
 # Building chats makes no request, so this runs without an API key

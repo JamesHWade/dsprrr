@@ -222,8 +222,9 @@ react_run_async <- function(
     }
     invisible(NULL)
   }
+  invocation_context <- capture_async_execution_context(trace_fields)
   with_context <- function(code) {
-    with_async_trace_context(trace_fields, code)
+    with_dsprrr_context_sync(invocation_context, code())
   }
 
   finalization <- validate_react_finalization(
@@ -454,7 +455,9 @@ react_run_async <- function(
     cleanup_resources()
     runtime$phase <- "completion"
     emit("complete", list(termination_reason = termination), "completion")
-    trace_result <- commit_async_trace_transaction(module, trace)
+    trace_result <- with_context(function() {
+      commit_async_trace_transaction(module, trace)
+    })
     if (!is.null(trace_result$error)) {
       rlang::cnd_signal(trace_result$error)
     }
@@ -664,7 +667,7 @@ react_run_async <- function(
   )
 
   initial_result <- tryCatch(
-    with_context(function() {
+    with_dsprrr_context(invocation_context, {
       react_async_check_cancelled(control, "provider request", trace_fields)
       emit("run_start", list(module = "ReactModule"), "provider request")
       runtime$phase <- "tool_loop"
@@ -732,42 +735,47 @@ react_run_async <- function(
     if (!is.null(run_context)) {
       args$run_context <- run_context
     }
-    response <- do.call(llm$chat_structured_async, args)
-    response_promise <- if (inherits(response, "promise")) {
-      response
-    } else {
-      promises::promise_resolve(response)
-    }
-    promises::then(response_promise, function(output) {
-      with_context(function() {
-        emit(
-          "finalization_end",
-          list(finalization = "structured"),
-          "completion"
-        )
-        complete_success(output, "structured")
+    with_dsprrr_context(invocation_context, {
+      response <- do.call(llm$chat_structured_async, args)
+      response_promise <- if (inherits(response, "promise")) {
+        response
+      } else {
+        promises::promise_resolve(response)
+      }
+      promises::then(response_promise, function(output) {
+        with_context(function() {
+          emit(
+            "finalization_end",
+            list(finalization = "structured"),
+            "completion"
+          )
+          complete_success(output, "structured")
+        })
       })
     })
   }
 
   provider_flow <- tryCatch(
-    promises::then(
-      initial_promise,
-      onFulfilled = function(text) {
-        with_context(function() {
-          react_async_check_cancelled(control, "tool loop", trace_fields)
-          finish_structured()
-        })
-      },
-      onRejected = function(error) {
-        with_context(function() {
-          if (inherits(error, "dsprrr_react_submit_completed")) {
-            on_submit_rejection(error)
-          } else {
-            rlang::cnd_signal(error)
-          }
-        })
-      }
+    with_dsprrr_context(
+      invocation_context,
+      promises::then(
+        initial_promise,
+        onFulfilled = function(text) {
+          with_context(function() {
+            react_async_check_cancelled(control, "tool loop", trace_fields)
+            finish_structured()
+          })
+        },
+        onRejected = function(error) {
+          with_context(function() {
+            if (inherits(error, "dsprrr_react_submit_completed")) {
+              on_submit_rejection(error)
+            } else {
+              rlang::cnd_signal(error)
+            }
+          })
+        }
+      )
     ),
     error = function(error) {
       record_failure(error, error_stage(error))

@@ -34,6 +34,7 @@ Other inspection:
 \code{\link[=export_traces]{export_traces()}},
 \code{\link[=get_last_prompt]{get_last_prompt()}},
 \code{\link[=inspect_history]{inspect_history()}},
-\code{\link[=summarize_traces]{summarize_traces()}}
+\code{\link[=summarize_traces]{summarize_traces()}},
+\code{\link[=with_prompt_history]{with_prompt_history()}}
 }
 \concept{inspection}

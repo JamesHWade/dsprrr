@@ -107,6 +107,9 @@ run_async <- function(
     .trace_context,
     supplied = trace_context_supplied
   )
+  invocation_context <- capture_async_execution_context(
+    invocation_trace_fields
+  )
   if (inherits(module, "ReactModule")) {
     inputs <- list(...)
     validate_signature_inputs(
@@ -269,7 +272,7 @@ run_async <- function(
       return(invisible(NULL))
     }
     tryCatch(
-      with_async_trace_context(invocation_trace_fields, function() {
+      with_dsprrr_context_sync(invocation_context, {
         metadata <- build_metadata(
           ended_at = Sys.time(),
           error = error,
@@ -300,8 +303,8 @@ run_async <- function(
 
   type <- decision_request_type(module$signature@output_type, decisions)
   provider_result <- tryCatch(
-    with_async_trace_context(invocation_trace_fields, function() {
-      lookup <<- cache_structured_lookup(
+    with_dsprrr_context(invocation_context, {
+      lookup <- cache_structured_lookup(
         llm,
         request$payload,
         type,
@@ -309,14 +312,15 @@ run_async <- function(
         async = TRUE
       )
       if (identical(lookup$status, "hit")) {
-        return(lookup$result)
+        lookup$result
+      } else {
+        args <- c(prompt_parts(request$payload), list(type = type))
+        run_context <- chat_run_context(llm, "chat_structured_async")
+        if (!is.null(run_context)) {
+          args$run_context <- run_context
+        }
+        do.call(llm$chat_structured_async, args)
       }
-      args <- c(prompt_parts(request$payload), list(type = type))
-      run_context <- chat_run_context(llm, "chat_structured_async")
-      if (!is.null(run_context)) {
-        args$run_context <- run_context
-      }
-      do.call(llm$chat_structured_async, args)
     }),
     interrupt = function(error) {
       record_failure(error, "provider")
@@ -344,61 +348,64 @@ run_async <- function(
     }
   )
   result <- tryCatch(
-    promises::then(
-      provider_promise,
-      onFulfilled = function(response) {
-        tryCatch(
-          with_async_trace_context(invocation_trace_fields, function() {
-            decoded <- tryCatch(
-              decision_decode_response(response, decisions),
-              error = function(error) {
-                record_failure(error, "decode")
-                resignal_condition(error)
-              }
-            )
-            output <- decoded$output
-            ended_at <- Sys.time()
-            metadata <- build_metadata(
-              ended_at = ended_at,
-              decision_records = decoded$decisions
-            )
-            completed_chat <- completed_batch_chat(
-              request$payload,
-              output,
-              llm,
-              turns_before = turns_before
-            )
-            result <- if (identical(.return_format, "simple")) {
-              output
-            } else {
-              structure(
-                list(output = output, chat = llm, metadata = metadata),
-                class = "dsprrr_result"
+    with_dsprrr_context(
+      invocation_context,
+      promises::then(
+        provider_promise,
+        onFulfilled = function(response) {
+          tryCatch(
+            with_dsprrr_context_sync(invocation_context, {
+              decoded <- tryCatch(
+                decision_decode_response(response, decisions),
+                error = function(error) {
+                  record_failure(error, "decode")
+                  resignal_condition(error)
+                }
               )
+              output <- decoded$output
+              ended_at <- Sys.time()
+              metadata <- build_metadata(
+                ended_at = ended_at,
+                decision_records = decoded$decisions
+              )
+              completed_chat <- completed_batch_chat(
+                request$payload,
+                output,
+                llm,
+                turns_before = turns_before
+              )
+              result <- if (identical(.return_format, "simple")) {
+                output
+              } else {
+                structure(
+                  list(output = output, chat = llm, metadata = metadata),
+                  class = "dsprrr_result"
+                )
+              }
+              trace <- canonical_run_trace(
+                inputs = inputs,
+                response = output,
+                request = request,
+                chat = completed_chat,
+                turns_before = turns_before,
+                metadata = metadata,
+                store_chat = store_chat
+              )
+              commit_async_trace(trace)
+              cache_structured_store(lookup, llm, response)
+              result
+            }),
+            error = function(error) {
+              record_failure(error, "completion")
+              resignal_condition(error)
             }
-            trace <- canonical_run_trace(
-              inputs = inputs,
-              response = output,
-              request = request,
-              chat = completed_chat,
-              turns_before = turns_before,
-              metadata = metadata,
-              store_chat = store_chat
-            )
-            commit_async_trace(trace)
-            cache_structured_store(lookup, llm, response)
-            result
-          }),
-          error = function(error) {
-            record_failure(error, "completion")
-            resignal_condition(error)
-          }
-        )
-      },
-      onRejected = function(error) {
-        record_failure(error, "provider")
-        resignal_condition(error)
-      }
+          )
+        },
+        onRejected = function(error) {
+          record_failure(error, "provider")
+          resignal_condition(error)
+        }
+      )
     ),
     error = function(error) {
       record_failure(error, "completion")
@@ -429,14 +436,6 @@ capture_async_trace_context <- function(module, value, supplied) {
   )
   on.exit(trace_context_restore(previous), add = TRUE)
   trace_context_fields()
-}
-
-
-with_async_trace_context <- function(fields, code) {
-  previous <- trace_context_enter(fields$trace_context)
-  .dsprrr_env$trace_program_artifact_id <- fields$program_artifact_id
-  on.exit(trace_context_restore(previous), add = TRUE)
-  code()
 }
 
 

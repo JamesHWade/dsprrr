@@ -5,9 +5,10 @@ commit_async_trace_transaction <- function(
   trace,
   keep_local_on_error = FALSE
 ) {
+  store <- active_prompt_history_store()
   module_traces_before <- module$state$traces
-  history_before <- .dsprrr_env$prompt_history
-  history_generation_before <- .dsprrr_env$prompt_history_generation
+  history_before <- store$prompt_history
+  history_generation_before <- store$prompt_history_generation
   commit_error <- tryCatch(
     {
       commit_run_traces(
@@ -21,8 +22,8 @@ commit_async_trace_transaction <- function(
   )
   if (inherits(commit_error, "condition")) {
     module$state$traces <- module_traces_before
-    .dsprrr_env$prompt_history <- history_before
-    .dsprrr_env$prompt_history_generation <- history_generation_before
+    store$prompt_history <- history_before
+    store$prompt_history_generation <- history_generation_before
     if (isTRUE(keep_local_on_error)) {
       module$state$traces <- append(module$state$traces, list(trace))
       return(list(committed = FALSE, local_only = TRUE, error = commit_error))

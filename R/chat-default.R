@@ -13,6 +13,7 @@ NULL
 .dsprrr_env$prompt_history_max <- 100L
 .dsprrr_env$prompt_history_generation <- 0
 .dsprrr_env$scoped_lm <- NULL
+.dsprrr_env$context_stack <- list()
 .dsprrr_env$cache_degraded <- FALSE
 .dsprrr_env$cache_degraded_reason <- NULL
 .dsprrr_env$cache_privacy_status <- "not_checked"
@@ -372,6 +373,9 @@ clear_default_chat <- function() {
 #'
 #' @noRd
 get_scoped_lm <- function() {
+  if (dsprrr_context_has("scoped_lm")) {
+    return(dsprrr_context_get("scoped_lm"))
+  }
   .dsprrr_env$scoped_lm
 }
 
@@ -389,6 +393,14 @@ get_scoped_lm <- function() {
 #' full order. A module created with a `chat` argument therefore keeps using
 #' its own chat inside `with_lm()`. Blocks can be nested; the innermost chat
 #' wins.
+#'
+#' When the `promises` package is installed, `with_lm()` installs a promise
+#' domain so concurrent async tasks (`promises::then()`, `coro::async()`,
+#' [run_async()], and concurrent Shiny sessions) keep their own scoped chat
+#' without cross-talk. Prefer `with_lm()` over `local_lm()` around asynchronous
+#' continuations. `local_lm()` follows its calling frame. While a coroutine
+#' is suspended, other tasks cannot see its local chat. A [run_async()] call
+#' captures the active chat for its own execution.
 #'
 #' @param lm An ellmer Chat. For `local_lm()`, `NULL` removes any scoped chat
 #'   until the calling function returns.
@@ -431,8 +443,7 @@ with_lm <- function(lm, code) {
   # Validate input
   assert_ellmer_chat(lm, arg = "lm")
 
-  local_lm(lm)
-  code
+  with_dsprrr_context(list(scoped_lm = lm), code)
 }
 
 #' @rdname with_lm
@@ -444,18 +455,10 @@ local_lm <- function(lm, .env = parent.frame()) {
   assert_ellmer_chat(lm, arg = "lm", allow_null = TRUE)
 
   # Store the previous value
-  old <- .dsprrr_env$scoped_lm
+  old <- get_scoped_lm()
 
-  # Set new value
-  .dsprrr_env$scoped_lm <- lm
-
-  # Defer cleanup when .env exits
-  withr::defer(
-    {
-      .dsprrr_env$scoped_lm <- old
-    },
-    envir = .env
-  )
+  # Bind in the task-local context stack until .env exits
+  local_dsprrr_context(list(scoped_lm = lm), .env = .env)
 
   invisible(old)
 }
@@ -693,7 +696,9 @@ dsprrr_sitrep <- function() {
     cli::cli_bullets(c("v" = "{provider} ({model})"))
 
     # Check source of configuration
-    source_msg <- if (!is.null(getOption("dsprrr.default_chat"))) {
+    source_msg <- if (!is.null(get_scoped_lm())) {
+      "Scoped via {.code with_lm()} or {.code local_lm()}"
+    } else if (!is.null(getOption("dsprrr.default_chat"))) {
       "Explicitly set via {.code options(dsprrr.default_chat = ...)}"
     } else if (!is.null(.dsprrr_env$config)) {
       "Configured via {.code dsp_configure()}"
@@ -748,12 +753,10 @@ dsprrr_sitrep <- function() {
   # ── Session State section ──
   cli::cli_h2("Session State")
 
-  history <- .dsprrr_env$prompt_history %||% list()
+  history_store <- active_prompt_history_store()
+  history <- history_store$prompt_history %||% list()
   n_calls <- length(history)
-  history_max <- getOption(
-    "dsprrr.prompt_history_max",
-    .dsprrr_env$prompt_history_max %||% 100L
-  )
+  history_max <- prompt_history_limit(history_store)
 
   result$n_calls <- n_calls
   result$prompt_history_count <- n_calls
@@ -942,7 +945,8 @@ dsprrr_sitrep <- function() {
 #' session_cost()
 #' session_cost()$total_tokens
 session_cost <- function() {
-  history <- .dsprrr_env$prompt_history %||% list()
+  history_store <- active_prompt_history_store()
+  history <- history_store$prompt_history %||% list()
 
   if (length(history) == 0) {
     return(structure(

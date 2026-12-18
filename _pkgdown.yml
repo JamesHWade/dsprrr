@@ -366,6 +366,7 @@ reference:
     - get_last_prompt
     - inspect_history
     - clear_prompt_history
+    - with_prompt_history
     - export_traces
     - summarize_traces
     - clear_traces
