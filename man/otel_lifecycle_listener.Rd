@@ -21,7 +21,8 @@ the enclosing parent span.}
 
 \item{include_payloads}{Logical scalar. When \code{FALSE} (the default), prompts,
 inputs, and outputs are omitted. When \code{TRUE}, redacted payloads are
-attached as JSON attributes.}
+attached as JSON attributes. Span status descriptions stay generic even
+when the payload includes redacted error details.}
 
 \item{redact}{Optional redaction function forwarded to
 \code{\link[=lifecycle_listener]{lifecycle_listener()}} when \code{include_payloads = TRUE}.}

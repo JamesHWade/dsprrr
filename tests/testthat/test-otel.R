@@ -456,12 +456,15 @@ test_that("module errors set OTel error status and leave no leaked active span",
   local_reset_cache()
 
   failing <- module_fn("x -> y", function(x) {
-    cli::cli_abort("otel boom", class = "otel_test_error")
+    cli::cli_abort("Cannot process {x}", class = "otel_test_error")
   })
 
   recorded <- otelsdk::with_otel_record({
     expect_error(
-      with_otel_tracing(run(failing, x = "a")),
+      with_otel_tracing(run(
+        failing,
+        x = "private prompt Bearer exampletoken123456789"
+      )),
       class = "otel_test_error"
     )
     expect_false(otel::get_active_span()$is_valid())
@@ -471,6 +474,8 @@ test_that("module errors set OTel error status and leave no leaked active span",
   expect_length(mod_spans, 1L)
   expect_identical(mod_spans[[1L]]$status, "error")
   expect_identical(mod_spans[[1L]]$attributes$error.type, "otel_test_error")
+  expect_identical(mod_spans[[1L]]$description, "dsprrr operation failed")
+  expect_false("dsprrr.payload.output" %in% names(mod_spans[[1L]]$attributes))
 })
 
 test_that("concurrent async run_async spans parent independently under with_otel_tracing", {

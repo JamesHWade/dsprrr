@@ -4,7 +4,8 @@
   `otel_lifecycle_listener()`, `with_otel_tracing()`, and
   `local_otel_tracing()`. Semantic parent spans wrap modules, pipeline steps,
   evaluations, epochs, and optimizer trials while `ellmer`'s native chat and
-  tool spans attach as children without duplication (#211).
+  tool spans attach as children without duplication. Span status reports
+  the error type and omits the original message (#211).
 
 * Added a unified lifecycle event protocol with `lifecycle_listener()`,
   `with_lifecycle_listener()`, `local_lifecycle_listener()`,

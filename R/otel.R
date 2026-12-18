@@ -61,7 +61,8 @@ OTEL_EVENT_COMPONENTS <- c(
 #'   the enclosing parent span.
 #' @param include_payloads Logical scalar. When `FALSE` (the default), prompts,
 #'   inputs, and outputs are omitted. When `TRUE`, redacted payloads are
-#'   attached as JSON attributes.
+#'   attached as JSON attributes. Span status descriptions stay generic even
+#'   when the payload includes redacted error details.
 #' @param redact Optional redaction function forwarded to
 #'   [lifecycle_listener()] when `include_payloads = TRUE`.
 #'
@@ -196,14 +197,13 @@ otel_lifecycle_listener <- function(
         }
 
         if (identical(event$phase, "error")) {
-          err_msg <- event$error$message %||% "dsprrr operation failed"
           err_type <- if (length(event$error$class) > 0L) {
             event$error$class[[1L]]
           } else {
             "error"
           }
           sp$set_attribute("error.type", as.character(err_type))
-          sp$set_status("error", description = as.character(err_msg))
+          sp$set_status("error", description = "dsprrr operation failed")
         } else if (identical(event$status, "ok")) {
           sp$set_status("ok")
         }
