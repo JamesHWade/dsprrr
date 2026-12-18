@@ -850,11 +850,12 @@ ParallelModule <- R6::R6Class(
             ended_at = ended_at
           ))
         }
+        metadata <- res$metadata[[1L]]
         list(
           ok = TRUE,
           events = events,
           output = res$output[[1L]],
-          metadata = res$metadata[[1L]] %||% list(),
+          metadata = if (is.null(metadata)) list() else metadata,
           started_at = started_at,
           ended_at = ended_at
         )
