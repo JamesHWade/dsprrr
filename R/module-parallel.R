@@ -44,6 +44,33 @@ parallel_derive_signature <- function(
   )
 }
 
+# Worker IDs are process-local. Namespace them under the receiving branch and
+# let lifecycle_emit() assign new event IDs and apply each listener's filters.
+parallel_replay_events <- function(events, branch_id, listeners) {
+  for (event in events) {
+    parent <- if (is.na(event$parent_id)) {
+      branch_id
+    } else {
+      paste0(branch_id, "/", event$parent_id)
+    }
+    lifecycle_emit(
+      component_kind = event$component_kind,
+      component_name = event$component_name,
+      phase = event$phase,
+      status = event$status,
+      call_id = paste0(branch_id, "/", event$call_id),
+      parent_id = parent,
+      timestamp = event$timestamp,
+      duration_ms = event$duration_ms,
+      error_info = event$error,
+      usage = event$usage,
+      attributes = event$attributes,
+      payload = event$payload,
+      listeners = listeners
+    )
+  }
+}
+
 #' Normalize branch names for a ParallelModule
 #' @noRd
 parallel_normalize_modules <- function(modules, call = rlang::caller_env()) {
@@ -756,13 +783,23 @@ ParallelModule <- R6::R6Class(
       branch_llms <- chat_plan$explicit
       branch_scoped_lms <- chat_plan$scoped_lm
 
+      listeners <- active_lifecycle_listeners(module = self)
+      collect_events <- length(listeners) > 0L
+      include_payloads <- any(vapply(
+        listeners,
+        \(x) isTRUE(x$include_payloads),
+        logical(1)
+      ))
+
       worker_fn <- function(
         branch,
         branch_in,
         branch_llm,
         branch_scoped_lm,
         cache,
-        ns_path
+        ns_path,
+        collect_events,
+        include_payloads
       ) {
         if (
           file.exists(file.path(ns_path, "R", "module-base.R")) &&
@@ -773,24 +810,33 @@ ParallelModule <- R6::R6Class(
           loadNamespace("dsprrr")
         }
         started_at <- Sys.time()
-        res <- tryCatch(
+        events <- list()
+        forward <- function() {
+          branch$forward(
+            branch_in,
+            .llm = branch_llm,
+            trace = FALSE,
+            .cache = cache
+          )
+        }
+        run_branch <- function() {
           if (is.null(branch_scoped_lm)) {
-            branch$forward(
-              branch_in,
-              .llm = branch_llm,
-              trace = FALSE,
-              .cache = cache
-            )
+            forward()
           } else {
-            with_lm(
-              branch_scoped_lm,
-              branch$forward(
-                branch_in,
-                .llm = branch_llm,
-                trace = FALSE,
-                .cache = cache
-              )
+            dsprrr::with_lm(branch_scoped_lm, forward())
+          }
+        }
+        res <- tryCatch(
+          if (collect_events) {
+            recorder <- dsprrr::lifecycle_listener(
+              function(event) {
+                events[[length(events) + 1L]] <<- event
+              },
+              include_payloads = include_payloads
             )
+            dsprrr::with_lifecycle_listener(recorder, run_branch())
+          } else {
+            run_branch()
           },
           error = function(e) e
         )
@@ -798,6 +844,7 @@ ParallelModule <- R6::R6Class(
         if (inherits(res, "condition")) {
           return(list(
             ok = FALSE,
+            events = events,
             error = conditionMessage(res),
             started_at = started_at,
             ended_at = ended_at
@@ -805,12 +852,16 @@ ParallelModule <- R6::R6Class(
         }
         list(
           ok = TRUE,
+          events = events,
           output = res$output[[1L]],
           metadata = res$metadata[[1L]] %||% list(),
           started_at = started_at,
           ended_at = ended_at
         )
       }
+
+      # Keep caller callbacks and the coordinator's task handles out of the job.
+      environment(worker_fn) <- baseenv()
 
       profile <- new_dsprrr_mirai_profile()
       tasks <- vector("list", n_branches)
@@ -873,7 +924,9 @@ ParallelModule <- R6::R6Class(
               branch_llm,
               branch_scoped_lm,
               cache,
-              ns_path
+              ns_path,
+              collect_events,
+              include_payloads
             ),
             .args = list(
               worker_fn = worker_fn,
@@ -882,7 +935,9 @@ ParallelModule <- R6::R6Class(
               branch_llm = branch_llms[[idx]],
               branch_scoped_lm = branch_scoped_lms[[idx]],
               cache = cache,
-              ns_path = namespace_path
+              ns_path = namespace_path,
+              collect_events = collect_events,
+              include_payloads = include_payloads
             ),
             .timeout = iter_timeout_ms,
             .compute = profile
@@ -1017,6 +1072,29 @@ ParallelModule <- R6::R6Class(
           ok <- !is_mirai_err && is.list(raw) && isTRUE(raw$ok)
         }
 
+        if (collect_events) {
+          cid <- next_lifecycle_id("call")
+          attrs <- list(
+            parallel = TRUE,
+            backend = "mirai",
+            branch = name,
+            step = as.integer(i),
+            n_steps = as.integer(n_branches)
+          )
+          record <- if (is.list(raw) && !is_mirai_err) raw else list()
+          lifecycle_emit(
+            component_kind = "pipeline_step",
+            component_name = name,
+            phase = "start",
+            status = "running",
+            call_id = cid,
+            timestamp = record$started_at %||% Sys.time(),
+            attributes = attrs,
+            listeners = listeners
+          )
+          parallel_replay_events(record$events, cid, listeners)
+        }
+
         if (!ok) {
           err_msg <- if (is_mirai_err) {
             as.character(raw)
@@ -1025,23 +1103,7 @@ ParallelModule <- R6::R6Class(
           } else {
             "Parallel mirai branch worker failed"
           }
-          if (has_active_lifecycle_listeners(self)) {
-            cid <- next_lifecycle_id("call")
-            lifecycle_emit(
-              component_kind = "pipeline_step",
-              component_name = name,
-              phase = "start",
-              status = "running",
-              call_id = cid,
-              attributes = list(
-                parallel = TRUE,
-                backend = "mirai",
-                branch = name,
-                step = as.integer(i),
-                n_steps = as.integer(n_branches)
-              ),
-              module = self
-            )
+          if (collect_events) {
             lifecycle_emit(
               component_kind = "pipeline_step",
               component_name = name,
@@ -1049,14 +1111,9 @@ ParallelModule <- R6::R6Class(
               status = "error",
               call_id = cid,
               error = err_msg,
-              attributes = list(
-                parallel = TRUE,
-                backend = "mirai",
-                branch = name,
-                step = as.integer(i),
-                n_steps = as.integer(n_branches)
-              ),
-              module = self
+              timestamp = record$ended_at %||% Sys.time(),
+              attributes = attrs,
+              listeners = listeners
             )
           }
           if (identical(self$on_error, "error")) {
@@ -1099,30 +1156,7 @@ ParallelModule <- R6::R6Class(
         } else {
           outputs[i] <- list(raw$output)
           metadata[[i]] <- raw$metadata
-          if (has_active_lifecycle_listeners(self)) {
-            cid <- next_lifecycle_id("call")
-            dur <- as.numeric(difftime(
-              raw$ended_at,
-              raw$started_at,
-              units = "secs"
-            )) *
-              1000
-            lifecycle_emit(
-              component_kind = "pipeline_step",
-              component_name = name,
-              phase = "start",
-              status = "running",
-              call_id = cid,
-              timestamp = raw$started_at,
-              attributes = list(
-                parallel = TRUE,
-                backend = "mirai",
-                branch = name,
-                step = as.integer(i),
-                n_steps = as.integer(n_branches)
-              ),
-              module = self
-            )
+          if (collect_events) {
             lifecycle_emit(
               component_kind = "pipeline_step",
               component_name = name,
@@ -1130,17 +1164,16 @@ ParallelModule <- R6::R6Class(
               status = "ok",
               call_id = cid,
               timestamp = raw$ended_at,
-              duration_ms = dur,
+              duration_ms = as.numeric(difftime(
+                raw$ended_at,
+                raw$started_at,
+                units = "secs"
+              )) *
+                1000,
               usage = lifecycle_build_usage(metadata = raw$metadata),
-              attributes = list(
-                parallel = TRUE,
-                backend = "mirai",
-                branch = name,
-                step = as.integer(i),
-                n_steps = as.integer(n_branches)
-              ),
+              attributes = attrs,
               payload = list(output = raw$output),
-              module = self
+              listeners = listeners
             )
           }
         }
@@ -1173,7 +1206,10 @@ ParallelModule <- R6::R6Class(
 #' - `run(par_mod, ...)`: executes branches sequentially by default, using
 #'   isolated cloned Chats when a shared `.llm` is supplied.
 #' - `run(par_mod, ..., .concurrency = concurrency_control(backend = "mirai"))`:
-#'   dispatches branches concurrently across local `mirai` workers.
+#'   dispatches branches concurrently across local `mirai` workers. The parent
+#'   process delivers nested lifecycle events in branch order after the workers
+#'   return. Workers omit payloads unless a listener requests them and apply
+#'   default redaction before returning them to the parent.
 #' - `run_async(par_mod, ...)`: launches all branches concurrently on the
 #'   `promises` event loop via `promises::promise_all()`, combining async
 #'   prediction / ReAct / nested parallel branches with synchronous callable
@@ -1274,19 +1310,22 @@ parallel_run_async <- function(
   branch_chats <- chat_plan$explicit
   branch_scoped_lms <- chat_plan$scoped_lm
 
-  module_span <- lifecycle_start_span(
-    component_kind = "module",
-    component_name = class(module)[1L],
-    attributes = list(
-      module_class = class(module)[1L],
-      return_format = return_format,
-      backend = "async",
-      n_branches = as.integer(n_branches)
-    ),
-    payload = list(inputs = inputs),
-    module = module,
-    parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
-    listeners = invocation_context$lifecycle_listeners %||% list()
+  module_span <- with_dsprrr_context_sync(
+    invocation_context,
+    lifecycle_start_span(
+      component_kind = "module",
+      component_name = class(module)[1L],
+      attributes = list(
+        module_class = class(module)[1L],
+        return_format = return_format,
+        backend = "async",
+        n_branches = as.integer(n_branches)
+      ),
+      payload = list(inputs = inputs),
+      module = module,
+      parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
+      listeners = invocation_context$lifecycle_listeners %||% list()
+    )
   )
   invocation_context$lifecycle_call_id <- module_span$call_id
   if (length(module_span$listeners) > 0L) {
@@ -1428,7 +1467,10 @@ parallel_run_async <- function(
   }
 
   branch_promises <- stats::setNames(
-    lapply(seq_len(n_branches), launch_branch),
+    with_dsprrr_context_sync(
+      invocation_context,
+      lapply(seq_len(n_branches), launch_branch)
+    ),
     branch_names
   )
 

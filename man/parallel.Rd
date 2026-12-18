@@ -54,7 +54,10 @@ nested lifecycle and OpenTelemetry spans.
 \item \code{run(par_mod, ...)}: executes branches sequentially by default, using
 isolated cloned Chats when a shared \code{.llm} is supplied.
 \item \code{run(par_mod, ..., .concurrency = concurrency_control(backend = "mirai"))}:
-dispatches branches concurrently across local \code{mirai} workers.
+dispatches branches concurrently across local \code{mirai} workers. The parent
+process delivers nested lifecycle events in branch order after the workers
+return. Workers omit payloads unless a listener requests them and apply
+default redaction before returning them to the parent.
 \item \code{run_async(par_mod, ...)}: launches all branches concurrently on the
 \code{promises} event loop via \code{promises::promise_all()}, combining async
 prediction / ReAct / nested parallel branches with synchronous callable

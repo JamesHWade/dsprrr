@@ -191,6 +191,54 @@ test_that("parallel() executes branches concurrently via mirai backend", {
   expect_identical(res$metadata$n_succeeded, 2L)
 })
 
+test_that("mirai replays each nested pipeline under its own branch", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  make_branch <- function() {
+    module_fn("x -> a", \(x) list(a = toupper(x))) %>>%
+      module_fn("a -> b", \(a) list(b = tolower(a)))
+  }
+  program <- parallel(left = make_branch(), right = make_branch())
+  events <- list()
+  listener <- lifecycle_listener(
+    function(event) {
+      events[[length(events) + 1L]] <<- event
+    },
+    components = "pipeline_step"
+  )
+  out <- with_lifecycle_listener(
+    listener,
+    run(
+      program,
+      x = "abc",
+      .trace_context = list(request_id = "parallel"),
+      .concurrency = concurrency_control(backend = "mirai", max_active = 2L)
+    )
+  )
+  expect_identical(out$left$b, "abc")
+  expect_identical(out$right$b, "abc")
+  expect_length(events, 12L)
+  expect_equal(
+    anyDuplicated(vapply(events, `[[`, character(1), "event_id")),
+    0L
+  )
+  starts <- Filter(\(event) event$phase == "start", events)
+  expect_identical(
+    vapply(starts, `[[`, character(1), "component_name"),
+    c("left", "step_1", "step_2", "right", "step_1", "step_2")
+  )
+  ids <- vapply(starts, `[[`, character(1), "call_id")
+  expect_equal(anyDuplicated(ids), 0L)
+  expect_identical(
+    vapply(starts[c(2, 3, 5, 6)], `[[`, character(1), "parent_id"),
+    rep(ids[c(1, 4)], each = 2L)
+  )
+  for (event in events) {
+    expect_null(event$payload)
+    expect_identical(event$attributes$trace_context$request_id, "parallel")
+  }
+})
+
 test_that("run_async() executes ParallelModule branches concurrently on the event loop", {
   skip_if_not_installed("promises")
   skip_if_not_installed("later")
@@ -224,11 +272,21 @@ test_that("run_async() executes ParallelModule branches concurrently on the even
   par_mod <- parallel(sentiment = m_slow, summary = m_fast, length = m_sync)
 
   settled <- NULL
-  p <- run_async(
-    par_mod,
-    text = "hello",
-    .return_format = "structured",
-    .cache = FALSE
+  contexts <- character()
+  p <- with_lifecycle_listener(
+    function(event) {
+      contexts <<- c(
+        contexts,
+        event$attributes$trace_context$request_id %||% NA_character_
+      )
+    },
+    run_async(
+      par_mod,
+      text = "hello",
+      .trace_context = list(request_id = "async"),
+      .return_format = "structured",
+      .cache = FALSE
+    )
   )
   p |>
     promises::then(function(res) {
@@ -246,6 +304,8 @@ test_that("run_async() executes ParallelModule branches concurrently on the even
   expect_identical(settled$output$length$n, 5L)
   expect_identical(settled$metadata$backend, "async")
   expect_identical(settled$metadata$n_succeeded, 3L)
+  expect_gt(length(contexts), 0L)
+  expect_identical(unique(contexts), "async")
 })
 
 test_that("ParallelModule participates fully in module_graph() and artifact persistence", {
