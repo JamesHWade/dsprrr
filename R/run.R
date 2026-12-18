@@ -2299,7 +2299,12 @@ run_dataset.Module <- function(
     !identical(class(module)[1], "PredictModule")
   factory_interpreter_adapter <- inherits(module, "RLMModule") &&
     factory_interpreter_module(module)
+  # Extract each list-column cell before run() treats it as one collection.
+  collection_inputs <- any(
+    provided_input_names %in% module_collection_fields(module)
+  )
   scalar_row_adapter <- (specialized_predict ||
+    collection_inputs ||
     length(expected_fields) > 0L ||
     inherits(module, "RLMModule") ||
     length(input_args) == 0L) &&

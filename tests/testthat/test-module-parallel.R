@@ -96,6 +96,23 @@ test_that("parallel() preserves a Flex array across nested branches and batch ro
   )
   expect_identical(calls, 5L)
 
+  data <- tibble::tibble(items = list(values, integer()))
+  dataset_mod <- parallel(inner = parallel(child = child))
+  results <- run_dataset(
+    dataset_mod,
+    data,
+    .llm = chat,
+    .cache = FALSE,
+    .progress = FALSE,
+    .return_format = "structured"
+  )
+  expect_true(all(is.na(results$.error)))
+  expect_identical(
+    lapply(dataset_mod$state$traces, \(trace) trace$inputs$items),
+    data$items
+  )
+  expect_identical(calls, 7L)
+
   skip_if_not_installed("promises")
   skip_if_not_installed("later")
   settled <- NULL
@@ -109,7 +126,7 @@ test_that("parallel() preserves a Flex array across nested branches and batch ro
     later::run_now(0.01)
   }
   expect_identical(settled$inner$child$answer, "accepted")
-  expect_identical(calls, 6L)
+  expect_identical(calls, 8L)
 })
 
 test_that("parallel() composes cleanly in fan-out/fan-in pipelines with %>>%", {
