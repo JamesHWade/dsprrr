@@ -49,6 +49,13 @@ saves and reloads with \code{\link[=save_program]{save_program()}} / \code{\link
 nested lifecycle and OpenTelemetry spans.
 }
 \details{
+\subsection{Collection inputs}{
+
+A collection can represent a single example. For instance, a Flex branch
+with an array input receives the entire array, even when it is empty.
+Both \code{\link[=run]{run()}} and \code{\link[=run_async]{run_async()}} preserve these inputs.
+}
+
 \subsection{Concurrency}{
 \itemize{
 \item \code{run(par_mod, ...)}: executes branches sequentially by default, using

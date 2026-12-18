@@ -223,15 +223,34 @@ module_input_contract <- function(module, inputs) {
     ))
   }
 
-  if (inherits(module, "KNNFewShotModule")) {
-    # Only for sizing. One array or record is one query field, including
-    # an empty array. Forward the original values to the embedding callback.
-    fields <- intersect(knn_structured_fields(module$signature), names(inputs))
-    inputs[fields] <- lapply(inputs[fields], list)
-  }
-  batch_input_contract(ensemble_batch_inputs(module, inputs))
+  batch_input_contract(module_batch_inputs(module, inputs))
 }
 
+#' Identify fields that carry one value even when the value is a collection
+#' @noRd
+module_collection_fields <- function(module) {
+  if (inherits(module, c("FlexModule", "RLMModule"))) {
+    return(get_signature_input_names(module$signature))
+  }
+  if (inherits(module, "KNNFewShotModule")) {
+    return(knn_structured_fields(module$signature))
+  }
+  if (inherits(module, "ParallelModule")) {
+    fields <- lapply(module$modules, module_collection_fields)
+    return(unique(unlist(fields, use.names = FALSE)))
+  }
+  character()
+}
+
+#' Keep collection fields intact for both sizing and row recycling
+#' @noRd
+module_batch_inputs <- function(module, inputs) {
+  fields <- intersect(module_collection_fields(module), names(inputs))
+  if (length(fields) > 0L) {
+    inputs[fields] <- lapply(inputs[fields], list)
+  }
+  ensemble_batch_inputs(module, inputs)
+}
 
 #' Recycle module inputs using module-specific scalar object semantics
 #' @noRd
@@ -418,7 +437,7 @@ run.Module <- function(
       )
     }
     inputs <- lapply(
-      ensemble_batch_inputs(module, inputs),
+      module_batch_inputs(module, inputs),
       function(value) {
         module_batch_recycle_input(module, value, input_contract$size)
       }

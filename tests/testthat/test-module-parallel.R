@@ -55,6 +55,63 @@ test_that("parallel() runs heterogeneous branches with distinct input subsets an
   expect_length(par_mod$state$traces, 1L)
 })
 
+test_that("parallel() preserves a Flex array across nested branches and batch rows", {
+  local_reset_cache()
+  calls <- 0L
+  chat <- new_test_chat(chat_structured = function(...) {
+    calls <<- calls + 1L
+    list(answer = "accepted")
+  })
+  child <- suppressWarnings(flex(Signature(
+    inputs = list(input(
+      "items",
+      type = ellmer::type_array(ellmer::type_integer())
+    )),
+    output_type = ellmer::type_object(answer = ellmer::type_string())
+  )))
+  nested <- parallel(inner = parallel(child = child))
+  values <- c(1L, 2L)
+  result <- run(nested, items = values, .llm = chat, .cache = FALSE)
+  expect_identical(result$inner$child$answer, "accepted")
+  expect_identical(calls, 1L)
+
+  result <- run(nested, items = integer(), .llm = chat, .cache = FALSE)
+  expect_identical(result$inner$child$answer, "accepted")
+  expect_identical(calls, 2L)
+
+  other <- module_fn("text -> upper", function(text) {
+    list(upper = toupper(text))
+  })
+  rows <- run(
+    parallel(child = child, other = other),
+    items = values,
+    text = letters[1:3],
+    .llm = chat,
+    .cache = FALSE,
+    .progress = FALSE
+  )
+  expect_identical(
+    vapply(rows, \(row) row$other$upper, character(1)),
+    LETTERS[1:3]
+  )
+  expect_identical(calls, 5L)
+
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  settled <- NULL
+  settle <- function(x) {
+    settled <<- x
+  }
+  run_async(nested, items = values, .llm = chat, .cache = FALSE) |>
+    promises::then(settle, settle)
+  deadline <- Sys.time() + 5
+  while (is.null(settled) && Sys.time() < deadline) {
+    later::run_now(0.01)
+  }
+  expect_identical(settled$inner$child$answer, "accepted")
+  expect_identical(calls, 6L)
+})
+
 test_that("parallel() composes cleanly in fan-out/fan-in pipelines with %>>%", {
   local_reset_cache()
 
@@ -671,7 +728,8 @@ test_that("parallel() enforces concurrency_control(total_timeout = ...) on mirai
         .concurrency = concurrency_control(
           backend = "mirai",
           max_active = 2L,
-          total_timeout = 2
+          # Cold workers must load the package before the fast branch runs.
+          total_timeout = 5
         ),
         .return_format = "structured"
       )
@@ -680,6 +738,7 @@ test_that("parallel() enforces concurrency_control(total_timeout = ...) on mirai
   )
   expect_identical(res$output$fast$a, "fast:go")
   expect_null(res$output$slow)
+  expect_identical(res$metadata$n_errors, 1L)
   expect_match(res$metadata$branch_errors[["slow"]], "total timeout")
 
   par_err <- parallel(fast = fast_mod, slow = slow_mod, .on_error = "error")

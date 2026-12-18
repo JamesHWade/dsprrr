@@ -6,7 +6,8 @@
   Supports custom `.combine` reducers, `.on_error = "null"` partial resilience,
   `%>>%` fan-out/fan-in pipelines, `module_graph()`, `save_program()` /
   `load_program()`, lifecycle events, and OpenTelemetry spans. Scoped listeners
-  also receive nested pipeline events from `mirai` workers (#234).
+  also receive nested pipeline events from `mirai` workers. Branches preserve
+  array and object inputs that represent a single example (#234).
 
 * Added OpenTelemetry tracing over the lifecycle event protocol with
   `otel_lifecycle_listener()`, `with_otel_tracing()`, and

@@ -1202,6 +1202,12 @@ ParallelModule <- R6::R6Class(
 #' nested lifecycle and OpenTelemetry spans.
 #'
 #' @details
+#' ## Collection inputs
+#'
+#' A collection can represent a single example. For instance, a Flex branch
+#' with an array input receives the entire array, even when it is empty.
+#' Both [run()] and [run_async()] preserve these inputs.
+#'
 #' ## Concurrency
 #'
 #' - `run(par_mod, ...)`: executes branches sequentially by default, using
