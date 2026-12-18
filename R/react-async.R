@@ -226,18 +226,21 @@ react_run_async <- function(
     trace_fields,
     module = module
   )
-  module_span <- lifecycle_start_span(
-    component_kind = "module",
-    component_name = class(module)[1L],
-    attributes = list(
-      module_class = class(module)[1L],
-      return_format = return_format,
-      backend = "async"
-    ),
-    payload = list(inputs = inputs),
-    module = module,
-    parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
-    listeners = invocation_context$lifecycle_listeners %||% list()
+  module_span <- with_dsprrr_context_sync(
+    invocation_context,
+    lifecycle_start_span(
+      component_kind = "module",
+      component_name = class(module)[1L],
+      attributes = list(
+        module_class = class(module)[1L],
+        return_format = return_format,
+        backend = "async"
+      ),
+      payload = list(inputs = inputs),
+      module = module,
+      parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
+      listeners = invocation_context$lifecycle_listeners %||% list()
+    )
   )
   invocation_context$lifecycle_call_id <- module_span$call_id
   if (length(module_span$listeners) > 0L) {
@@ -401,10 +404,13 @@ react_run_async <- function(
     metadata
   }
   record_failure <- function(error, stage) {
-    lifecycle_error_span(
-      module_span,
-      error = error,
-      attributes = list(error_stage = stage)
+    with_dsprrr_context_sync(
+      invocation_context,
+      lifecycle_error_span(
+        module_span,
+        error = error,
+        attributes = list(error_stage = stage)
+      )
     )
     if (isTRUE(trace_recorded$value)) {
       return(invisible(NULL))

@@ -73,14 +73,16 @@ on \code{"start"} / \code{"event"}.
 \item \code{status}: \code{"running"}, \code{"ok"}, \code{"error"}, \code{"interrupted"}, or a
 component-specific point status (e.g. \code{"hit"}, \code{"miss"}, \code{"store"},
 \code{"bypass"} for cache events).
-\item \code{error}: \code{NULL}, or \code{list(message, class)} on \code{"error"}.
+\item \code{error}: \code{NULL}, or \code{list(message, class)} with a generic message and
+the original error classes. The caller still receives the original error.
 \item \code{usage}: safe usage metadata list (\code{tokens_in}, \code{tokens_out},
 \code{cached_tokens}, \code{cost}, \code{model}, \code{provider}, \code{cache_status},
 \code{provider_calls}), or \code{NULL}.
 \item \code{attributes}: non-sensitive structured metadata for the event.
 \item \code{payload}: \code{NULL} unless \code{include_payloads = TRUE}, in which case prompts,
-inputs, tool arguments, and outputs are passed through \code{redact} (by
-default stripping credential-like keys and truncating long strings).
+inputs, tool arguments, outputs, and error details (\code{error_message}) pass
+through \code{redact}. The default redactor removes credential-like keys and
+token patterns and truncates long strings.
 }
 }
 

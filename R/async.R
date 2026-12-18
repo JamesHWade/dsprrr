@@ -210,18 +210,21 @@ run_async <- function(
   trace_recorded$value <- FALSE
   trace_recorded$local_only <- FALSE
 
-  module_span <- lifecycle_start_span(
-    component_kind = "module",
-    component_name = class(module)[1L],
-    attributes = list(
-      module_class = class(module)[1L],
-      return_format = .return_format,
-      backend = "async"
-    ),
-    payload = list(inputs = inputs),
-    module = module,
-    parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
-    listeners = invocation_context$lifecycle_listeners %||% list()
+  module_span <- with_dsprrr_context_sync(
+    invocation_context,
+    lifecycle_start_span(
+      component_kind = "module",
+      component_name = class(module)[1L],
+      attributes = list(
+        module_class = class(module)[1L],
+        return_format = .return_format,
+        backend = "async"
+      ),
+      payload = list(inputs = inputs),
+      module = module,
+      parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
+      listeners = invocation_context$lifecycle_listeners %||% list()
+    )
   )
   invocation_context$lifecycle_call_id <- module_span$call_id
   if (length(module_span$listeners) > 0L) {
@@ -288,13 +291,18 @@ run_async <- function(
   }
 
   record_failure <- function(error, error_stage) {
-    if (!is.null(provider_span)) {
-      lifecycle_error_span(provider_span, error = error)
-    }
-    lifecycle_error_span(
-      module_span,
-      error = error,
-      attributes = list(error_stage = error_stage)
+    with_dsprrr_context_sync(
+      invocation_context,
+      {
+        if (!is.null(provider_span)) {
+          lifecycle_error_span(provider_span, error = error)
+        }
+        lifecycle_error_span(
+          module_span,
+          error = error,
+          attributes = list(error_stage = error_stage)
+        )
+      }
     )
     if (isTRUE(trace_recorded$value)) {
       return(invisible(NULL))

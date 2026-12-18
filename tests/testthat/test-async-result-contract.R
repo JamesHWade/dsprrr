@@ -452,6 +452,69 @@ test_that("separate async Chats keep trace contexts isolated", {
   )
 })
 
+test_that("async prediction lifecycle events keep invocation contexts", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  outer_context <- list(scope = "outer")
+  previous <- dsprrr:::trace_context_enter(outer_context)
+  on.exit(dsprrr:::trace_context_restore(previous), add = TRUE)
+
+  events <- list()
+  listener <- lifecycle_listener(
+    function(event) {
+      events[[length(events) + 1L]] <<- event
+    },
+    components = c("module", "provider")
+  )
+  success_context <- list(scope = "prediction")
+  success_chat <- async_contract_real_chat()
+  solver <- module(signature("question -> answer"))
+  failure_context <- list(scope = "prediction-failure")
+  failure_chat <- async_contract_real_chat()
+  override_test_chat_method(
+    failure_chat$chat,
+    "chat_structured_async",
+    function(..., type, run_context = NULL) {
+      stop("mock async launch failure", call. = FALSE)
+    }
+  )
+
+  with_lifecycle_listener(listener, {
+    success <- run_async(
+      solver,
+      question = "What is the answer?",
+      .llm = success_chat$chat,
+      .trace_context = success_context,
+      .cache = FALSE
+    )
+    expect_identical(dsprrr:::current_trace_context(), outer_context)
+    success_chat$state$complete(response = list(answer = "42"))
+    success_outcome <- async_contract_settle(success)
+
+    expect_error(
+      run_async(
+        solver,
+        question = "fail",
+        .llm = failure_chat$chat,
+        .trace_context = failure_context,
+        .cache = FALSE
+      ),
+      "mock async launch failure"
+    )
+  })
+
+  expect_null(success_outcome$error)
+  expect_identical(
+    vapply(events, `[[`, character(1), "phase"),
+    c("start", "start", "end", "end", "start", "start", "error", "error")
+  )
+  expect_identical(
+    lapply(events, \(event) event$attributes$trace_context),
+    rep(list(success_context, failure_context), each = 4L)
+  )
+  expect_identical(dsprrr:::current_trace_context(), outer_context)
+})
 
 test_that("async Chat reservation blocks overlapping async and sync calls", {
   mock <- async_contract_real_chat()

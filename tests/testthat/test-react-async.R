@@ -187,6 +187,76 @@ test_that("ReAct async uses normalized media and awaits structured followup", {
   expect_no_error(assert_async_chat_available(chat))
 })
 
+test_that("ReAct async lifecycle events keep invocation contexts", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  outer_context <- list(scope = "outer")
+  previous <- dsprrr:::trace_context_enter(outer_context)
+  on.exit(dsprrr:::trace_context_restore(previous), add = TRUE)
+
+  events <- list()
+  listener <- lifecycle_listener(
+    function(event) {
+      events[[length(events) + 1L]] <<- event
+    },
+    components = "module"
+  )
+
+  backend_state <- new.env(parent = emptyenv())
+  local_react_async_backend(
+    list(
+      list(react_async_test_message("I have an answer.")),
+      list(react_async_test_message('{"answer":"done"}'))
+    ),
+    backend_state
+  )
+  chat <- react_async_test_chat()
+  success_context <- list(scope = "react")
+  failure_context <- list(scope = "react-failure")
+  failure_chat <- react_async_test_chat()
+  override_test_chat_method(
+    failure_chat,
+    "chat_async",
+    function(...) {
+      stop("mock ReAct launch failure", call. = FALSE)
+    }
+  )
+  agent <- react("question -> answer")
+
+  with_lifecycle_listener(listener, {
+    promise <- run_async(
+      agent,
+      question = "Answer this",
+      .llm = chat,
+      .return_format = "structured",
+      .trace_context = success_context
+    )
+    expect_identical(dsprrr:::current_trace_context(), outer_context)
+    success_outcome <- react_async_test_settle(promise)
+
+    failure <- run_async(
+      agent,
+      question = "fail",
+      .llm = failure_chat,
+      .trace_context = failure_context
+    )
+    failure_outcome <- react_async_test_settle(failure)
+    expect_s3_class(failure_outcome$error, "error")
+  })
+
+  expect_null(success_outcome$error)
+  expect_identical(
+    vapply(events, `[[`, character(1), "phase"),
+    c("start", "end", "start", "error")
+  )
+  expect_identical(
+    lapply(events, \(event) event$attributes$trace_context),
+    rep(list(success_context, failure_context), each = 2L)
+  )
+  expect_identical(dsprrr:::current_trace_context(), outer_context)
+})
+
 test_that("ReAct async executes sequential tools and emits ordered progress", {
   skip_if_not_installed("promises")
   skip_if_not_installed("later")

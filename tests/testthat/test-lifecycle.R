@@ -265,7 +265,8 @@ test_that("optimizer compilation and trial lifecycle events nest cleanly", {
   expect_identical(trial_events[[1L]]$call_id, trial_events[[2L]]$call_id)
   expect_identical(trial_events[[3L]]$call_id, trial_events[[4L]]$call_id)
   expect_equal(trial_events[[2L]]$attributes$mean_score, 1)
-  expect_match(trial_events[[4L]]$error$message, "budget exhausted")
+  expect_identical(trial_events[[4L]]$error$message, "dsprrr operation failed")
+  expect_null(trial_events[[4L]]$payload)
 })
 
 test_that("module instance listeners work without global state and do not double-fire", {
@@ -387,6 +388,41 @@ test_that("payloads are opt-in and redacted by default", {
     custom_redact$store$events[[1L]]$payload,
     list(summary = "custom-redacted")
   )
+})
+
+test_that("suspended coroutines keep local listeners private", {
+  skip_if_not_installed("coro")
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  mod <- module_fn("x -> y", \(x) list(y = x))
+  first <- collect_lifecycle_events(phases = "start")
+  second <- collect_lifecycle_events(phases = "start")
+  launch <- coro::async(function(listener, id) {
+    local_lifecycle_listener(listener)
+    await(promises::promise_resolve(TRUE))
+    run(mod, x = id, .trace_context = list(task = id))
+  })
+  a <- launch(first$listener, "a")
+  b <- launch(second$listener, "b")
+  run(mod, x = "outer")
+  expect_length(first$store$events, 0L)
+  expect_length(second$store$events, 0L)
+
+  done <- FALSE
+  promises::promise_all(a, b) |>
+    promises::then(function(value) {
+      done <<- TRUE
+    })
+  deadline <- Sys.time() + 5
+  while (!done && Sys.time() < deadline) {
+    later::run_now(0.01)
+  }
+  expect_true(done)
+  expect_length(first$store$events, 1L)
+  expect_length(second$store$events, 1L)
+  expect_identical(first$store$events[[1L]]$attributes$trace_context$task, "a")
+  expect_identical(second$store$events[[1L]]$attributes$trace_context$task, "b")
 })
 
 test_that("async lifecycle listeners stay isolated and preserve parent-child nesting", {
@@ -538,8 +574,42 @@ test_that("errors in modules emit error phase with structured condition details"
   expect_identical(events[[2L]]$phase, "error")
   expect_identical(events[[2L]]$status, "error")
   expect_identical(events[[1L]]$call_id, events[[2L]]$call_id)
-  expect_match(events[[2L]]$error$message, "intentional module boom")
+  expect_identical(events[[2L]]$error$message, "dsprrr operation failed")
   expect_true("custom_boom_error" %in% events[[2L]]$error$class)
+})
+
+test_that("only opted-in listeners receive redacted error details", {
+  failing <- module_fn("x -> y", function(x) {
+    stop("Cannot process ", x)
+  })
+  basic <- collect_lifecycle_events(phases = "error")
+  details <- collect_lifecycle_events(phases = "error", include_payloads = TRUE)
+  custom <- collect_lifecycle_events(
+    phases = "error",
+    include_payloads = TRUE,
+    redact = function(value, field, event) {
+      list(summary = event$error$message)
+    }
+  )
+  expect_error(
+    with_lifecycle_listener(
+      list(basic$listener, details$listener, custom$listener),
+      run(failing, x = "private prompt Bearer exampletoken123456789")
+    ),
+    "private prompt Bearer exampletoken123456789"
+  )
+
+  event <- basic$store$events[[1L]]
+  expect_null(event$payload)
+  expect_identical(event$error$message, "dsprrr operation failed")
+  expect_identical(
+    details$store$events[[1L]]$payload$error_message,
+    "Cannot process private prompt [REDACTED]"
+  )
+  expect_identical(
+    custom$store$events[[1L]]$payload,
+    list(summary = "dsprrr operation failed")
+  )
 })
 
 test_that("cache miss, store, and hit emit lifecycle events nested under module", {

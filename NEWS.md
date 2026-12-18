@@ -7,7 +7,9 @@
   Events carry stable `call_id` / `parent_id` nesting across sync, async, and
   parallel execution for modules, pipeline steps, provider calls, tools, cache
   activity, evaluations, optimizer trials, and stream statuses, with opt-in
-  redacted payloads and isolated callback errors (#195).
+  redacted payloads and isolated callback errors. Error messages can contain
+  inputs, so only listeners that request payloads receive redacted details
+  (#195).
 
 * `with_lm()` keeps a scoped chat across promise callbacks. `local_lm()`
   and `local_prompt_history()` keep their settings private while a

@@ -52,14 +52,16 @@ LIFECYCLE_PHASES <- c("start", "end", "error", "event")
 #' - `status`: `"running"`, `"ok"`, `"error"`, `"interrupted"`, or a
 #'   component-specific point status (e.g. `"hit"`, `"miss"`, `"store"`,
 #'   `"bypass"` for cache events).
-#' - `error`: `NULL`, or `list(message, class)` on `"error"`.
+#' - `error`: `NULL`, or `list(message, class)` with a generic message and
+#'   the original error classes. The caller still receives the original error.
 #' - `usage`: safe usage metadata list (`tokens_in`, `tokens_out`,
 #'   `cached_tokens`, `cost`, `model`, `provider`, `cache_status`,
 #'   `provider_calls`), or `NULL`.
 #' - `attributes`: non-sensitive structured metadata for the event.
 #' - `payload`: `NULL` unless `include_payloads = TRUE`, in which case prompts,
-#'   inputs, tool arguments, and outputs are passed through `redact` (by
-#'   default stripping credential-like keys and truncating long strings).
+#'   inputs, tool arguments, outputs, and error details (`error_message`) pass
+#'   through `redact`. The default redactor removes credential-like keys and
+#'   token patterns and truncates long strings.
 #'
 #' ## Error isolation
 #'
@@ -388,7 +390,7 @@ active_lifecycle_listeners <- function(module = NULL, extra = NULL) {
     invisible(NULL)
   }
 
-  stack <- .dsprrr_env$context_stack %||% list()
+  stack <- dsprrr_context_visible_stack()
   for (frame in stack) {
     if ("lifecycle_listeners" %in% names(frame$fields)) {
       add_list(frame$fields$lifecycle_listeners)
@@ -744,16 +746,8 @@ lifecycle_format_error <- function(error) {
   if (is.null(error)) {
     return(NULL)
   }
-  if (inherits(error, "condition")) {
-    return(list(
-      message = conditionMessage(error),
-      class = class(error)
-    ))
-  }
-  list(
-    message = paste(as.character(error), collapse = " "),
-    class = class(error)
-  )
+  # Even a plain condition message can quote private prompts or provider data.
+  list(message = "dsprrr operation failed", class = class(error))
 }
 
 #' Check whether a listener matches a lifecycle event
@@ -848,10 +842,21 @@ lifecycle_emit <- function(
     tryCatch(
       {
         event_for_listener <- base_event
-        if (isTRUE(listener$include_payloads) && !is.null(payload)) {
+        if (
+          isTRUE(listener$include_payloads) &&
+            (!is.null(payload) || !is.null(error))
+        ) {
+          details <- payload
+          if (!is.null(error)) {
+            details$error_message <- if (inherits(error, "condition")) {
+              conditionMessage(error)
+            } else {
+              paste(as.character(error), collapse = " ")
+            }
+          }
           redactor <- listener$redact %||% default_redact_lifecycle_payload
           event_for_listener$payload <- redactor(
-            payload,
+            details,
             field = NULL,
             event = base_event
           )
