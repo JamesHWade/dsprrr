@@ -205,6 +205,11 @@ PredictModule <- R6::R6Class(
         add_to_global_history(trace_entry, source = "PredictModule")
       }
 
+      collector <- dsprrr_context_get("bootstrap_trace_collector")
+      if (is.environment(collector)) {
+        graph_record_predictor_trace(collector, self, inputs, result)
+      }
+
       # Return tibble format for consistency
       tibble::tibble(
         output = list(result),

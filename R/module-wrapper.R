@@ -112,9 +112,12 @@ wrapper_run_attempts <- function(
   best_result <- NULL
   best_metadata <- NULL
   best_chat <- NULL
+  best_traces <- NULL
   first_result <- NULL # Fallback if all scores are NA
   first_metadata <- NULL
   first_chat <- NULL
+  first_traces <- NULL
+  outer_collector <- dsprrr_context_get("bootstrap_trace_collector")
   consecutive_failures <- 0
   n_errors <- 0L
   current_batch <- batch
@@ -138,18 +141,34 @@ wrapper_run_attempts <- function(
       )
     }
 
+    attempt_collector <- if (is.environment(outer_collector)) {
+      new_staged_predictor_trace_collector(outer_collector)
+    } else {
+      NULL
+    }
+
     # rollout_id partitions the cache per attempt so attempts 2..N are not
     # served identical cached responses. compose_* folds in any inherited id.
     result <- tryCatch(
       {
         attempt_module <- wrapper_module_for_attempt(self, i)
-        attempt_module$forward(
-          current_batch,
-          .llm = .llm,
-          trace = FALSE,
-          rollout_id = compose_rollout_id(rollout_id, i),
-          ...
-        )
+        run_attempt <- function() {
+          attempt_module$forward(
+            current_batch,
+            .llm = .llm,
+            trace = FALSE,
+            rollout_id = compose_rollout_id(rollout_id, i),
+            ...
+          )
+        }
+        if (is.environment(attempt_collector)) {
+          with_dsprrr_context_sync(
+            list(bootstrap_trace_collector = attempt_collector),
+            run_attempt()
+          )
+        } else {
+          run_attempt()
+        }
       },
       error = function(e) {
         consecutive_failures <<- consecutive_failures + 1
@@ -184,6 +203,7 @@ wrapper_run_attempts <- function(
       first_result <- prediction
       first_metadata <- metadata
       first_chat <- chat_obj
+      first_traces <- attempt_collector
     }
 
     score <- tryCatch(
@@ -218,6 +238,7 @@ wrapper_run_attempts <- function(
       best_result <- prediction
       best_metadata <- metadata
       best_chat <- chat_obj
+      best_traces <- attempt_collector
     }
 
     if (!is.na(score) && score >= self$threshold) {
@@ -242,6 +263,11 @@ wrapper_run_attempts <- function(
     best_result <- first_result
     best_metadata <- first_metadata
     best_chat <- first_chat
+    best_traces <- first_traces
+  }
+
+  if (is.environment(outer_collector) && is.environment(best_traces)) {
+    merge_predictor_trace_collector(outer_collector, best_traces)
   }
 
   usage <- aggregate_module_usage_metadata(

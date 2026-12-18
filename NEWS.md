@@ -1,5 +1,18 @@
 # dsprrr (development version)
 
+* Migrated `BootstrapFewShot()`, `COPRO()`, `SIMBA()`, `LabeledFewShot()`,
+  `GridSearchTeleprompter()`, and `KNNFewShot()` onto the module-graph protocol
+  (`named_parameters()` / `module_graph()`). `BootstrapFewShot()` now jointly
+  compiles `ParallelModule`, fan-out/fan-in pipelines, wrappers, ensembles, and
+  custom `graph_children()` composites; `COPRO()` and `SIMBA()` coordinate
+  updates across unfrozen child predictors; `LabeledFewShot()`,
+  `GridSearchTeleprompter()`, and `KNNFewShot()` target mutable graph
+  predictors while respecting `freeze_modules()`. Grid search preserves each
+  predictor's instructions unless a variant replaces them and applies suffixes
+  to each predictor separately. It can still tune wrapper settings when
+  the inner predictor is frozen or independently compiled.
+  `named_parameters()` excludes `module_fn()` nodes (#196).
+
 * Added `parallel()` (`ParallelModule`) for executing heterogeneous submodules
   on the same input sequentially, concurrently across `mirai` workers via
   `concurrency_control()`, or concurrently on the event loop via `run_async()`.

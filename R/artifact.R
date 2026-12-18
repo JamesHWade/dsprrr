@@ -750,23 +750,61 @@ artifact_serialize_fields <- function(
       on_failure = module$on_failure,
       feedback_template = module$feedback_template
     ),
-    KNNFewShotModule = list(
-      k = module$k,
-      vectorizer = runtime(module$vectorizer, "vectorizer"),
-      input_text = runtime(module$input_text, "input_text"),
-      train_embeddings = clean(module$train_embeddings, "train_embeddings"),
-      trainset_demos = clean(
-        module$trainset_demos,
-        "trainset_demos",
-        reject_secret_names = TRUE
-      ),
-      merge_demos = module$merge_demos,
-      original_demos = clean(
-        module$original_demos,
-        "original_demos",
-        reject_secret_names = TRUE
+    KNNFewShotModule = {
+      knn_target_paths <- as.character(module$target_paths %||% character())
+      knn_target_trainset <- if (length(knn_target_paths) == 0L) {
+        list()
+      } else {
+        stats::setNames(
+          lapply(knn_target_paths, function(path) {
+            pool <- module$target_trainset_demos[[path]] %||%
+              module$trainset_demos %||%
+              list()
+            clean(
+              pool,
+              paste0("target_trainset_demos[[", path, "]]"),
+              reject_secret_names = TRUE
+            )
+          }),
+          knn_target_paths
+        )
+      }
+      knn_target_original <- if (length(knn_target_paths) == 0L) {
+        list()
+      } else {
+        stats::setNames(
+          lapply(knn_target_paths, function(path) {
+            orig <- module$target_original_demos[[path]] %||% list()
+            clean(
+              orig,
+              paste0("target_original_demos[[", path, "]]"),
+              reject_secret_names = TRUE
+            )
+          }),
+          knn_target_paths
+        )
+      }
+      list(
+        k = module$k,
+        vectorizer = runtime(module$vectorizer, "vectorizer"),
+        input_text = runtime(module$input_text, "input_text"),
+        train_embeddings = clean(module$train_embeddings, "train_embeddings"),
+        trainset_demos = clean(
+          module$trainset_demos,
+          "trainset_demos",
+          reject_secret_names = TRUE
+        ),
+        merge_demos = module$merge_demos,
+        original_demos = clean(
+          module$original_demos,
+          "original_demos",
+          reject_secret_names = TRUE
+        ),
+        target_paths = knn_target_paths,
+        target_trainset_demos = knn_target_trainset,
+        target_original_demos = knn_target_original
       )
-    ),
+    },
     FnModule = list(
       forward_fn = runtime(
         module$.artifact_forward_fn(),
@@ -1363,6 +1401,22 @@ artifact_construct_module <- function(node, children, registry, trusted) {
       )
     },
     KNNFewShotModule = {
+      restored_target_paths <- if ("target_paths" %in% names(fields)) {
+        as.character(fields$target_paths)
+      } else {
+        NULL
+      }
+      restored_target_trainset_demos <- if (
+        "target_trainset_demos" %in% names(fields)
+      ) {
+        artifact_restore_value(
+          fields$target_trainset_demos,
+          registry,
+          trusted
+        )
+      } else {
+        NULL
+      }
       result <- KNNFewShotModule$new(
         module = children$module,
         k = fields$k,
@@ -1380,7 +1434,9 @@ artifact_construct_module <- function(node, children, registry, trusted) {
         ),
         merge_demos = fields$merge_demos,
         config = config,
-        chat = NULL
+        chat = NULL,
+        target_paths = restored_target_paths,
+        target_trainset_demos = restored_target_trainset_demos
       )
       # The constructor isolates its child for normal compilation. Persistence
       # must instead restore the graph's explicit sharing contract.
@@ -1390,6 +1446,19 @@ artifact_construct_module <- function(node, children, registry, trusted) {
         registry,
         trusted
       )
+      if ("target_original_demos" %in% names(fields)) {
+        result$target_original_demos <- artifact_restore_value(
+          fields$target_original_demos,
+          registry,
+          trusted
+        )
+      } else if (
+        isTRUE(result$merge_demos) &&
+          length(result$original_demos) > 0L &&
+          "$" %in% result$target_paths
+      ) {
+        result$target_original_demos[["$"]] <- result$original_demos
+      }
       result
     },
     FnModule = FnModule$new(
@@ -1780,6 +1849,26 @@ artifact_strip_demos <- function(artifact) {
     }
     if ("original_demos" %in% names(fields)) {
       artifact$graph$nodes[[id]]$fields$original_demos <- list()
+    }
+    if ("target_trainset_demos" %in% names(fields)) {
+      pool_names <- names(fields$target_trainset_demos)
+      artifact$graph$nodes[[id]]$fields$target_trainset_demos <- if (
+        is.null(pool_names)
+      ) {
+        list()
+      } else {
+        stats::setNames(rep(list(list()), length(pool_names)), pool_names)
+      }
+    }
+    if ("target_original_demos" %in% names(fields)) {
+      orig_names <- names(fields$target_original_demos)
+      artifact$graph$nodes[[id]]$fields$target_original_demos <- if (
+        is.null(orig_names)
+      ) {
+        list()
+      } else {
+        stats::setNames(rep(list(list()), length(orig_names)), orig_names)
+      }
     }
   }
   artifact$integrity <- artifact_integrity(artifact)

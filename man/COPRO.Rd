@@ -61,8 +61,10 @@ program's instructions, scores each rewrite, and continues from the best
 one. It changes instructions only, never demonstrations.
 }
 \details{
-Use this optimizer on a single module without child modules. To optimize
-a pipeline, use \code{\link[=BootstrapFewShot]{BootstrapFewShot()}}, \code{\link[=MIPROv2]{MIPROv2()}} or \code{\link[=GEPA]{GEPA()}}.
+Works on single modules as well as composite programs (pipelines, parallel
+modules, wrappers, ensembles, and custom \code{\link[=module_graph]{module_graph()}} composites),
+optimizing each unfrozen instruction-bearing module by coordinate ascent
+while respecting \code{\link[=freeze_modules]{freeze_modules()}}.
 
 Before the search, COPRO scores up to 20 random training rows and keeps the
 rows scoring below 0.5 as failures; up to three of them are shown in every

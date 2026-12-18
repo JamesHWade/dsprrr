@@ -13,8 +13,10 @@
 #' where the name (stochastic introspective mini-batch ascent) comes from.
 #'
 #' @details
-#' Use this optimizer on a single module without child modules. To optimize
-#' a pipeline, use [BootstrapFewShot()], [MIPROv2()] or [GEPA()].
+#' Works on single modules as well as composite programs (pipelines, parallel
+#' modules, wrappers, ensembles, and custom [module_graph()] composites),
+#' updating unfrozen parameter modules across the graph while respecting
+#' [freeze_modules()].
 #'
 #' The program is first scored on `valset` (or `trainset`). Each of up to
 #' `max_steps` steps then:
@@ -137,7 +139,9 @@ compile_simba <- function(
   control = NULL,
   ...
 ) {
-  check_single_module_optimizer(program, "SIMBA")
+  if (!inherits(program, "Module")) {
+    cli::cli_abort("SIMBA currently only supports Module objects")
+  }
 
   if (!is.data.frame(trainset)) {
     cli::cli_abort("{.arg trainset} must be a data frame")
@@ -151,6 +155,48 @@ compile_simba <- function(
   if (is.null(teleprompter@metric)) {
     cli::cli_abort("SIMBA requires a metric function")
   }
+
+  instruction_targets <- graph_instruction_targets(
+    program,
+    boundaries = "respect"
+  )
+  demo_targets <- graph_demo_targets(program, boundaries = "respect")
+  target_paths <- unique(c(names(instruction_targets), names(demo_targets)))
+
+  if (length(target_paths) == 0L) {
+    all_targets <- graph_optimizer_parameters(program, boundaries = "cross")
+    if (length(all_targets) > 0L) {
+      cli::cli_warn(
+        "All tunable modules in the program graph are frozen or protected; returning unmodified copy"
+      )
+      unchanged <- copy_module(program)
+      record_optimization_result(
+        unchanged,
+        optimizer = "SIMBA",
+        status = "completed",
+        baseline_score = NA_real_,
+        best_score = NA_real_,
+        best_trial = NULL,
+        best_params = list(rules_added = 0L, demos_added = 0L),
+        trials = tibble::tibble(),
+        stop_reason = "no_mutable_parameters",
+        extensions = list(
+          steps = teleprompter@max_steps,
+          patience = teleprompter@patience,
+          target_paths = character(),
+          rules = character(),
+          demos = list()
+        )
+      )
+      return(unchanged)
+    }
+    cli::cli_abort(
+      "SIMBA requires at least one mutable module in the program graph",
+      class = "dsprrr_optimizer_ineligible_error"
+    )
+  }
+
+  is_single_root <- length(target_paths) == 1L && identical(target_paths, "$")
 
   control <- optimizer_control_for_teleprompter(
     teleprompter,
@@ -199,6 +245,7 @@ compile_simba <- function(
   trial_records <- list(tibble::tibble(
     trial_id = 1L,
     step = 0L,
+    module_path = if (is_single_root) "$" else NA_character_,
     score = best_score,
     complete = best_complete,
     rule = NA_character_,
@@ -257,74 +304,144 @@ compile_simba <- function(
       unit_id = paste0("simba:step:", step, ":rule")
     )
 
-    candidate <- copy_module(best_program)
-    if (!is.null(rule_text) && nzchar(rule_text)) {
-      # Create new immutable Signature with updated instructions (don't mutate S7)
-      candidate$signature <- Signature(
-        inputs = candidate$signature@inputs,
-        output_type = candidate$signature@output_type,
-        instructions = paste(
-          candidate$signature@instructions,
-          rule_text,
-          sep = "\n\n"
-        )
-      )
-    }
+    step_best_program <- NULL
+    step_best_score <- if (best_complete) best_score else NA_real_
+    step_best_complete <- FALSE
+    step_best_eval <- NULL
+    step_best_demos <- list()
+    step_any_change <- FALSE
+    step_stopped_incomplete <- FALSE
 
-    new_demos <- list()
-    if (!is.null(output_col) && teleprompter@max_demos > 0) {
-      new_demos <- format_trainset_as_demos(
-        hard_examples,
-        candidate$signature,
-        output_col = output_col
-      )
-      for (i in seq_along(new_demos)) {
-        new_demos[[i]]$source <- "simba"
-        new_demos[[i]]$step <- step
+    for (path in target_paths) {
+      if (optimizer_budget_stopped(budget)) {
+        break
       }
-      candidate$demos <- apply_simba_demos(
-        candidate$demos,
-        new_demos,
-        teleprompter@max_demos
+
+      candidate <- copy_module(best_program)
+      target_mod <- graph_target_module(candidate, path)
+      path_rule_applied <- FALSE
+
+      if (
+        path %in%
+          names(instruction_targets) &&
+          !is.null(rule_text) &&
+          nzchar(rule_text)
+      ) {
+        existing_instr <- target_mod$signature@instructions
+        updated_instr <- if (nzchar(existing_instr)) {
+          paste(existing_instr, rule_text, sep = "\n\n")
+        } else {
+          rule_text
+        }
+        graph_set_module_instructions(target_mod, updated_instr)
+        path_rule_applied <- TRUE
+      }
+
+      new_demos <- list()
+      if (
+        path %in%
+          names(demo_targets) &&
+          !is.null(output_col) &&
+          teleprompter@max_demos > 0
+      ) {
+        demo_match <- if (is_single_root) {
+          list(matched = TRUE, output_col = output_col)
+        } else {
+          graph_signature_matches_trainset(
+            target_mod$signature,
+            hard_examples,
+            root_signature = program$signature,
+            output_col = output_col
+          )
+        }
+        if (isTRUE(demo_match$matched)) {
+          new_demos <- format_trainset_as_demos(
+            hard_examples,
+            target_mod$signature,
+            output_col = demo_match$output_col
+          )
+          for (i in seq_along(new_demos)) {
+            new_demos[[i]]$source <- "simba"
+            new_demos[[i]]$step <- step
+          }
+          target_mod$demos <- apply_simba_demos(
+            target_mod$demos,
+            new_demos,
+            teleprompter@max_demos
+          )
+        }
+      }
+
+      if (!path_rule_applied && length(new_demos) == 0L) {
+        next
+      }
+      step_any_change <- TRUE
+      if (!is_single_root) {
+        module_graph_refresh_all(candidate)
+      }
+
+      candidate_unit_id <- if (is_single_root) {
+        paste0("simba:step:", step, ":candidate")
+      } else {
+        paste0("simba:step:", step, ":path:", path, ":candidate")
+      }
+      eval_result <- optimizer_eval_candidate(
+        candidate,
+        eval_dataset,
+        metric = teleprompter@metric,
+        .llm = .llm,
+        control = control,
+        budget = budget,
+        stage = "simba_candidate",
+        unit_id = candidate_unit_id,
+        ...
       )
+      score <- eval_result@mean_score
+      candidate_complete <- optimizer_budget_unit_completed(
+        budget,
+        candidate_unit_id
+      )
+      trial_records[[length(trial_records) + 1L]] <- tibble::tibble(
+        trial_id = length(trial_records) + 1L,
+        step = step,
+        module_path = path,
+        score = score,
+        complete = candidate_complete,
+        rule = if (path_rule_applied) rule_text else NA_character_,
+        demos_added = length(new_demos)
+      )
+
+      if (!candidate_complete) {
+        step_stopped_incomplete <- TRUE
+        break
+      }
+
+      if (
+        !is.na(score) &&
+          (!step_best_complete ||
+            is.na(step_best_score) ||
+            score > step_best_score)
+      ) {
+        step_best_program <- candidate
+        step_best_score <- score
+        step_best_complete <- TRUE
+        step_best_eval <- eval_result
+        step_best_demos <- new_demos
+      }
     }
 
-    if (length(new_demos) == 0 && (is.null(rule_text) || !nzchar(rule_text))) {
+    if (!step_any_change) {
       cli::cli_warn("No rule or demos generated; stopping early")
       break
     }
 
-    candidate_unit_id <- paste0("simba:step:", step, ":candidate")
-    eval_result <- optimizer_eval_candidate(
-      candidate,
-      eval_dataset,
-      metric = teleprompter@metric,
-      .llm = .llm,
-      control = control,
-      budget = budget,
-      stage = "simba_candidate",
-      unit_id = candidate_unit_id,
-      ...
-    )
-    score <- eval_result@mean_score
-    candidate_complete <- optimizer_budget_unit_completed(
-      budget,
-      candidate_unit_id
-    )
-    trial_records[[length(trial_records) + 1L]] <- tibble::tibble(
-      trial_id = length(trial_records) + 1L,
-      step = step,
-      score = score,
-      complete = candidate_complete,
-      rule = rule_text %||% NA_character_,
-      demos_added = length(new_demos)
-    )
-
-    if (!candidate_complete) {
+    if (step_stopped_incomplete && !step_best_complete) {
       break
     }
-    improved <- !is.na(score) &&
-      (!best_complete || is.na(best_score) || score > best_score)
+
+    improved <- step_best_complete &&
+      !is.na(step_best_score) &&
+      (!best_complete || is.na(best_score) || step_best_score > best_score)
     if (!improved) {
       no_improvement <- no_improvement + 1L
       if (no_improvement >= teleprompter@patience) {
@@ -337,14 +454,14 @@ compile_simba <- function(
     }
 
     no_improvement <- 0L
-    best_program <- candidate
-    best_score <- score
+    best_program <- step_best_program
+    best_score <- step_best_score
     best_complete <- TRUE
     if (!is.null(rule_text) && nzchar(rule_text)) {
       rules <- c(rules, rule_text)
     }
-    if (length(new_demos) > 0) {
-      added_demos <- c(added_demos, new_demos)
+    if (length(step_best_demos) > 0) {
+      added_demos <- c(added_demos, step_best_demos)
     }
 
     if (!is.null(trial_log)) {
@@ -356,10 +473,14 @@ compile_simba <- function(
           num_candidates = teleprompter@num_candidates,
           hard_examples = nrow(hard_examples),
           rule = rule_text,
-          demos_added = length(new_demos)
+          demos_added = length(step_best_demos)
         )
       )
-      trial <- complete_trial(trial, eval_result, compiled_artifact_ref = NULL)
+      trial <- complete_trial(
+        trial,
+        step_best_eval,
+        compiled_artifact_ref = NULL
+      )
       trial_log$add_trial(trial)
     }
   }
@@ -388,6 +509,7 @@ compile_simba <- function(
     extensions = list(
       steps = teleprompter@max_steps,
       patience = teleprompter@patience,
+      target_paths = target_paths,
       best_complete = best_complete,
       rules = rules,
       demos = added_demos
@@ -412,7 +534,15 @@ simba_variability <- function(
 ) {
   if (!is.null(temperature)) {
     program <- copy_module(program)
-    program$config$params$temperature <- temperature
+    for (node in named_modules(
+      program,
+      include_root = TRUE,
+      boundaries = "cross"
+    )) {
+      params <- node$config$params %||% list()
+      params$temperature <- temperature
+      node$config$params <- params
+    }
   }
   outputs <- vector("list", num_candidates)
   score_outputs <- vector("list", num_candidates)

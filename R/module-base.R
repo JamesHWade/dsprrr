@@ -519,15 +519,12 @@ Module <- R6::R6Class(
         params <- as.list(candidate_grid[i, , drop = FALSE])
         parameters_col[[i]] <- params
 
-        candidate <- self$copy(deep = TRUE)
-        candidate$config <- utils::modifyList(
-          candidate$config,
+        candidate <- copy_module(self)
+        graph_apply_optimization_params(
+          candidate,
           params,
-          keep.null = TRUE
+          boundaries = "respect"
         )
-        if (is.function(candidate$apply_optimization_params)) {
-          candidate$apply_optimization_params(params)
-        }
 
         eval_result <- evaluate(
           candidate,
@@ -597,14 +594,11 @@ Module <- R6::R6Class(
 
       if (!is.na(best_idx)) {
         best_params <- parameters_col[[best_idx]]
-        self$config <- utils::modifyList(
-          self$config,
+        graph_apply_optimization_params(
+          self,
           best_params,
-          keep.null = TRUE
+          boundaries = "respect"
         )
-        if (is.function(self$apply_optimization_params)) {
-          self$apply_optimization_params(best_params)
-        }
         record_optimization_result(
           self,
           optimizer = "GridSearch",

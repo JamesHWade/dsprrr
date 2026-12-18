@@ -863,10 +863,21 @@ artifact_validate_fields <- function(node, malformed) {
       "require_sandbox"
     )
   )
-  if (
-    !artifact_is_plain_list(node$fields) ||
-      !artifact_names_match(names(node$fields), allowed)
-  ) {
+  valid_field_names <- if (identical(node$class, "KNNFewShotModule")) {
+    artifact_names_match(names(node$fields), allowed) ||
+      artifact_names_match(
+        names(node$fields),
+        c(
+          allowed,
+          "target_paths",
+          "target_trainset_demos",
+          "target_original_demos"
+        )
+      )
+  } else {
+    artifact_names_match(names(node$fields), allowed)
+  }
+  if (!artifact_is_plain_list(node$fields) || !valid_field_names) {
     malformed(paste0("Node ", node$id, " has invalid class-specific fields."))
   }
   artifact_validate_persisted_value(
@@ -1080,6 +1091,37 @@ artifact_validate_knn_fields <- function(node, malformed) {
     nrow(fields$train_embeddings) == length(fields$trainset_demos) &&
     artifact_is_logical_scalar(fields$merge_demos) &&
     artifact_is_plain_list(fields$original_demos)
+  if (isTRUE(valid) && "target_paths" %in% names(fields)) {
+    target_paths <- fields$target_paths
+    target_trainset <- fields$target_trainset_demos
+    target_original <- fields$target_original_demos
+    valid_paths <- is.character(target_paths) &&
+      !anyNA(target_paths) &&
+      all(nzchar(target_paths)) &&
+      !anyDuplicated(target_paths)
+    valid_pools <- artifact_is_plain_list(target_trainset) &&
+      if (length(target_paths) == 0L) {
+        length(target_trainset) == 0L
+      } else {
+        artifact_names_match(names(target_trainset), target_paths) &&
+          all(vapply(
+            target_trainset,
+            function(pool) {
+              artifact_is_plain_list(pool) &&
+                length(pool) == nrow(fields$train_embeddings)
+            },
+            logical(1)
+          ))
+      }
+    valid_orig <- artifact_is_plain_list(target_original) &&
+      if (length(target_paths) == 0L) {
+        length(target_original) == 0L
+      } else {
+        artifact_names_match(names(target_original), target_paths) &&
+          all(vapply(target_original, artifact_is_plain_list, logical(1)))
+      }
+    valid <- valid_paths && valid_pools && valid_orig
+  }
   if (!isTRUE(valid)) {
     malformed(paste0("Node ", node$id, " has invalid KNN fields."))
   }

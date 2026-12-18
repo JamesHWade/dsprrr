@@ -268,7 +268,7 @@ compile_bootstrap <- function(
     return(program)
   }
 
-  if (validation$pipeline) {
+  if (isTRUE(validation$composite) || isTRUE(validation$pipeline)) {
     return(compile_bootstrap_pipeline(
       teleprompter,
       program,
