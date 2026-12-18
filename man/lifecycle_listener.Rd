@@ -109,6 +109,8 @@ vapply(events, function(e) paste(e$component_kind, e$phase, sep = ":"), characte
 \seealso{
 Other observability:
 \code{\link[=lifecycle_stream_status_listener]{lifecycle_stream_status_listener()}},
-\code{\link[=with_lifecycle_listener]{with_lifecycle_listener()}}
+\code{\link[=otel_lifecycle_listener]{otel_lifecycle_listener()}},
+\code{\link[=with_lifecycle_listener]{with_lifecycle_listener()}},
+\code{\link[=with_otel_tracing]{with_otel_tracing()}}
 }
 \concept{observability}

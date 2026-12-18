@@ -372,7 +372,11 @@ run_async <- function(
         if (!is.null(run_context)) {
           args$run_context <- run_context
         }
-        do.call(llm$chat_structured_async, args)
+        with_dsprrr_otel_parent(
+          module_span$call_id,
+          do.call(llm$chat_structured_async, args),
+          listeners = module_span$listeners
+        )
       }
     }),
     interrupt = function(error) {

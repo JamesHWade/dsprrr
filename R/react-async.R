@@ -769,7 +769,11 @@ react_run_async <- function(
       if (!is.null(run_context)) {
         args$run_context <- run_context
       }
-      do.call(llm$chat_async, args)
+      with_dsprrr_otel_parent(
+        module_span$call_id,
+        do.call(llm$chat_async, args),
+        listeners = module_span$listeners
+      )
     }),
     error = function(error) error
   )
@@ -826,7 +830,11 @@ react_run_async <- function(
       args$run_context <- run_context
     }
     with_dsprrr_context(invocation_context, {
-      response <- do.call(llm$chat_structured_async, args)
+      response <- with_dsprrr_otel_parent(
+        module_span$call_id,
+        do.call(llm$chat_structured_async, args),
+        listeners = module_span$listeners
+      )
       response_promise <- if (inherits(response, "promise")) {
         response
       } else {

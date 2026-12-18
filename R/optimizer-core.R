@@ -611,25 +611,54 @@ eval_program <- function(
   # Use copy_module to properly preserve custom class behavior (e.g., mock modules in tests)
   program_copy <- copy_module(program)
 
-  eval_result <- optimizer_evaluate_dataset(
-    program_copy,
-    dataset,
-    metric,
-    .llm,
-    control,
-    epochs,
-    ...
-  )
-  end_time <- Sys.time()
+  run_trial_eval <- function() {
+    eval_result <- optimizer_evaluate_dataset(
+      program_copy,
+      dataset,
+      metric,
+      .llm,
+      control,
+      epochs,
+      ...
+    )
+    end_time <- Sys.time()
 
-  optimizer_eval_result(
-    program_copy,
-    dataset,
-    eval_result,
-    epochs,
-    start_time,
-    end_time,
-    input_signature = program$signature
+    optimizer_eval_result(
+      program_copy,
+      dataset,
+      eval_result,
+      epochs,
+      start_time,
+      end_time,
+      input_signature = program$signature
+    )
+  }
+
+  lifecycle_with_span(
+    component_kind = "optimizer_trial",
+    component_name = class(program)[1L],
+    expr = run_trial_eval(),
+    attributes = list(
+      program_class = class(program)[1L],
+      n_examples = nrow(dataset),
+      n_epochs = as.integer(epochs)
+    ),
+    module = program,
+    on_end = function(res) {
+      list(
+        usage = lifecycle_build_usage(
+          tokens_in = res@input_tokens,
+          tokens_out = res@output_tokens,
+          cost = res@total_cost,
+          provider_calls = res@provider_calls
+        ),
+        attributes = list(
+          mean_score = res@mean_score,
+          n_evaluated = res@n_evaluated,
+          n_errors = res@n_errors
+        )
+      )
+    }
   )
 }
 

@@ -239,7 +239,7 @@ test_that("optimizer compilation and trial lifecycle events nest cleanly", {
   expect_length(opt_ends, 1L)
   expect_identical(opt_starts[[1L]]$call_id, opt_ends[[1L]]$call_id)
 
-  # Direct trial lifecycle events (start -> complete / fail)
+  # Direct trial lifecycle events (start -> complete / fail) plus nested eval_program trial
   col_trial <- collect_lifecycle_events(components = "optimizer_trial")
   with_lifecycle_listener(col_trial$listener, {
     tr <- create_trial("demo-opt", params = list(k = 2L))
@@ -257,16 +257,31 @@ test_that("optimizer compilation and trial lifecycle events nest cleanly", {
   })
 
   trial_events <- col_trial$store$events
-  expect_length(trial_events, 4L)
+  expect_length(trial_events, 6L)
+  logged_trials <- Filter(
+    function(e) !is.null(e$attributes$trial_id),
+    trial_events
+  )
+  eval_trials <- Filter(
+    function(e) is.null(e$attributes$trial_id),
+    trial_events
+  )
+  expect_length(logged_trials, 4L)
+  expect_length(eval_trials, 2L)
   expect_identical(
-    vapply(trial_events, `[[`, character(1), "phase"),
+    vapply(logged_trials, `[[`, character(1), "phase"),
     c("start", "end", "start", "error")
   )
-  expect_identical(trial_events[[1L]]$call_id, trial_events[[2L]]$call_id)
-  expect_identical(trial_events[[3L]]$call_id, trial_events[[4L]]$call_id)
-  expect_equal(trial_events[[2L]]$attributes$mean_score, 1)
-  expect_identical(trial_events[[4L]]$error$message, "dsprrr operation failed")
-  expect_null(trial_events[[4L]]$payload)
+  expect_identical(logged_trials[[1L]]$call_id, logged_trials[[2L]]$call_id)
+  expect_identical(logged_trials[[3L]]$call_id, logged_trials[[4L]]$call_id)
+  expect_equal(logged_trials[[2L]]$attributes$mean_score, 1)
+  expect_identical(logged_trials[[4L]]$error$message, "dsprrr operation failed")
+  expect_null(logged_trials[[4L]]$payload)
+  expect_identical(
+    vapply(eval_trials, `[[`, character(1), "phase"),
+    c("start", "end")
+  )
+  expect_identical(eval_trials[[1L]]$call_id, eval_trials[[2L]]$call_id)
 })
 
 test_that("module instance listeners work without global state and do not double-fire", {
