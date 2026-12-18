@@ -64,6 +64,7 @@ Other composition:
 [`as_reward_fn()`](https://jameshwade.github.io/dsprrr/reference/as_reward_fn.md),
 [`best_of_n()`](https://jameshwade.github.io/dsprrr/reference/best_of_n.md),
 [`module-graph`](https://jameshwade.github.io/dsprrr/reference/module-graph.md),
+[`parallel()`](https://jameshwade.github.io/dsprrr/reference/parallel.md),
 [`pipeline()`](https://jameshwade.github.io/dsprrr/reference/pipeline.md),
 [`reduce_best_by_metric()`](https://jameshwade.github.io/dsprrr/reference/reduce_best_by_metric.md),
 [`reduce_first()`](https://jameshwade.github.io/dsprrr/reference/reduce_first.md),

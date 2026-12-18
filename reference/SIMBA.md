@@ -97,11 +97,12 @@ A `SIMBA` object to pass to
 
 ## Details
 
-Use this optimizer on a single module without child modules. To optimize
-a pipeline, use
-[`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md),
-[`MIPROv2()`](https://jameshwade.github.io/dsprrr/reference/MIPROv2.md)
-or [`GEPA()`](https://jameshwade.github.io/dsprrr/reference/GEPA.md).
+Works on single modules as well as composite programs (pipelines,
+parallel modules, wrappers, ensembles, and custom
+[`module_graph()`](https://jameshwade.github.io/dsprrr/reference/module-graph.md)
+composites), updating unfrozen parameter modules across the graph while
+respecting
+[`freeze_modules()`](https://jameshwade.github.io/dsprrr/reference/module-graph.md).
 
 The program is first scored on `valset` (or `trainset`). Each of up to
 `max_steps` steps then:

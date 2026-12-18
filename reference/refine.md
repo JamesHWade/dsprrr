@@ -103,6 +103,7 @@ Other composition:
 [`best_of_n()`](https://jameshwade.github.io/dsprrr/reference/best_of_n.md),
 [`ensemble()`](https://jameshwade.github.io/dsprrr/reference/ensemble.md),
 [`module-graph`](https://jameshwade.github.io/dsprrr/reference/module-graph.md),
+[`parallel()`](https://jameshwade.github.io/dsprrr/reference/parallel.md),
 [`pipeline()`](https://jameshwade.github.io/dsprrr/reference/pipeline.md),
 [`reduce_best_by_metric()`](https://jameshwade.github.io/dsprrr/reference/reduce_best_by_metric.md),
 [`reduce_first()`](https://jameshwade.github.io/dsprrr/reference/reduce_first.md),

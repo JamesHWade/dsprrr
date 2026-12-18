@@ -65,7 +65,7 @@ info$title
 #> [1] "Declarative Self-Improving Language Programs"
 lengths(info[c("r_files", "exports", "dependencies")])
 #>      r_files      exports dependencies 
-#>           96          183           18
+#>          100          193           18
 ```
 
 ## Four stages

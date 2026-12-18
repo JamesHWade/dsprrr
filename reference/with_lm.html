@@ -140,6 +140,13 @@ the module, and above the default chat; see <code><a href="get_default_chat.html
 full order. A module created with a <code>chat</code> argument therefore keeps using
 its own chat inside <code>with_lm()</code>. Blocks can be nested; the innermost chat
 wins.</p>
+<p>When the <code>promises</code> package is installed, <code>with_lm()</code> installs a promise
+domain so concurrent async tasks (<code><a href="https://rstudio.github.io/promises/reference/then.html" class="external-link">promises::then()</a></code>, <code><a href="https://coro.r-lib.org/reference/async.html" class="external-link">coro::async()</a></code>,
+<code><a href="run_async.html">run_async()</a></code>, and concurrent Shiny sessions) keep their own scoped chat
+without cross-talk. Prefer <code>with_lm()</code> over <code>local_lm()</code> around asynchronous
+continuations. <code>local_lm()</code> follows its calling frame. While a coroutine
+is suspended, other tasks cannot see its local chat. A <code><a href="run_async.html">run_async()</a></code> call
+captures the active chat for its own execution.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

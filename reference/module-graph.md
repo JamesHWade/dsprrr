@@ -208,6 +208,7 @@ Other composition:
 [`as_reward_fn()`](https://jameshwade.github.io/dsprrr/reference/as_reward_fn.md),
 [`best_of_n()`](https://jameshwade.github.io/dsprrr/reference/best_of_n.md),
 [`ensemble()`](https://jameshwade.github.io/dsprrr/reference/ensemble.md),
+[`parallel()`](https://jameshwade.github.io/dsprrr/reference/parallel.md),
 [`pipeline()`](https://jameshwade.github.io/dsprrr/reference/pipeline.md),
 [`reduce_best_by_metric()`](https://jameshwade.github.io/dsprrr/reference/reduce_best_by_metric.md),
 [`reduce_first()`](https://jameshwade.github.io/dsprrr/reference/reduce_first.md),
@@ -228,9 +229,9 @@ module_graph(program)
 #> # A tibble: 3 × 13
 #>   path          parent_path depth class id    canonical_path shared cycle frozen
 #>   <chr>         <chr>       <int> <chr> <chr> <chr>          <lgl>  <lgl> <lgl> 
-#> 1 $             NA              0 Pipe… 0x58… $              FALSE  FALSE FALSE 
-#> 2 $/steps/first $               1 Pred… 0x58… $/steps/first  FALSE  FALSE FALSE 
-#> 3 $/steps/seco… $               1 Pred… 0x58… $/steps/second FALSE  FALSE FALSE 
+#> 1 $             NA              0 Pipe… 0x55… $              FALSE  FALSE FALSE 
+#> 2 $/steps/first $               1 Pred… 0x55… $/steps/first  FALSE  FALSE FALSE 
+#> 3 $/steps/seco… $               1 Pred… 0x55… $/steps/second FALSE  FALSE FALSE 
 #> # ℹ 4 more variables: compiled <lgl>, protected <lgl>, boundary <chr>,
 #> #   module <list>
 names(named_modules(program))

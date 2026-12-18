@@ -44,6 +44,18 @@ for the full order. A module created with a `chat` argument therefore
 keeps using its own chat inside `with_lm()`. Blocks can be nested; the
 innermost chat wins.
 
+When the `promises` package is installed, `with_lm()` installs a promise
+domain so concurrent async tasks
+([`promises::then()`](https://rstudio.github.io/promises/reference/then.html),
+[`coro::async()`](https://coro.r-lib.org/reference/async.html),
+[`run_async()`](https://jameshwade.github.io/dsprrr/reference/run_async.md),
+and concurrent Shiny sessions) keep their own scoped chat without
+cross-talk. Prefer `with_lm()` over `local_lm()` around asynchronous
+continuations. `local_lm()` follows its calling frame. While a coroutine
+is suspended, other tasks cannot see its local chat. A
+[`run_async()`](https://jameshwade.github.io/dsprrr/reference/run_async.md)
+call captures the active chat for its own execution.
+
 ## See also
 
 Other configuration:

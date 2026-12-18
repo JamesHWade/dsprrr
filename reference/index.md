@@ -60,6 +60,8 @@ program graphs.
   : Chain modules into a pipeline
 - [`step()`](https://jameshwade.github.io/dsprrr/reference/step.md) :
   Configure one pipeline step
+- [`parallel()`](https://jameshwade.github.io/dsprrr/reference/parallel.md)
+  : Run heterogeneous modules in parallel on the same input
 - [`best_of_n()`](https://jameshwade.github.io/dsprrr/reference/best_of_n.md)
   : Run a module up to N times and keep the best result
 - [`refine()`](https://jameshwade.github.io/dsprrr/reference/refine.md)
@@ -341,6 +343,21 @@ Inspect what was sent to the model, what came back and what it cost.
   : List recent model calls
 - [`clear_prompt_history()`](https://jameshwade.github.io/dsprrr/reference/clear_prompt_history.md)
   : Clear the prompt history
+- [`with_prompt_history()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_history.md)
+  [`local_prompt_history()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_history.md)
+  : Scope prompt history to a block of code or function
+- [`lifecycle_listener()`](https://jameshwade.github.io/dsprrr/reference/lifecycle_listener.md)
+  : Create a lifecycle event listener
+- [`with_lifecycle_listener()`](https://jameshwade.github.io/dsprrr/reference/with_lifecycle_listener.md)
+  [`local_lifecycle_listener()`](https://jameshwade.github.io/dsprrr/reference/with_lifecycle_listener.md)
+  : Scope lifecycle listeners to a block of code or function
+- [`lifecycle_stream_status_listener()`](https://jameshwade.github.io/dsprrr/reference/lifecycle_stream_status_listener.md)
+  : Adapt lifecycle stream events to a run_stream() status callback
+- [`otel_lifecycle_listener()`](https://jameshwade.github.io/dsprrr/reference/otel_lifecycle_listener.md)
+  : Create an OpenTelemetry lifecycle event listener
+- [`with_otel_tracing()`](https://jameshwade.github.io/dsprrr/reference/with_otel_tracing.md)
+  [`local_otel_tracing()`](https://jameshwade.github.io/dsprrr/reference/with_otel_tracing.md)
+  : Enable OpenTelemetry tracing for a block of code or function
 - [`export_traces()`](https://jameshwade.github.io/dsprrr/reference/export_traces.md)
   : Export a module's traces as a tibble
 - [`summarize_traces()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces.md)

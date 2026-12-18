@@ -108,7 +108,8 @@ Other inspection:
 [`get_last_prompt()`](https://jameshwade.github.io/dsprrr/reference/get_last_prompt.md),
 [`inspect_history()`](https://jameshwade.github.io/dsprrr/reference/inspect_history.md),
 [`session_cost()`](https://jameshwade.github.io/dsprrr/reference/session_cost.md),
-[`summarize_traces()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces.md)
+[`summarize_traces()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces.md),
+[`with_prompt_history()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_history.md)
 
 ## Examples
 

@@ -113,6 +113,8 @@
 <url><loc>https://jameshwade.github.io/dsprrr/reference/input.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/inspect_history.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/is_reasoning_model.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/lifecycle_listener.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/lifecycle_stream_status_listener.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/llm_predict.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/load_history.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/load_trial_log.html</loc></url>
@@ -136,6 +138,8 @@
 <url><loc>https://jameshwade.github.io/dsprrr/reference/optimization_summary.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/optimize_grid.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/optimizer_control.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/otel_lifecycle_listener.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/parallel.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/pin_module_config.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/pin_trace.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/pin_vitals_log.html</loc></url>
@@ -184,7 +188,10 @@
 <url><loc>https://jameshwade.github.io/dsprrr/reference/with_assertions.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/with_decisions.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/with_instructions.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/with_lifecycle_listener.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/with_lm.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/with_otel_tracing.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/with_prompt_history.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/with_reasoning.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/with_updated_fields.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/without_reasoning.html</loc></url>

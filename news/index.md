@@ -2,6 +2,105 @@
 
 ## dsprrr (development version)
 
+- Migrated
+  [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md),
+  [`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md),
+  [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md),
+  [`LabeledFewShot()`](https://jameshwade.github.io/dsprrr/reference/LabeledFewShot.md),
+  [`GridSearchTeleprompter()`](https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.md),
+  and
+  [`KNNFewShot()`](https://jameshwade.github.io/dsprrr/reference/KNNFewShot.md)
+  onto the module-graph protocol
+  ([`named_parameters()`](https://jameshwade.github.io/dsprrr/reference/module-graph.md)
+  /
+  [`module_graph()`](https://jameshwade.github.io/dsprrr/reference/module-graph.md)).
+  [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md)
+  now jointly compiles `ParallelModule`, fan-out/fan-in pipelines,
+  wrappers, ensembles, and custom `graph_children()` composites;
+  [`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md)
+  and
+  [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md)
+  coordinate updates across unfrozen child predictors;
+  [`LabeledFewShot()`](https://jameshwade.github.io/dsprrr/reference/LabeledFewShot.md),
+  [`GridSearchTeleprompter()`](https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.md),
+  and
+  [`KNNFewShot()`](https://jameshwade.github.io/dsprrr/reference/KNNFewShot.md)
+  target mutable graph predictors while respecting
+  [`freeze_modules()`](https://jameshwade.github.io/dsprrr/reference/module-graph.md).
+  Grid search preserves each predictor’s instructions unless a variant
+  replaces them and applies suffixes to each predictor separately. It
+  can still tune wrapper settings when the inner predictor is frozen or
+  independently compiled.
+  [`named_parameters()`](https://jameshwade.github.io/dsprrr/reference/module-graph.md)
+  excludes
+  [`module_fn()`](https://jameshwade.github.io/dsprrr/reference/module_fn.md)
+  nodes ([\#196](https://github.com/JamesHWade/dsprrr/issues/196)).
+
+- Added
+  [`parallel()`](https://jameshwade.github.io/dsprrr/reference/parallel.md)
+  (`ParallelModule`) for executing heterogeneous submodules on the same
+  input sequentially, concurrently across `mirai` workers via
+  [`concurrency_control()`](https://jameshwade.github.io/dsprrr/reference/concurrency_control.md),
+  or concurrently on the event loop via
+  [`run_async()`](https://jameshwade.github.io/dsprrr/reference/run_async.md).
+  Supports custom `.combine` reducers, `.on_error = "null"` partial
+  resilience, `%>>%` fan-out/fan-in pipelines,
+  [`module_graph()`](https://jameshwade.github.io/dsprrr/reference/module-graph.md),
+  [`save_program()`](https://jameshwade.github.io/dsprrr/reference/program-artifact.md)
+  /
+  [`load_program()`](https://jameshwade.github.io/dsprrr/reference/program-artifact.md),
+  lifecycle events, and OpenTelemetry spans. Scoped listeners also
+  receive nested pipeline events from `mirai` workers. Branches preserve
+  array and object inputs that represent a single example
+  ([\#234](https://github.com/JamesHWade/dsprrr/issues/234)).
+
+- Added OpenTelemetry tracing over the lifecycle event protocol with
+  [`otel_lifecycle_listener()`](https://jameshwade.github.io/dsprrr/reference/otel_lifecycle_listener.md),
+  [`with_otel_tracing()`](https://jameshwade.github.io/dsprrr/reference/with_otel_tracing.md),
+  and
+  [`local_otel_tracing()`](https://jameshwade.github.io/dsprrr/reference/with_otel_tracing.md).
+  Semantic parent spans wrap modules, pipeline steps, evaluations,
+  epochs, and optimizer trials while `ellmer`’s native chat and tool
+  spans attach as children without duplication. Span status reports the
+  error type and omits the original message
+  ([\#211](https://github.com/JamesHWade/dsprrr/issues/211)).
+
+- Added a unified lifecycle event protocol with
+  [`lifecycle_listener()`](https://jameshwade.github.io/dsprrr/reference/lifecycle_listener.md),
+  [`with_lifecycle_listener()`](https://jameshwade.github.io/dsprrr/reference/with_lifecycle_listener.md),
+  [`local_lifecycle_listener()`](https://jameshwade.github.io/dsprrr/reference/with_lifecycle_listener.md),
+  [`lifecycle_stream_status_listener()`](https://jameshwade.github.io/dsprrr/reference/lifecycle_stream_status_listener.md),
+  and per-module `$add_listener()` / `$remove_listener()` /
+  `$get_listeners()` / `$clear_listeners()` methods. Events carry stable
+  `call_id` / `parent_id` nesting across sync, async, and parallel
+  execution for modules, pipeline steps, provider calls, tools, cache
+  activity, evaluations, optimizer trials, and stream statuses, with
+  opt-in redacted payloads and isolated callback errors. Error messages
+  can contain inputs, so only listeners that request payloads receive
+  redacted details
+  ([\#195](https://github.com/JamesHWade/dsprrr/issues/195)).
+
+- [`with_lm()`](https://jameshwade.github.io/dsprrr/reference/with_lm.md)
+  keeps a scoped chat across promise callbacks.
+  [`local_lm()`](https://jameshwade.github.io/dsprrr/reference/with_lm.md)
+  and
+  [`local_prompt_history()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_history.md)
+  keep their settings private while a
+  [`coro::async()`](https://coro.r-lib.org/reference/async.html) task
+  waits. New
+  [`with_prompt_history()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_history.md)
+  and
+  [`local_prompt_history()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_history.md)
+  scope
+  [`inspect_history()`](https://jameshwade.github.io/dsprrr/reference/inspect_history.md),
+  [`get_last_prompt()`](https://jameshwade.github.io/dsprrr/reference/get_last_prompt.md),
+  [`session_cost()`](https://jameshwade.github.io/dsprrr/reference/session_cost.md),
+  and
+  [`clear_prompt_history()`](https://jameshwade.github.io/dsprrr/reference/clear_prompt_history.md)
+  to a task, and Shiny reactive sessions isolate prompt history per
+  session automatically
+  ([\#198](https://github.com/JamesHWade/dsprrr/issues/198)).
+
 - [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md)
   samples each minibatch attempt independently with caching enabled. Set
   `variability_temperature` to change sampling while finding hard

@@ -106,6 +106,9 @@ result$extensions$labeled_few_shot
 #> $seed
 #> [1] 123
 #> 
+#> $target_paths
+#> [1] "$"
+#> 
 
 # Not optimized
 optimization_result(classifier)

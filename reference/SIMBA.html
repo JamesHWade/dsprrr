@@ -191,8 +191,10 @@ Baseline and candidate scoring always use the original settings.</p></dd>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Use this optimizer on a single module without child modules. To optimize
-a pipeline, use <code><a href="BootstrapFewShot.html">BootstrapFewShot()</a></code>, <code><a href="MIPROv2.html">MIPROv2()</a></code> or <code><a href="GEPA.html">GEPA()</a></code>.</p>
+    <p>Works on single modules as well as composite programs (pipelines, parallel
+modules, wrappers, ensembles, and custom <code><a href="module-graph.html">module_graph()</a></code> composites),
+updating unfrozen parameter modules across the graph while respecting
+<code><a href="module-graph.html">freeze_modules()</a></code>.</p>
 <p>The program is first scored on <code>valset</code> (or <code>trainset</code>). Each of up to
 <code>max_steps</code> steps then:</p><ol><li><p>Samples <code>bsize</code> rows of <code>trainset</code> and runs the current program on them
 <code>num_candidates</code> times.</p></li>
