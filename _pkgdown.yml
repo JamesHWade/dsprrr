@@ -217,6 +217,7 @@ reference:
     contents:
     - pipeline
     - step
+    - parallel
     - best_of_n
     - refine
     - as_reward_fn

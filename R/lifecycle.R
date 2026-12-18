@@ -781,7 +781,8 @@ lifecycle_emit <- function(
   attributes = list(),
   payload = NULL,
   module = NULL,
-  listeners = NULL
+  listeners = NULL,
+  error_info = lifecycle_format_error(error)
 ) {
   active <- if (!is.null(listeners)) {
     listeners
@@ -830,7 +831,7 @@ lifecycle_emit <- function(
       timestamp = timestamp,
       duration_ms = as.numeric(duration_ms)[1L],
       status = as.character(status)[1L],
-      error = lifecycle_format_error(error),
+      error = error_info,
       usage = usage,
       attributes = attrs,
       payload = NULL

@@ -800,6 +800,7 @@ artifact_validate_fields <- function(node, malformed) {
     ReactModule = c("template", "demos", "max_iterations", "tools"),
     PredictModule = c("template", "demos"),
     PipelineModule = "steps",
+    ParallelModule = c("combine_fn", "on_error", "branch_names"),
     EnsembleModule = c("reduce_fn", "weights"),
     MultiChainComparisonModule = c(
       "M",
@@ -939,6 +940,16 @@ artifact_validate_field_domains <- function(node, malformed) {
     PredictModule = valid_template(fields$template) &&
       valid_demos(fields$demos),
     PipelineModule = artifact_validate_pipeline_fields(node, malformed),
+    ParallelModule = artifact_is_character_scalar(
+      fields$on_error,
+      nonempty = TRUE
+    ) &&
+      fields$on_error %in% c("error", "null") &&
+      is.character(fields$branch_names) &&
+      length(fields$branch_names) > 0L &&
+      !anyNA(fields$branch_names) &&
+      all(nzchar(fields$branch_names)) &&
+      !anyDuplicated(fields$branch_names),
     EnsembleModule = is.numeric(fields$weights) &&
       length(fields$weights) > 0L &&
       !anyNA(fields$weights) &&
@@ -1120,6 +1131,10 @@ artifact_validate_children_schema <- function(node, malformed) {
       artifact_names_match(names(children), "steps") &&
       valid_ref_list(children$steps, nonempty = TRUE) &&
       length(children$steps) == length(node$fields$steps),
+    ParallelModule = artifact_is_plain_list(children) &&
+      artifact_names_match(names(children), "modules") &&
+      valid_ref_list(children$modules, nonempty = TRUE) &&
+      length(children$modules) == length(node$fields$branch_names),
     EnsembleModule = artifact_is_plain_list(children) &&
       artifact_names_match(names(children), "modules") &&
       valid_ref_list(children$modules, nonempty = TRUE) &&
@@ -1178,6 +1193,11 @@ artifact_validate_nested_fields <- function(node, malformed) {
         }
       }
       list()
+    },
+    ParallelModule = if (is.null(node$fields$combine_fn)) {
+      list()
+    } else {
+      list(node$fields$combine_fn)
     },
     EnsembleModule = list(node$fields$reduce_fn),
     RefineModule = list(node$fields$reward_fn),

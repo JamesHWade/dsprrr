@@ -117,6 +117,7 @@ Collate:
     'module-graph.R'
     'module-knn.R'
     'module-multichain.R'
+    'module-parallel.R'
     'module-predict.R'
     'module-program-of-thought.R'
     'module-rag.R'

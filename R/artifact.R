@@ -525,6 +525,7 @@ artifact_module_class <- function(module) {
   ReactModule = "react",
   PredictModule = "predict",
   PipelineModule = "pipeline",
+  ParallelModule = "parallel",
   EnsembleModule = "ensemble",
   MultiChainComparisonModule = "multichain",
   RefineModule = "refine",
@@ -696,6 +697,15 @@ artifact_serialize_fields <- function(
           )
         )
       })
+    ),
+    ParallelModule = list(
+      combine_fn = if (is.null(module$combine_fn)) {
+        NULL
+      } else {
+        runtime(module$combine_fn, "combine_fn")
+      },
+      on_error = module$on_error,
+      branch_names = names(module$modules)
     ),
     EnsembleModule = list(
       reduce_fn = runtime(module$reduce_fn, "reduce_fn"),
@@ -1276,6 +1286,26 @@ artifact_construct_module <- function(node, children, registry, trusted) {
       })
       names(steps) <- names(modules)
       PipelineModule$new(steps = steps, config = config, chat = NULL)
+    },
+    ParallelModule = {
+      branch_modules <- children$modules
+      names(branch_modules) <- as.character(fields$branch_names)
+      ParallelModule$new(
+        modules = branch_modules,
+        combine_fn = if (is.null(fields$combine_fn)) {
+          NULL
+        } else {
+          runtime(fields$combine_fn)
+        },
+        on_error = fields$on_error,
+        output_type = if (is.null(fields$combine_fn)) {
+          NULL
+        } else {
+          signature@output_type
+        },
+        config = config,
+        chat = NULL
+      )
     },
     EnsembleModule = EnsembleModule$new(
       modules = children$modules,

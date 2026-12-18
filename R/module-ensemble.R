@@ -595,16 +595,37 @@ ensemble_expected_field <- function(module) {
   }
 }
 
+# Collect all reducer expected-label fields for a module or parallel composite.
+module_expected_fields <- function(module) {
+  if (inherits(module, "EnsembleModule")) {
+    field <- ensemble_expected_field(module)
+    if (is.null(field)) character() else field
+  } else if (inherits(module, "ParallelModule")) {
+    unique(unlist(
+      lapply(module$modules, module_expected_fields),
+      use.names = FALSE
+    )) %||%
+      character()
+  } else {
+    character()
+  }
+}
+
 # A row can have several acceptable answers. Only member inputs can start
 # a batch. A named list is one structured label even within a batch.
 ensemble_batch_inputs <- function(module, inputs) {
-  field <- ensemble_expected_field(module)
-  if (!is.null(field) && field %in% names(inputs)) {
-    label <- inputs[[field]]
-    member_inputs <- inputs[names(inputs) != field]
-    sizes <- vapply(member_inputs, batch_input_length, integer(1))
-    if (all(sizes == 1L) || (is.list(label) && !is.null(names(label)))) {
-      inputs[[field]] <- list(label)
+  fields <- setdiff(
+    module_expected_fields(module),
+    get_signature_input_names(module$signature)
+  )
+  for (field in fields) {
+    if (field %in% names(inputs)) {
+      label <- inputs[[field]]
+      member_inputs <- inputs[setdiff(names(inputs), fields)]
+      sizes <- vapply(member_inputs, batch_input_length, integer(1))
+      if (all(sizes == 1L) || (is.list(label) && !is.null(names(label)))) {
+        inputs[[field]] <- list(label)
+      }
     }
   }
   inputs

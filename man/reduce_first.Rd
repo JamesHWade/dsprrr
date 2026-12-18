@@ -28,6 +28,7 @@ Other composition:
 \code{\link[=best_of_n]{best_of_n()}},
 \code{\link[=ensemble]{ensemble()}},
 \code{\link{module-graph}},
+\code{\link[=parallel]{parallel()}},
 \code{\link[=pipeline]{pipeline()}},
 \code{\link[=reduce_best_by_metric]{reduce_best_by_metric()}},
 \code{\link[=reduce_majority]{reduce_majority()}},
