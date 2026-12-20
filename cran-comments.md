@@ -28,7 +28,8 @@ This is the first release of dsprrr on CRAN. The spelling flags for
 
 ## Test environments
 
-* Local macOS (arm64), R 4.6.1 (`R CMD check --as-cran` and `--run-donttest`)
+* Local macOS (arm64), R 4.6.1 (`R CMD check --as-cran --run-donttest`, `NOT_CRAN=false`)
+* GitHub Actions (`ubuntu-latest` R release and oldrel-1, `macos-latest` R release, `windows-latest` R release)
 
 ## R CMD check results
 
