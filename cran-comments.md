@@ -1,21 +1,40 @@
 ## Resubmission
 
-The previous 0.1.0 incoming check on Debian had errors when a writable,
-non-sticky ancestor of the temporary directory prevented private persistent
-storage. The examples and tests now respect that restriction without weakening
-package storage checks. The second 0.1.0 pretest passed examples and tests on
-Debian and Windows, but Windows reported an overall check time of 17 minutes.
+Thank you for the review. In response to the feedback on the previous 0.1.0
+submission:
 
-This revised 0.1.0 tarball keeps the version because no previous submission
-was published. The CRAN check runs core contracts and representative integration
-tests, including native file identity and the cache, trial-log, and
-checkpoint boundaries. The full integration suite still runs in developer
-CI. The Omni help topic now links to the same upstream announcement at a
-revision-pinned source on GitHub, addressing the TLS failure on the former
-URL reported by the Windows pretest.
+* **Examples (`\dontrun{}` -> unwrapped / `\donttest{}`):** Removed all
+  `\dontrun{}` blocks across `man/*.Rd`. Fast offline examples (< 5 seconds)
+  are now unwrapped and execute during `R CMD check`. Examples that require
+  external LLM API credentials or the optional external `mcp-repl` executable
+  now use `\donttest{}` guarded by runtime checks (e.g.,
+  `nzchar(Sys.getenv("OPENAI_API_KEY"))`) so both standard checks and
+  `--run-donttest` pass cleanly without credentials. Examples that adjust cache
+  settings or the default chat restore the previous state and write only to
+  `tempdir()`.
+* **Resetting working directory / options in vignettes (`inst/doc/llms-txt.R`):**
+  Updated `vignettes/llms-txt.Rmd` to restore the working directory immediately
+  with `oldwd <- setwd(tempdir()); on.exit(setwd(oldwd), add = TRUE)`. Audited
+  all other vignettes to ensure modified options, working directories, and
+  package cache settings are restored cleanly.
+
+This resubmission keeps version `0.1.0` because no previous submission was
+published, and incorporates recent improvements from `main` (heterogeneous
+parallel module execution, unified lifecycle events, OpenTelemetry tracing,
+task-local execution contexts, and module-graph optimizer support).
 
 This is the first release of dsprrr on CRAN. The spelling flags for
 "Khattab et al.", "LLMs", "composable", and "optimizable" are intentional.
+
+## Test environments
+
+* Local macOS (arm64), R 4.6.1 (`R CMD check --as-cran` and `--run-donttest`)
+
+## R CMD check results
+
+0 errors | 0 warnings | 1 note
+
+* This is a new release.
 
 ## Bundled files
 

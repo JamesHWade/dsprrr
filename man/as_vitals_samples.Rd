@@ -41,12 +41,12 @@ traces <- tibble::tibble(
 )
 as_vitals_samples(traces)
 
-\dontrun{
-samples <- as_vitals_samples(
-  export_traces(classifier, include_prompts = TRUE, include_outputs = TRUE)
+# Convert exported traces from a module run
+shout <- module_fn("text -> reply", function(text) toupper(text))
+run(shout, text = "hello")
+as_vitals_samples(
+  export_traces(shout, include_prompts = TRUE, include_outputs = TRUE)
 )
-vitals::vitals_bind(dsprrr = samples)
-}
 }
 \seealso{
 Other integrations:

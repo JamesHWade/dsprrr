@@ -615,14 +615,16 @@ BestOfNModule <- R6::R6Class(
 #' run(best, question = "What is the capital of France?")
 #' best$get_attempts()
 #'
-#' \dontrun{
-#' qa <- module(signature("question -> answer"))
-#' concise <- best_of_n(qa, N = 3L, reward_fn = one_word)
-#' run(
-#'   concise,
-#'   question = "What is the capital of France?",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   qa <- module(signature("question -> answer"))
+#'   concise <- best_of_n(qa, N = 3L, reward_fn = one_word)
+#'   run(
+#'     concise,
+#'     question = "What is the capital of France?",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#' }
 #' }
 best_of_n <- function(
   module,
@@ -682,18 +684,20 @@ best_of_n <- function(
 #' reward(list(answer = "paris"), list(question = "Capital?", expected = "Paris"))
 #' reward(list(answer = "Lyon"), list(question = "Capital?", expected = "Paris"))
 #'
-#' \dontrun{
-#' qa <- module(
-#'   signature("question -> answer"),
-#'   template = "Question: {question}\nReply with a single word."
-#' )
-#' checked <- best_of_n(qa, N = 3L, reward_fn = reward)
-#' run(
-#'   checked,
-#'   question = "What is the capital of France?",
-#'   expected = "Paris",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   qa <- module(
+#'     signature("question -> answer"),
+#'     template = "Question: {question}\nReply with a single word."
+#'   )
+#'   checked <- best_of_n(qa, N = 3L, reward_fn = reward)
+#'   run(
+#'     checked,
+#'     question = "What is the capital of France?",
+#'     expected = "Paris",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#' }
 #' }
 as_reward_fn <- function(
   metric,
@@ -1050,19 +1054,21 @@ RefineModule <- R6::R6Class(
 #' run(refined, question = "What is the capital of France?")
 #' refined$get_feedback_history()
 #'
-#' \dontrun{
-#' qa <- module(signature("question, feedback -> answer"))
-#' refined <- refine(
-#'   qa,
-#'   N = 3L,
-#'   reward_fn = one_word,
-#'   feedback_template = "Your answer '{prediction}' was too long. Give a single word."
-#' )
-#' run(
-#'   refined,
-#'   question = "What is the capital of France?",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   qa <- module(signature("question, feedback -> answer"))
+#'   refined <- refine(
+#'     qa,
+#'     N = 3L,
+#'     reward_fn = one_word,
+#'     feedback_template = "Your answer '{prediction}' was too long. Give a single word."
+#'   )
+#'   run(
+#'     refined,
+#'     question = "What is the capital of France?",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#' }
 #' }
 refine <- function(
   module,

@@ -103,16 +103,17 @@ default_disk_cache_path <- function() {
 #' do.call(configure_cache, old)
 #' cache_stats()$enabled
 #'
-#' \dontrun{
-#' # Keep responses in memory only
-#' configure_cache(enable_disk = FALSE)
+#' # Keep responses in memory only, then restore
+#' old <- configure_cache(enable_disk = FALSE)
+#' cache_stats()$disk_enabled
+#' do.call(configure_cache, old)
 #'
-#' # A larger cache in another directory
-#' configure_cache(disk_path = "~/.dsprrr_cache", disk_max_size = 1024^3)
-#'
-#' # A shared cache that every user of the directory trusts
-#' configure_cache(disk_path = "/srv/team/dsprrr-cache", disk_private = FALSE)
-#' }
+#' # Use a custom cache directory with a larger size limit, then restore
+#' cache_dir <- tempfile("dsprrr-cache-")
+#' old <- configure_cache(disk_path = cache_dir, disk_max_size = 1024^3)
+#' cache_stats()$disk_path
+#' do.call(configure_cache, old)
+#' unlink(cache_dir, recursive = TRUE)
 configure_cache <- function(
   enable = TRUE,
   enable_memory = TRUE,
@@ -232,10 +233,12 @@ cache_recompose_active_tiers <- function() {
 #' clear_cache("memory")
 #' cache_stats()
 #'
-#' \dontrun{
-#' # Delete every cached response, on disk too
+#' # Clear both memory and disk cache in a temporary cache directory
+#' cache_dir <- tempfile("dsprrr-cache-")
+#' old <- configure_cache(disk_path = cache_dir)
 #' clear_cache()
-#' }
+#' do.call(configure_cache, old)
+#' unlink(cache_dir, recursive = TRUE)
 clear_cache <- function(which = c("all", "memory", "disk")) {
   which <- match.arg(which)
   invalidate_pending_cache_writes()

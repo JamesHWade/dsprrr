@@ -86,17 +86,21 @@ progress and supports cooperative cancellation between requests and tools;
 it does not interrupt a request or tool already in progress.
 }
 \examples{
-\dontrun{
-llm <- ellmer::chat_openai(model = "gpt-6-luna")
 summarize <- module(signature("text -> summary"))
+summarize
 
-first <- run_async(summarize, text = "First article ...", .llm = llm$clone())
-second <- run_async(summarize, text = "Second article ...", .llm = llm$clone())
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY")) && rlang::is_installed("promises")) {
+  llm <- ellmer::chat_openai(model = "gpt-6-luna")
 
-promises::promise_all(first, second) |>
-  promises::then(function(results) {
-    vapply(results, function(r) r$summary, character(1))
-  })
+  first <- run_async(summarize, text = "First article ...", .llm = llm$clone())
+  second <- run_async(summarize, text = "Second article ...", .llm = llm$clone())
+
+  promises::promise_all(first, second) |>
+    promises::then(function(results) {
+      vapply(results, function(r) r$summary, character(1))
+    })
+}
 }
 }
 \seealso{

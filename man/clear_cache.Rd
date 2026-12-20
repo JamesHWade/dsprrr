@@ -28,10 +28,12 @@ shown by \code{\link[=dsprrr_sitrep]{dsprrr_sitrep()}} to remove it.
 clear_cache("memory")
 cache_stats()
 
-\dontrun{
-# Delete every cached response, on disk too
+# Clear both memory and disk cache in a temporary cache directory
+cache_dir <- tempfile("dsprrr-cache-")
+old <- configure_cache(disk_path = cache_dir)
 clear_cache()
-}
+do.call(configure_cache, old)
+unlink(cache_dir, recursive = TRUE)
 }
 \seealso{
 Other configuration:

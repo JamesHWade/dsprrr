@@ -93,19 +93,21 @@ refined <- refine(
 run(refined, question = "What is the capital of France?")
 refined$get_feedback_history()
 
-\dontrun{
-qa <- module(signature("question, feedback -> answer"))
-refined <- refine(
-  qa,
-  N = 3L,
-  reward_fn = one_word,
-  feedback_template = "Your answer '{prediction}' was too long. Give a single word."
-)
-run(
-  refined,
-  question = "What is the capital of France?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question, feedback -> answer"))
+  refined <- refine(
+    qa,
+    N = 3L,
+    reward_fn = one_word,
+    feedback_template = "Your answer '{prediction}' was too long. Give a single word."
+  )
+  run(
+    refined,
+    question = "What is the capital of France?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
 }
 }
 \seealso{

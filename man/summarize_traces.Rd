@@ -35,10 +35,16 @@ shout <- module_fn(
 run(shout, text = "hello")
 summarize_traces(shout)
 
-\dontrun{
-qa <- module(signature("question -> answer"))
-run(qa, question = "What is 2 + 2?", .llm = ellmer::chat_openai(model = "gpt-6-luna"))
-summarize_traces(qa)
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question -> answer"))
+  run(
+    qa,
+    question = "What is 2 + 2?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  summarize_traces(qa)
+}
 }
 }
 \seealso{

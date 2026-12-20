@@ -22,6 +22,7 @@ has_pins <- requireNamespace("pins", quietly = TRUE)
 # Run the evaluated examples in a scratch directory
 workdir <- tempfile("dsprrr-pipeline-")
 dir.create(workdir)
+old_root_dir <- knitr::opts_knit$get("root.dir")
 knitr::opts_knit$set(root.dir = workdir)
 ```
 
@@ -268,3 +269,15 @@ dsprrr's prompt history, which keeps the last 100 calls (raise the limit with
 
 For the settings that apply to each Chat, such as timeouts and retries, see
 [Models, providers and streaming](models-and-providers.html).
+
+```{r}
+#| include: false
+#| eval: true
+knitr::opts_knit$set(root.dir = old_root_dir)
+```
+
+```{r}
+#| include: false
+#| eval: true
+unlink(workdir, recursive = TRUE)
+```

@@ -81,14 +81,16 @@ best <- best_of_n(answerer, N = 5L, reward_fn = one_word)
 run(best, question = "What is the capital of France?")
 best$get_attempts()
 
-\dontrun{
-qa <- module(signature("question -> answer"))
-concise <- best_of_n(qa, N = 3L, reward_fn = one_word)
-run(
-  concise,
-  question = "What is the capital of France?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question -> answer"))
+  concise <- best_of_n(qa, N = 3L, reward_fn = one_word)
+  run(
+    concise,
+    question = "What is the capital of France?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
 }
 }
 \seealso{

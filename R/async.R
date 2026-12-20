@@ -73,17 +73,21 @@ NULL
 #' @export
 #' @family execution
 #' @examples
-#' \dontrun{
-#' llm <- ellmer::chat_openai(model = "gpt-6-luna")
 #' summarize <- module(signature("text -> summary"))
+#' summarize
 #'
-#' first <- run_async(summarize, text = "First article ...", .llm = llm$clone())
-#' second <- run_async(summarize, text = "Second article ...", .llm = llm$clone())
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY")) && rlang::is_installed("promises")) {
+#'   llm <- ellmer::chat_openai(model = "gpt-6-luna")
 #'
-#' promises::promise_all(first, second) |>
-#'   promises::then(function(results) {
-#'     vapply(results, function(r) r$summary, character(1))
-#'   })
+#'   first <- run_async(summarize, text = "First article ...", .llm = llm$clone())
+#'   second <- run_async(summarize, text = "Second article ...", .llm = llm$clone())
+#'
+#'   promises::promise_all(first, second) |>
+#'     promises::then(function(results) {
+#'       vapply(results, function(r) r$summary, character(1))
+#'     })
+#' }
 #' }
 run_async <- function(
   module,
@@ -830,18 +834,22 @@ run_factory_interpreter_async <- function(module, inputs, .llm = NULL) {
 #' @export
 #' @family execution
 #' @examples
-#' \dontrun{
 #' storyteller <- module(signature("topic -> story"))
-#' chunks <- stream_async(
-#'   storyteller,
-#'   topic = "a lighthouse keeper",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
+#' storyteller
 #'
-#' print_chunks <- coro::async(function(generator) {
-#'   for (chunk in coro::await_each(generator)) cat(chunk)
-#' })
-#' print_chunks(chunks)
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY")) && rlang::is_installed("coro")) {
+#'   chunks <- stream_async(
+#'     storyteller,
+#'     topic = "a lighthouse keeper",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'
+#'   print_chunks <- coro::async(function(generator) {
+#'     for (chunk in coro::await_each(generator)) cat(chunk)
+#'   })
+#'   print_chunks(chunks)
+#' }
 #' }
 stream_async <- function(module, ..., .llm = NULL, .history = NULL) {
   reject_explicit_history_entrypoint(.history, "stream_async()")
@@ -884,14 +892,16 @@ stream_async <- function(module, ..., .llm = NULL, .history = NULL) {
 #' @examples
 #' show_answer <- stream_listener("answer", function(chunk) cat(chunk))
 #'
-#' \dontrun{
-#' storyteller <- module(signature("question -> answer"))
-#' run_stream(
-#'   storyteller,
-#'   question = "Tell me a short story about a lighthouse.",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-#'   listeners = show_answer
-#' )
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   storyteller <- module(signature("question -> answer"))
+#'   run_stream(
+#'     storyteller,
+#'     question = "Tell me a short story about a lighthouse.",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+#'     listeners = show_answer
+#'   )
+#' }
 #' }
 stream_listener <- function(field, callback) {
   if (!rlang::is_string(field) || !nzchar(field)) {
@@ -958,15 +968,29 @@ stream_listener <- function(field, callback) {
 #' @export
 #' @family execution
 #' @examples
-#' \dontrun{
-#' writer <- module(signature("question -> answer"))
+#' # Function-backed modules with multiple outputs deliver complete field values
+#' shout <- module_fn(
+#'   "text -> reply, n_chars: int",
+#'   function(text) list(reply = toupper(text), n_chars = nchar(text))
+#' )
 #' run_stream(
-#'   writer,
-#'   question = "Tell me a short story about a lighthouse.",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-#'   listeners = stream_listener("answer", function(chunk) cat(chunk)),
+#'   shout,
+#'   text = "hello",
+#'   listeners = stream_listener("reply", function(chunk) cat(chunk, "\n")),
 #'   on_status = function(event) message("[", event$type, "] step ", event$step)
 #' )
+#'
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   writer <- module(signature("question -> answer"))
+#'   run_stream(
+#'     writer,
+#'     question = "Tell me a short story about a lighthouse.",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+#'     listeners = stream_listener("answer", function(chunk) cat(chunk)),
+#'     on_status = function(event) message("[", event$type, "] step ", event$step)
+#'   )
+#' }
 #' }
 run_stream <- function(
   module,

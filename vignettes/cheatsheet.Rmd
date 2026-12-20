@@ -423,8 +423,18 @@ answered from a memory and disk cache. The first cache hit in a session prints
 
 ```{r}
 #| eval: true
-configure_cache(enable_disk = FALSE) # memory only, for this session
+old_cache <- configure_cache(enable_disk = FALSE) # memory only, for this session
 cache_stats()
+```
+
+```{r}
+#| include: false
+#| eval: true
+if (is.null(old_cache)) {
+  configure_cache()
+} else {
+  do.call(configure_cache, old_cache)
+}
 ```
 
 ```{r}

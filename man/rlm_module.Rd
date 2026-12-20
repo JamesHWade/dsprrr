@@ -217,18 +217,24 @@ analyst <- rlm_module("document, question -> answer", runner = runner)
 analyst
 runner$shutdown()
 
-\dontrun{
-# A fresh sandboxed session for each call
-analyst <- rlm_module(
-  "document, question -> answer",
-  interpreter_factory = function() mcp_repl_runner(timeout = 30)
-)
-run(
-  analyst,
-  document = "Owner: team-a\nObligation: rotate keys quarterly",
-  question = "Which obligations have no owner?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
+\donttest{
+if (
+  nzchar(Sys.getenv("OPENAI_API_KEY")) &&
+    rlang::is_installed("mcptools") &&
+    nzchar(Sys.which("mcp-repl"))
+) {
+  # A fresh sandboxed session for each call
+  analyst <- rlm_module(
+    "document, question -> answer",
+    interpreter_factory = function() mcp_repl_runner(timeout = 30)
+  )
+  run(
+    analyst,
+    document = "Owner: team-a\nObligation: rotate keys quarterly",
+    question = "Which obligations have no owner?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
 }
 \dontshow{\}) # examplesIf}
 }

@@ -108,18 +108,21 @@ sending.
 }
 }
 \examples{
-\dontrun{
-runner <- mcp_repl_runner()
-runner$policy()$sandboxed
-runner$execute("mean(1:10)")$result
-runner$reset()
-runner$shutdown()
-
-# Give each RLM call a fresh sandboxed session
+# Give each RLM call a fresh sandboxed session (created lazily on run())
 analyst <- rlm_module(
   "document, question -> answer",
   interpreter_factory = function() mcp_repl_runner(timeout = 30)
 )
+analyst
+
+\donttest{
+if (rlang::is_installed("mcptools") && nzchar(Sys.which("mcp-repl"))) {
+  runner <- mcp_repl_runner()
+  runner$policy()$sandboxed
+  runner$execute("mean(1:10)")$result
+  runner$reset()
+  runner$shutdown()
+}
 }
 }
 \seealso{

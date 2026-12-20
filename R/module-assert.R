@@ -575,13 +575,15 @@ AssertModule <- R6::R6Class(
 #' )
 #' checked
 #'
-#' \dontrun{
-#' run(
-#'   checked,
-#'   question = "What is the capital of France?",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
-#' checked$get_attempts()
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   run(
+#'     checked,
+#'     question = "What is the capital of France?",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'   checked$get_attempts()
+#' }
 #' }
 with_assertions <- function(
   module,

@@ -48,13 +48,16 @@ solver <- as_vitals_solver(
   .llm = ellmer::chat_openai(model = "gpt-6-luna")
 )
 
-\dontrun{
-tsk <- vitals::Task$new(
-  dataset = tibble::tibble(input = "What is 2 + 2?", target = "4"),
-  solver = solver,
-  scorer = vitals::detect_includes()
-)
-tsk$eval()
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  tsk <- vitals::Task$new(
+    dataset = tibble::tibble(input = "What is 2 + 2?", target = "4"),
+    solver = solver,
+    scorer = vitals::detect_includes(),
+    dir = tempdir()
+  )
+  tsk$eval()
+}
 }
 \dontshow{\}) # examplesIf}
 }

@@ -33,7 +33,10 @@ knitr::opts_chunk$set(
 if (should_eval) {
   # The cassettes were recorded with the response cache off. Keep it off so
   # every recorded request is replayed, in order.
-  dsprrr::configure_cache(enable_memory = FALSE, enable_disk = FALSE)
+  saved_cache <- dsprrr::configure_cache(
+    enable_memory = FALSE,
+    enable_disk = FALSE
+  )
 
   if (!is.null(vcr::current_cassette())) {
     try(vcr::eject_cassette(), silent = TRUE)
@@ -342,3 +345,15 @@ on the module itself, use `optimize_grid()`, which updates the module in place.
   through `optimize_grid()`.
 - [How optimization works](concepts-optimization-theory.html) explains the
   trade-offs behind search budgets, overfitting, and validation splits.
+
+```{r}
+#| include: false
+#| eval: true
+if (should_eval) {
+  if (is.null(saved_cache)) {
+    dsprrr::configure_cache()
+  } else {
+    do.call(dsprrr::configure_cache, saved_cache)
+  }
+}
+```

@@ -30,11 +30,20 @@ NULL
 #' @export
 #' @family inspection
 #' @examples
-#' \dontrun{
-#' qa <- module(signature("question -> answer"))
-#' run(qa, question = "What is 2 + 2?", .llm = ellmer::chat_openai(model = "gpt-6-luna"))
+#' # Returns NULL until a module has called a model
 #' get_last_prompt()
-#' get_last_prompt()$prompt
+#'
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   qa <- module(signature("question -> answer"))
+#'   run(
+#'     qa,
+#'     question = "What is 2 + 2?",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'   get_last_prompt()
+#'   get_last_prompt()$prompt
+#' }
 #' }
 get_last_prompt <- function() {
   store <- active_prompt_history_store()
@@ -84,15 +93,23 @@ get_last_prompt <- function() {
 #' # Empty until a module has called a model
 #' inspect_history(n = 5)
 #'
-#' \dontrun{
-#' qa <- module(signature("question -> answer"))
-#' run(qa, question = "What is 2 + 2?", .llm = ellmer::chat_openai(model = "gpt-6-luna"))
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   qa <- module(signature("question -> answer"))
+#'   run(
+#'     qa,
+#'     question = "What is 2 + 2?",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
 #'
-#' history <- inspect_history(n = 20)
-#' sum(history$cost, na.rm = TRUE)
+#'   history <- inspect_history(n = 20)
+#'   sum(history$cost, na.rm = TRUE)
 #'
-#' # A plain-text transcript for sharing
-#' inspect_history(n = 20, file = tempfile(fileext = ".txt"))
+#'   # A plain-text transcript for sharing
+#'   transcript <- tempfile(fileext = ".txt")
+#'   inspect_history(n = 20, file = transcript)
+#'   unlink(transcript)
+#' }
 #' }
 inspect_history <- function(
   n = 10,

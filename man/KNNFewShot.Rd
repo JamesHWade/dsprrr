@@ -86,13 +86,15 @@ trainset <- data.frame(
 # Compiling embeds the training rows; no model is called
 compiled <- compile(qa, tp, trainset)
 
-\dontrun{
-run(
-  compiled,
-  question = "Capital of Chile?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-compiled$state$demo_selections
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  run(
+    compiled,
+    question = "Capital of Chile?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  compiled$state$demo_selections
+}
 }
 
 }

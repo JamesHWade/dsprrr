@@ -82,14 +82,16 @@ results <- run_dataset(shout, reviews)
 results
 results$result[[1]]$reply
 
-\dontrun{
-classify <- module(signature("text -> sentiment"))
-run_dataset(
-  classify,
-  reviews,
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  .return_format = "structured"
-)
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  classify <- module(signature("text -> sentiment"))
+  run_dataset(
+    classify,
+    reviews,
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    .return_format = "structured"
+  )
+}
 }
 }
 \seealso{

@@ -95,36 +95,43 @@
 #' shout <- module_fn("text -> reply", function(text) toupper(text))
 #' run(shout, text = "hello")
 #'
-#' \dontrun{
-#' llm <- ellmer::chat_openai(model = "gpt-6-luna")
-#' classify <- module(
-#'   signature("text -> sentiment: enum('positive', 'negative', 'neutral')")
-#' )
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   llm <- ellmer::chat_openai(model = "gpt-6-luna")
+#'   classify <- module(
+#'     signature("text -> sentiment: enum('positive', 'negative', 'neutral')")
+#'   )
 #'
-#' # One input returns a named list
-#' result <- run(classify, text = "I love this!", .llm = llm)
-#' result$sentiment
+#'   # One input returns a named list
+#'   result <- run(classify, text = "I love this!", .llm = llm)
+#'   result$sentiment
 #'
-#' # A vector runs a batch: one result per element
-#' run(classify, text = c("I love this!", "This is bad"), .llm = llm)
+#'   # A vector runs a batch: one result per element
+#'   run(classify, text = c("I love this!", "This is bad"), .llm = llm)
 #'
-#' # Structured results carry the Chat and call metadata
-#' res <- run(classify, text = "Great!", .llm = llm, .return_format = "structured")
-#' res$metadata$cost
+#'   # Structured results carry the Chat and call metadata
+#'   res <- run(
+#'     classify,
+#'     text = "Great!",
+#'     .llm = llm,
+#'     .return_format = "structured"
+#'   )
+#'   res$metadata$cost
 #'
-#' # Explicit ReAct history is returned for a later scalar continuation
-#' agent <- react("question -> answer")
-#' first <- run(
-#'   agent,
-#'   question = "What is 2 + 2?",
-#'   .llm = llm,
-#'   .history = conversation_history(),
-#'   .return_format = "structured"
-#' )
-#' next_history <- get_history(first)
+#'   # Explicit ReAct history is returned for a later scalar continuation
+#'   agent <- react("question -> answer")
+#'   first <- run(
+#'     agent,
+#'     question = "What is 2 + 2?",
+#'     .llm = llm,
+#'     .history = conversation_history(),
+#'     .return_format = "structured"
+#'   )
+#'   next_history <- get_history(first)
 #'
-#' # Skip the response cache for one call
-#' run(classify, text = "Great!", .llm = llm, .cache = FALSE)
+#'   # Skip the response cache for one call
+#'   run(classify, text = "Great!", .llm = llm, .cache = FALSE)
+#' }
 #' }
 run <- function(module, ..., .history = NULL) {
   if (!is.null(.history)) {
@@ -2152,14 +2159,16 @@ get_default_llm <- function(module) {
 #' results
 #' results$result[[1]]$reply
 #'
-#' \dontrun{
-#' classify <- module(signature("text -> sentiment"))
-#' run_dataset(
-#'   classify,
-#'   reviews,
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-#'   .return_format = "structured"
-#' )
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   classify <- module(signature("text -> sentiment"))
+#'   run_dataset(
+#'     classify,
+#'     reviews,
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+#'     .return_format = "structured"
+#'   )
+#' }
 #' }
 run_dataset <- function(module, ..., .history = NULL) {
   reject_explicit_history_entrypoint(.history, "run_dataset()")

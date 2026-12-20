@@ -246,20 +246,22 @@ apply_best_config <- function(
 #' log$add_trial(complete_trial(create_trial("demo"), result))
 #' top_trials(log, k = 1L)
 #'
-#' \dontrun{
-#' classifier <- module(signature("text -> sentiment"))
-#' devset <- data.frame(
-#'   text = c("Great!", "Terrible."),
-#'   sentiment = c("positive", "negative")
-#' )
-#' optimize_grid(
-#'   classifier,
-#'   data = devset,
-#'   metric = metric_exact_match(field = "sentiment"),
-#'   grid = data.frame(reasoning_effort = c("none", "low", "medium")),
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
-#' top_trials(classifier, k = 2L)
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   classifier <- module(signature("text -> sentiment"))
+#'   devset <- data.frame(
+#'     text = c("Great!", "Terrible."),
+#'     sentiment = c("positive", "negative")
+#'   )
+#'   optimize_grid(
+#'     classifier,
+#'     data = devset,
+#'     metric = metric_exact_match(field = "sentiment"),
+#'     grid = data.frame(reasoning_effort = c("none", "low", "medium")),
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'   top_trials(classifier, k = 2L)
+#' }
 #' }
 top_trials <- function(x, k = 5L, objective = c("maximize", "minimize")) {
   UseMethod("top_trials")
@@ -553,16 +555,18 @@ export_module_code <- function(
 #' compiled <- compile(classifier, LabeledFewShot(k = 2L), trainset)
 #' optimization_summary(compiled)$best_params
 #'
-#' \dontrun{
-#' # After a search with several trials, printing gives an overview
-#' optimize_grid(
-#'   classifier,
-#'   data = trainset,
-#'   metric = metric_exact_match(field = "sentiment"),
-#'   grid = data.frame(reasoning_effort = c("none", "low")),
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
-#' optimization_summary(classifier)
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   # After a search with several trials, printing gives an overview
+#'   optimize_grid(
+#'     classifier,
+#'     data = trainset,
+#'     metric = metric_exact_match(field = "sentiment"),
+#'     grid = data.frame(reasoning_effort = c("none", "low")),
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'   optimization_summary(classifier)
+#' }
 #' }
 optimization_summary <- function(module) {
   if (!inherits(module, "Module")) {

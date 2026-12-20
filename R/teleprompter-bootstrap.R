@@ -98,21 +98,23 @@
 #' )
 #' tp
 #'
-#' \dontrun{
-#' qa <- module(signature("question -> answer"))
-#' trainset <- data.frame(
-#'   question = c(
-#'     "Capital of France?", "Capital of Japan?", "Capital of Peru?"
-#'   ),
-#'   answer = c("Paris", "Tokyo", "Lima")
-#' )
-#' compiled <- compile(
-#'   qa,
-#'   tp,
-#'   trainset,
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
-#' best_demos(compiled, as_tibble = TRUE)
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   qa <- module(signature("question -> answer"))
+#'   trainset <- data.frame(
+#'     question = c(
+#'       "Capital of France?", "Capital of Japan?", "Capital of Peru?"
+#'     ),
+#'     answer = c("Paris", "Tokyo", "Lima")
+#'   )
+#'   compiled <- compile(
+#'     qa,
+#'     tp,
+#'     trainset,
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'   best_demos(compiled, as_tibble = TRUE)
+#' }
 #' }
 BootstrapFewShot <- S7::new_class(
   "BootstrapFewShot",

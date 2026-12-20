@@ -92,36 +92,51 @@ stored on the module; read them with \code{\link[=module_trials]{module_trials()
 \code{\link[=optimization_result]{optimization_result()}}.
 }
 \examples{
-\dontrun{
-classifier <- module(signature("text -> sentiment"))
+# Offline stand-in so the grid search structure can be inspected without an API key
+rule <- module_fn(
+  "text -> sentiment",
+  function(text) if (grepl("love", text, ignore.case = TRUE)) "positive" else "negative"
+)
 devset <- data.frame(
   text = c("I love it!", "Terrible experience", "It's okay"),
   sentiment = c("positive", "negative", "neutral")
 )
-
 optimize_grid(
-  classifier,
+  rule,
   data = devset,
   metric = metric_exact_match(field = "sentiment"),
-  grid = data.frame(reasoning_effort = c("none", "low", "medium")),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  grid = data.frame(temperature = c(0, 0.5))
 )
+module_trials(rule)
 
-# `classifier` now carries the best setting and the trials
-classifier$config$reasoning_effort
-module_trials(classifier)
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  classifier <- module(signature("text -> sentiment"))
 
-# Named lists are crossed into a grid
-optimize_grid(
-  classifier,
-  data = devset,
-  metric = metric_exact_match(field = "sentiment"),
-  parameters = list(
-    reasoning_effort = c("none", "low"),
-    instructions_suffix = c("Answer with one word.", "Be decisive.")
-  ),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
+  optimize_grid(
+    classifier,
+    data = devset,
+    metric = metric_exact_match(field = "sentiment"),
+    grid = data.frame(reasoning_effort = c("none", "low", "medium")),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+
+  # `classifier` now carries the best setting and the trials
+  classifier$config$reasoning_effort
+  module_trials(classifier)
+
+  # Named lists are crossed into a grid
+  optimize_grid(
+    classifier,
+    data = devset,
+    metric = metric_exact_match(field = "sentiment"),
+    parameters = list(
+      reasoning_effort = c("none", "low"),
+      instructions_suffix = c("Answer with one word.", "Be decisive.")
+    ),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
 }
 }
 \seealso{

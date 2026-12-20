@@ -73,9 +73,11 @@ tsk <- as_vitals_task(
 )
 tsk
 
-\dontrun{
-tsk$eval()
-tsk$get_cost()
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  tsk$eval()
+  tsk$get_cost()
+}
 }
 \dontshow{\}) # examplesIf}
 }

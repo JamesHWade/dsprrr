@@ -79,24 +79,26 @@
 #' )
 #' tp
 #'
-#' \dontrun{
-#' qa <- module(signature("question -> answer"))
-#' trainset <- data.frame(
-#'   question = c("Capital of France?", "Capital of Peru?", "Capital of Chad?"),
-#'   answer = c("Paris", "Lima", "N'Djamena")
-#' )
-#' valset <- data.frame(
-#'   question = c("Capital of Japan?", "Capital of Kenya?"),
-#'   answer = c("Tokyo", "Nairobi")
-#' )
-#' compiled <- compile(
-#'   qa,
-#'   tp,
-#'   trainset,
-#'   valset = valset,
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
-#' optimization_result(compiled)$extensions$omni$candidate_programs
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   qa <- module(signature("question -> answer"))
+#'   trainset <- data.frame(
+#'     question = c("Capital of France?", "Capital of Peru?", "Capital of Chad?"),
+#'     answer = c("Paris", "Lima", "N'Djamena")
+#'   )
+#'   valset <- data.frame(
+#'     question = c("Capital of Japan?", "Capital of Kenya?"),
+#'     answer = c("Tokyo", "Nairobi")
+#'   )
+#'   compiled <- compile(
+#'     qa,
+#'     tp,
+#'     trainset,
+#'     valset = valset,
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'   optimization_result(compiled)$extensions$omni$candidate_programs
+#' }
 #' }
 Omni <- S7::new_class(
   "Omni",

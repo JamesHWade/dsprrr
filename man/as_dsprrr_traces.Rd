@@ -39,12 +39,8 @@ samples <- as_vitals_samples(tibble::tibble(
   output_tokens = 6L,
   cost = 0.0001
 ))
-as_dsprrr_traces(samples)
-
-\dontrun{
-traces <- as_dsprrr_traces(tsk$get_samples())
+traces <- as_dsprrr_traces(samples)
 summarize_traces_df(traces)
-}
 }
 \seealso{
 Other integrations:

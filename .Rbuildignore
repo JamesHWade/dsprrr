@@ -5,6 +5,7 @@
 ^cran-comments\.md$
 ^\.github$
 ^\.git$
+^\.roborev$
 ^\.roborev\.toml$
 ^\.dsprrr_cache$
 ^codecov\.yml$
@@ -47,3 +48,4 @@
 ^inst/shiny-demo/r/\.posit$
 ^vignettes/articles$
 ^research$
+^CRAN-SUBMISSION$

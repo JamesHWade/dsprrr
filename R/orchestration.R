@@ -134,12 +134,14 @@ pin_module_config <- function(
 #' restored <- restore_module_config(artifact)
 #' restored$is_compiled()
 #'
-#' \dontrun{
-#' run(
-#'   restored,
-#'   text = "This is great!",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   run(
+#'     restored,
+#'     text = "This is great!",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#' }
 #' }
 restore_module_config <- function(
   config,
@@ -198,23 +200,25 @@ restore_module_config <- function(
 #' pin_trace(board, "shout-traces", shout, include_outputs = TRUE)
 #' pins::pin_read(board, "shout-traces")$summary
 #'
-#' \dontrun{
-#' board <- pins::board_folder("pins")
-#' classifier <- module(signature("text -> sentiment"))
-#' run(
-#'   classifier,
-#'   text = c("Great!", "Terrible."),
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   board <- pins::board_temp()
+#'   classifier <- module(signature("text -> sentiment"))
+#'   run(
+#'     classifier,
+#'     text = c("Great!", "Terrible."),
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
 #'
-#' pin_trace(
-#'   board,
-#'   "sentiment-traces",
-#'   classifier,
-#'   include_prompts = TRUE,
-#'   description = "Production run traces"
-#' )
-#' pins::pin_read(board, "sentiment-traces")$summary
+#'   pin_trace(
+#'     board,
+#'     "sentiment-traces",
+#'     classifier,
+#'     include_prompts = TRUE,
+#'     description = "Production run traces"
+#'   )
+#'   pins::pin_read(board, "sentiment-traces")$summary
+#' }
 #' }
 pin_trace <- function(
   board,
@@ -302,23 +306,47 @@ pin_trace <- function(
 #' @export
 #' @family persistence
 #'
-#' @examples
-#' \dontrun{
-#' board <- pins::board_folder("pins")
-#'
+#' @examplesIf rlang::is_installed("pins")
+#' board <- pins::board_temp()
+#' rule <- module_fn(
+#'   "text -> sentiment",
+#'   function(text) if (grepl("great", text, ignore.case = TRUE)) "positive" else "negative"
+#' )
+#' testset <- data.frame(
+#'   text = c("Great!", "Terrible."),
+#'   sentiment = c("positive", "negative")
+#' )
 #' eval_result <- evaluate(
-#'   classifier,
+#'   rule,
 #'   testset,
-#'   metric = metric_exact_match(field = "sentiment"),
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   metric = metric_exact_match(field = "sentiment")
 #' )
 #' pin_vitals_log(
 #'   board,
-#'   "sentiment-eval",
+#'   "rule-eval",
 #'   eval_result,
-#'   module = classifier,
-#'   description = "Test set evaluation"
+#'   module = rule,
+#'   description = "Offline evaluation"
 #' )
+#' pins::pin_read(board, "rule-eval")$mean_score
+#'
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   classifier <- module(signature("text -> sentiment"))
+#'   eval_result <- evaluate(
+#'     classifier,
+#'     testset,
+#'     metric = metric_exact_match(field = "sentiment"),
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'   pin_vitals_log(
+#'     board,
+#'     "sentiment-eval",
+#'     eval_result,
+#'     module = classifier,
+#'     description = "Test set evaluation"
+#'   )
+#' }
 #' }
 pin_vitals_log <- function(
   board,

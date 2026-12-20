@@ -67,9 +67,11 @@ review()
 # Outside the block and the function, no scoped chat is left
 identical(get_default_chat(create = FALSE), careful)
 
-\dontrun{
-summarize <- module(signature("text -> summary"))
-with_lm(fast, run(summarize, text = "A long article ..."))
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  summarize <- module(signature("text -> summary"))
+  with_lm(fast, run(summarize, text = "A long article ..."))
+}
 }
 }
 \seealso{
