@@ -137,12 +137,14 @@ trainset <- data.frame(
 compiled <- compile(qa, tp, trainset)
 #> Computing embeddings for 4 training examples...
 
-if (FALSE) { # \dontrun{
-run(
-  compiled,
-  question = "Capital of Chile?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-compiled$state$demo_selections
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  run(
+    compiled,
+    question = "Capital of Chile?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  compiled$state$demo_selections
+}
+# }
 ```

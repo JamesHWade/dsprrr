@@ -144,40 +144,48 @@ Other code execution:
 ## Examples
 
 ``` r
-if (FALSE) { # \dontrun{
-result <- rlm(
-  "document, question -> answer",
-  document = "Owner: team-a\nObligation: rotate keys quarterly",
-  question = "What are the main themes?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  .max_iterations = 4L,
-  .max_llm_calls = 0L
-)
+# \donttest{
+if (
+  nzchar(Sys.getenv("OPENAI_API_KEY")) &&
+    rlang::is_installed("mcptools") &&
+    nzchar(Sys.which("mcp-repl"))
+) {
+  result <- rlm(
+    "document, question -> answer",
+    document = "Owner: team-a\nObligation: rotate keys quarterly",
+    question = "What are the main themes?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    .max_iterations = 4L,
+    .max_llm_calls = 0L
+  )
 
-# Native provider thinking is available on structured scalar results
-native_result <- rlm(
-  "document, question -> answer",
-  document = "Owner: team-a\nObligation: rotate keys quarterly",
-  question = "What are the main themes?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  .reasoning_mode = "native",
-  .return_format = "structured"
-)
-get_metadata(native_result)$native_reasoning
+  # Native provider thinking is available on structured scalar results
+  native_result <- rlm(
+    "document, question -> answer",
+    document = "Owner: team-a\nObligation: rotate keys quarterly",
+    question = "What are the main themes?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    .reasoning_mode = "native",
+    .return_format = "structured"
+  )
+  get_metadata(native_result)$native_reasoning
+}
 
-# Rich local R objects need a trusted runner that can stage them
-sessions <- data.frame(
-  release = c("2.3.9", "2.4.0"),
-  converted = c(TRUE, FALSE)
-)
-local_runner <- r_code_runner(persistent = TRUE)
-result <- rlm(
-  "sessions, question -> answer",
-  sessions = sessions,
-  question = "Where did conversion fall?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  .runner = local_runner
-)
-local_runner$shutdown()
-} # }
+if (nzchar(Sys.getenv("OPENAI_API_KEY")) && rlang::is_installed("callr")) {
+  # Rich local R objects need a trusted runner that can stage them
+  sessions <- data.frame(
+    release = c("2.3.9", "2.4.0"),
+    converted = c(TRUE, FALSE)
+  )
+  local_runner <- r_code_runner(persistent = TRUE)
+  result <- rlm(
+    "sessions, question -> answer",
+    sessions = sessions,
+    question = "Where did conversion fall?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    .runner = local_runner
+  )
+  local_runner$shutdown()
+}
+# }
 ```

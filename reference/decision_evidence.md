@@ -46,7 +46,6 @@ Other decisions:
 ## Examples
 
 ``` r
-if (FALSE) { # \dontrun{
 sig <- signature(
   inputs = list(input("ticket", description = "Customer report")),
   output_type = ellmer::type_object(
@@ -54,13 +53,21 @@ sig <- signature(
   )
 )
 triage <- module(sig) |> with_decisions(urgent = decision_bool())
+decision_settings(triage)
+#> # A tibble: 1 × 5
+#>   field  kind  threshold cuts   weights
+#>   <chr>  <chr>     <dbl> <list> <list> 
+#> 1 urgent bool        0.5 <NULL> <NULL> 
 
-result <- run(
-  triage,
-  ticket = "Checkout fails for every customer since 9am.",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  .return_format = "structured"
-)
-decision_evidence(result)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  result <- run(
+    triage,
+    ticket = "Checkout fails for every customer since 9am.",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    .return_format = "structured"
+  )
+  decision_evidence(result)
+}
+# }
 ```

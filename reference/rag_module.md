@@ -141,14 +141,13 @@ rag
 #> Context field: relevant_context
 #> Retriever: <custom function>
 
-if (FALSE) { # \dontrun{
-run(
-  rag,
-  question = "How tall is the Eiffel Tower?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-
-# With a ragnar store, built as shown in ?ragnar_tool
-rag_store <- rag_module("question -> answer", store = store, k = 3L)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  run(
+    rag,
+    question = "How tall is the Eiffel Tower?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
+# }
 ```

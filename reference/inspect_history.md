@@ -82,14 +82,22 @@ inspect_history(n = 5)
 #> No LLM calls recorded yet
 #> # A tibble: 0 × 0
 
-if (FALSE) { # \dontrun{
-qa <- module(signature("question -> answer"))
-run(qa, question = "What is 2 + 2?", .llm = ellmer::chat_openai(model = "gpt-6-luna"))
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question -> answer"))
+  run(
+    qa,
+    question = "What is 2 + 2?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
 
-history <- inspect_history(n = 20)
-sum(history$cost, na.rm = TRUE)
+  history <- inspect_history(n = 20)
+  sum(history$cost, na.rm = TRUE)
 
-# A plain-text transcript for sharing
-inspect_history(n = 20, file = tempfile(fileext = ".txt"))
-} # }
+  # A plain-text transcript for sharing
+  transcript <- tempfile(fileext = ".txt")
+  inspect_history(n = 20, file = transcript)
+  unlink(transcript)
+}
+# }
 ```

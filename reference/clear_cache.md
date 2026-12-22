@@ -52,8 +52,10 @@ cache_stats()
 #> • Hits: 0
 #> • Misses: 0
 
-if (FALSE) { # \dontrun{
-# Delete every cached response, on disk too
+# Clear both memory and disk cache in a temporary cache directory
+cache_dir <- tempfile("dsprrr-cache-")
+old <- configure_cache(disk_path = cache_dir)
 clear_cache()
-} # }
+do.call(configure_cache, old)
+unlink(cache_dir, recursive = TRUE)
 ```

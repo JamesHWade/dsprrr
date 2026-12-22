@@ -100,14 +100,20 @@ run(stats, text = "Four words right here")
 #> [1] 21
 #> 
 
-if (FALSE) { # \dontrun{
-# Take `.llm` to call a model yourself
-translate <- module_fn(
-  "text -> translation",
-  function(text, .llm) {
-    .llm$chat(paste("Translate to French:", text), echo = "none")
-  }
-)
-run(translate, text = "Good morning", .llm = ellmer::chat_openai(model = "gpt-6-luna"))
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  # Take `.llm` to call a model yourself
+  translate <- module_fn(
+    "text -> translation",
+    function(text, .llm) {
+      .llm$chat(paste("Translate to French:", text), echo = "none")
+    }
+  )
+  run(
+    translate,
+    text = "Good morning",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
+# }
 ```

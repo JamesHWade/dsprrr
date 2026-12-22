@@ -149,19 +149,21 @@ tp@variants
 #> 1    terse                                             Answer with one word.
 #> 2 explicit Label the sentiment of the text as positive, negative or neutral.
 
-if (FALSE) { # \dontrun{
-classifier <- module(signature("text -> sentiment"))
-trainset <- data.frame(
-  text = c("I love it!", "Terrible experience", "It's okay", "Works well"),
-  sentiment = c("positive", "negative", "neutral", "positive")
-)
-set.seed(1)
-optimized <- compile(
-  classifier,
-  tp,
-  trainset,
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-top_trials(optimized)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  classifier <- module(signature("text -> sentiment"))
+  trainset <- data.frame(
+    text = c("I love it!", "Terrible experience", "It's okay", "Works well"),
+    sentiment = c("positive", "negative", "neutral", "positive")
+  )
+  set.seed(1)
+  optimized <- compile(
+    classifier,
+    tp,
+    trainset,
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  top_trials(optimized)
+}
+# }
 ```

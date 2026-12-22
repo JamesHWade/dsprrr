@@ -79,21 +79,25 @@ Other integrations:
 ## Examples
 
 ``` r
-if (FALSE) { # \dontrun{
-# Create tool directly from documents
-docs <- c(
-  "R is a programming language for statistical computing.",
-  "Python is a general-purpose programming language.",
-  "Julia is designed for high-performance numerical computing."
-)
+if (FALSE) { # rlang::is_installed("ragnar")
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  # Create tool directly from documents
+  docs <- c(
+    "R is a programming language for statistical computing.",
+    "Python is a general-purpose programming language.",
+    "Julia is designed for high-performance numerical computing."
+  )
 
-search_tool <- create_search_tool(
-  documents = docs,
-  embedding_fn = \(x) ragnar::embed_openai(x, model = "text-embedding-3-small"),
-  k = 2
-)
+  search_tool <- create_search_tool(
+    documents = docs,
+    embedding_fn = function(x) ragnar::embed_openai(x, model = "text-embedding-3-small"),
+    k = 2
+  )
 
-# Use the tool
-search_tool("What language is best for statistics?")
-} # }
+  # Use the tool
+  search_tool("What language is best for statistics?")
+}
+# }
+}
 ```

@@ -71,15 +71,14 @@ Other configuration:
 ## Examples
 
 ``` r
-if (FALSE) { # \dontrun{
-# Configure with auto-detection (uses env vars)
-dsp_configure()
+# Save the current default chat so we can restore it afterward
+previous <- get_default_chat(create = FALSE)
 
-# Configure with specific provider and model
+# Configure with a specific provider and model (no API call is made yet)
 dsp_configure(provider = "openai", model = "gpt-6-luna")
-
-# Configure with temperature
-dsp_configure(provider = "anthropic", temperature = 0.7)
+#> ✔ Configured dsprrr with openai (gpt-6-luna)
+get_default_chat(create = FALSE)
+#> <Chat OpenAI/gpt-6-luna turns=0 input=0 output=0 cost=$0.00>
 
 # gpt-6-luna takes a temperature only with reasoning turned off
 dsp_configure(
@@ -88,8 +87,17 @@ dsp_configure(
   temperature = 0,
   params = ellmer::params(reasoning_effort = "none")
 )
+#> ✔ Configured dsprrr with openai (gpt-6-luna)
 
-# Now run() uses this configuration
-run(module(signature("question -> answer")), question = "What is 2+2?")
-} # }
+# Restore previous default chat
+set_default_chat(previous)
+
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  previous <- get_default_chat(create = FALSE)
+  dsp_configure(provider = "openai", model = "gpt-6-luna")
+  run(module(signature("question -> answer")), question = "What is 2+2?")
+  set_default_chat(previous)
+}
+# }
 ```

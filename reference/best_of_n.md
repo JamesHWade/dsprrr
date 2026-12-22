@@ -132,13 +132,15 @@ best$get_attempts()
 #> 2     1       2 <named list [1]>     0
 #> 3     1       3 <named list [1]>     1
 
-if (FALSE) { # \dontrun{
-qa <- module(signature("question -> answer"))
-concise <- best_of_n(qa, N = 3L, reward_fn = one_word)
-run(
-  concise,
-  question = "What is the capital of France?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question -> answer"))
+  concise <- best_of_n(qa, N = 3L, reward_fn = one_word)
+  run(
+    concise,
+    question = "What is the capital of France?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
+# }
 ```

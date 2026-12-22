@@ -198,13 +198,20 @@ optimizer_control()
 # Stop after 50 trials or US$2 of known cost, whichever comes first
 ctrl <- optimizer_control(max_trials = 50L, max_cost = 2)
 
-if (FALSE) { # \dontrun{
-compiled <- compile(
-  program,
-  MIPROv2(metric = metric_exact_match(field = "answer")),
-  trainset,
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  control = ctrl
-)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  program <- module(signature("question -> answer"))
+  trainset <- data.frame(
+    question = c("Capital of France?", "Capital of Peru?"),
+    answer = c("Paris", "Lima")
+  )
+  compiled <- compile(
+    program,
+    MIPROv2(metric = metric_exact_match(field = "answer")),
+    trainset,
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    control = ctrl
+  )
+}
+# }
 ```

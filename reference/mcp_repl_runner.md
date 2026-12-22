@@ -141,17 +141,28 @@ Other code execution:
 ## Examples
 
 ``` r
-if (FALSE) { # \dontrun{
-runner <- mcp_repl_runner()
-runner$policy()$sandboxed
-runner$execute("mean(1:10)")$result
-runner$reset()
-runner$shutdown()
-
-# Give each RLM call a fresh sandboxed session
+# Give each RLM call a fresh sandboxed session (created lazily on run())
 analyst <- rlm_module(
   "document, question -> answer",
   interpreter_factory = function() mcp_repl_runner(timeout = 30)
 )
-} # }
+analyst
+#> 
+#> ── RLMModule 
+#> • Signature: document, question -> answer
+#> • Max iterations: 20
+#> • Max LLM calls: 50
+#> • Runner: fresh runner per invocation
+#> • Recursive queries: "outer LM"
+#> • Custom tools: 0
+
+# \donttest{
+if (rlang::is_installed("mcptools") && nzchar(Sys.which("mcp-repl"))) {
+  runner <- mcp_repl_runner()
+  runner$policy()$sandboxed
+  runner$execute("mean(1:10)")$result
+  runner$reset()
+  runner$shutdown()
+}
+# }
 ```

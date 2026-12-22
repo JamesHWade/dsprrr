@@ -66,19 +66,21 @@ top_trials(log, k = 1L)
 #> #   start_time <dttm>, end_time <dttm>, params <list>, trace_context <list>,
 #> #   notes <chr>
 
-if (FALSE) { # \dontrun{
-classifier <- module(signature("text -> sentiment"))
-devset <- data.frame(
-  text = c("Great!", "Terrible."),
-  sentiment = c("positive", "negative")
-)
-optimize_grid(
-  classifier,
-  data = devset,
-  metric = metric_exact_match(field = "sentiment"),
-  grid = data.frame(reasoning_effort = c("none", "low", "medium")),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-top_trials(classifier, k = 2L)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  classifier <- module(signature("text -> sentiment"))
+  devset <- data.frame(
+    text = c("Great!", "Terrible."),
+    sentiment = c("positive", "negative")
+  )
+  optimize_grid(
+    classifier,
+    data = devset,
+    metric = metric_exact_match(field = "sentiment"),
+    grid = data.frame(reasoning_effort = c("none", "low", "medium")),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  top_trials(classifier, k = 2L)
+}
+# }
 ```

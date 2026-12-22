@@ -91,13 +91,20 @@ as_vitals_cost(session_cost())
 #> # ℹ 6 variables: source <chr>, provider <chr>, model <chr>, input <int>,
 #> #   output <int>, price <chr>
 
-if (FALSE) { # \dontrun{
-result <- evaluate(
-  classifier,
-  testset,
-  metric = metric_exact_match(field = "sentiment"),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-as_vitals_cost(result)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  classifier <- module(signature("text -> sentiment"))
+  testset <- data.frame(
+    text = c("Great!", "Terrible."),
+    sentiment = c("positive", "negative")
+  )
+  result <- evaluate(
+    classifier,
+    testset,
+    metric = metric_exact_match(field = "sentiment"),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  as_vitals_cost(result)
+}
+# }
 ```

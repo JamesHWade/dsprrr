@@ -112,17 +112,19 @@ compiled$demo_table
 #> 1 Works great    positive
 #> 2 Broke in a day negative
 
-if (FALSE) { # \dontrun{
-# BootstrapFewShot runs the program and keeps demos that pass the metric
-bootstrapped <- classifier |>
-  compile(
-    BootstrapFewShot(
-      metric = metric_exact_match(field = "sentiment"),
-      max_bootstrapped_demos = 2L,
-      max_labeled_demos = 0L
-    ),
-    trainset,
-    .llm = ellmer::chat_openai(model = "gpt-6-luna")
-  )
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  # BootstrapFewShot runs the program and keeps demos that pass the metric
+  bootstrapped <- classifier |>
+    compile(
+      BootstrapFewShot(
+        metric = metric_exact_match(field = "sentiment"),
+        max_bootstrapped_demos = 2L,
+        max_labeled_demos = 0L
+      ),
+      trainset,
+      .llm = ellmer::chat_openai(model = "gpt-6-luna")
+    )
+}
+# }
 ```

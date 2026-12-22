@@ -71,16 +71,22 @@ samples <- as_vitals_samples(tibble::tibble(
   output_tokens = 6L,
   cost = 0.0001
 ))
-as_dsprrr_traces(samples)
-#> # A tibble: 1 × 10
-#>   timestamp           latency_ms input_tokens output_tokens total_tokens   cost
-#>   <dttm>                   <dbl>        <int>         <int>        <int>  <dbl>
-#> 1 2026-12-18 19:26:12         NA           52             6           58 0.0001
-#> # ℹ 4 more variables: model <chr>, prompt_length <int>, prompt <chr>,
-#> #   output <list>
-
-if (FALSE) { # \dontrun{
-traces <- as_dsprrr_traces(tsk$get_samples())
+traces <- as_dsprrr_traces(samples)
 summarize_traces_df(traces)
-} # }
+#> 
+#> ── Module Trace Summary ──
+#> 
+#> ── Usage Metrics 
+#> • 1 request
+#> • 58 total tokens
+#> • Input/Output ratio: 0.12
+#> • Total cost: $1e-04
+#> 
+#> ── Performance 
+#> • Average measured row latency: unknown
+#> • Total row latency: unknown
+#> • Tokens/request: 58
+#> 
+#> ── Models Used 
+#> gpt-6-luna: 1 request
 ```

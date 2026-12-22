@@ -174,19 +174,23 @@ number <- metric_detect_pattern("([0-9]+)")
 number("The total is 42", data.frame(target = "42"))
 #> [1] 1
 
-if (FALSE) { # \dontrun{
+# \donttest{
 # Model-graded metrics call scorer_chat once per example
-graded <- metric_model_graded_qa(
-  scorer_chat = ellmer::chat_openai(model = "gpt-6-luna")
-)
-graded(
-  "Paris",
-  data.frame(input = "What is the capital of France?", target = "Paris")
-)
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  graded <- metric_model_graded_qa(
+    scorer_chat = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  graded(
+    "Paris",
+    data.frame(input = "What is the capital of France?", target = "Paris")
+  )
+}
 
-fact <- metric_model_graded_fact(
-  scorer_chat = ellmer::chat_anthropic(model = "claude-sonnet-4-5"),
-  partial_credit = TRUE
-)
-} # }
+if (nzchar(Sys.getenv("ANTHROPIC_API_KEY"))) {
+  fact <- metric_model_graded_fact(
+    scorer_chat = ellmer::chat_anthropic(model = "claude-sonnet-4-5"),
+    partial_credit = TRUE
+  )
+}
+# }
 ```

@@ -36,10 +36,20 @@ Other inspection:
 ## Examples
 
 ``` r
-if (FALSE) { # \dontrun{
-qa <- module(signature("question -> answer"))
-run(qa, question = "What is 2 + 2?", .llm = ellmer::chat_openai(model = "gpt-6-luna"))
+# Returns NULL until a module has called a model
 get_last_prompt()
-get_last_prompt()$prompt
-} # }
+#> No LLM calls recorded yet
+
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question -> answer"))
+  run(
+    qa,
+    question = "What is 2 + 2?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  get_last_prompt()
+  get_last_prompt()$prompt
+}
+# }
 ```

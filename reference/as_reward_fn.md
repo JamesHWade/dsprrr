@@ -79,17 +79,19 @@ reward(list(answer = "paris"), list(question = "Capital?", expected = "Paris"))
 reward(list(answer = "Lyon"), list(question = "Capital?", expected = "Paris"))
 #> [1] 0
 
-if (FALSE) { # \dontrun{
-qa <- module(
-  signature("question -> answer"),
-  template = "Question: {question}\nReply with a single word."
-)
-checked <- best_of_n(qa, N = 3L, reward_fn = reward)
-run(
-  checked,
-  question = "What is the capital of France?",
-  expected = "Paris",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(
+    signature("question -> answer"),
+    template = "Question: {question}\nReply with a single word."
+  )
+  checked <- best_of_n(qa, N = 3L, reward_fn = reward)
+  run(
+    checked,
+    question = "What is the capital of France?",
+    expected = "Paris",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
+# }
 ```

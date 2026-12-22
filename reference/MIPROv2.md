@@ -214,22 +214,24 @@ tp
 #> num_threads: 1
 #> metric: <function>
 
-if (FALSE) { # \dontrun{
-qa <- module(signature("question -> answer"))
-# Use a few dozen rows in practice
-trainset <- data.frame(
-  question = c(
-    "Capital of France?", "Capital of Peru?", "Capital of Chad?",
-    "Capital of Cuba?", "Capital of Laos?", "Capital of Oman?"
-  ),
-  answer = c("Paris", "Lima", "N'Djamena", "Havana", "Vientiane", "Muscat")
-)
-compiled <- compile(
-  qa,
-  tp,
-  trainset,
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-optimization_result(compiled)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question -> answer"))
+  # Use a few dozen rows in practice
+  trainset <- data.frame(
+    question = c(
+      "Capital of France?", "Capital of Peru?", "Capital of Chad?",
+      "Capital of Cuba?", "Capital of Laos?", "Capital of Oman?"
+    ),
+    answer = c("Paris", "Lima", "N'Djamena", "Havana", "Vientiane", "Muscat")
+  )
+  compiled <- compile(
+    qa,
+    tp,
+    trainset,
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  optimization_result(compiled)
+}
+# }
 ```

@@ -162,26 +162,33 @@ research
 #> Patience: 6
 #> OS sandbox required: TRUE
 
-if (FALSE) { # \dontrun{
-program <- module(signature("question -> answer"))
-trainset <- data.frame(
-  question = c("Capital of France?", "Capital of Peru?"),
-  answer = c("Paris", "Lima")
-)
-valset <- data.frame(question = "Capital of Japan?", answer = "Tokyo")
-compiled <- compile(
-  program,
-  research,
-  trainset,
-  valset = valset,
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  .agent_llm = ellmer::chat_anthropic(model = "claude-sonnet-4-5"),
-  runner = mcp_repl_runner(),
-  control = optimizer_control(
-    max_trials = 13L,
-    max_cost = 5,
-    checkpoint_path = file.path(tempdir(), "autoresearch.rds")
+# \donttest{
+if (
+  nzchar(Sys.getenv("OPENAI_API_KEY")) &&
+    nzchar(Sys.getenv("ANTHROPIC_API_KEY")) &&
+    rlang::is_installed("mcptools") &&
+    nzchar(Sys.which("mcp-repl"))
+) {
+  program <- module(signature("question -> answer"))
+  trainset <- data.frame(
+    question = c("Capital of France?", "Capital of Peru?"),
+    answer = c("Paris", "Lima")
   )
-)
-} # }
+  valset <- data.frame(question = "Capital of Japan?", answer = "Tokyo")
+  compiled <- compile(
+    program,
+    research,
+    trainset,
+    valset = valset,
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    .agent_llm = ellmer::chat_anthropic(model = "claude-sonnet-4-5"),
+    runner = mcp_repl_runner(),
+    control = optimizer_control(
+      max_trials = 13L,
+      max_cost = 5,
+      checkpoint_path = file.path(tempdir(), "autoresearch.rds")
+    )
+  )
+}
+# }
 ```

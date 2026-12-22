@@ -110,14 +110,16 @@ control
 #>   Maximum errors: 1
 #>   Cancel active work: TRUE
 
-if (FALSE) { # \dontrun{
-classify <- module(signature("text -> sentiment"))
-reviews <- data.frame(text = c("Great!", "Broken on arrival", "Fine"))
-run_dataset(
-  classify,
-  reviews,
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  .concurrency = concurrency_control(max_active = 3L)
-)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  classify <- module(signature("text -> sentiment"))
+  reviews <- data.frame(text = c("Great!", "Broken on arrival", "Fine"))
+  run_dataset(
+    classify,
+    reviews,
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    .concurrency = concurrency_control(max_active = 3L)
+  )
+}
+# }
 ```

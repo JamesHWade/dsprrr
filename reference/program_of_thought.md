@@ -144,11 +144,13 @@ pot
 #> • Extract answer: TRUE
 #> • Runner: callr (caller-owned)
 
-if (FALSE) { # \dontrun{
-run(
-  pot,
-  question = "What is the sum of the primes below 100?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  run(
+    pot,
+    question = "What is the sum of the primes below 100?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
+# }
 ```

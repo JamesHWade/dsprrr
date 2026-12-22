@@ -72,17 +72,36 @@ Other execution:
 ## Examples
 
 ``` r
-if (FALSE) { # \dontrun{
 storyteller <- module(signature("topic -> story"))
-chunks <- stream_async(
-  storyteller,
-  topic = "a lighthouse keeper",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
+storyteller
+#> 
+#> ── PredictModule ──
+#> 
+#> ── Signature 
+#> 
+#> ── Signature ──
+#> 
+#> ── Inputs 
+#> • topic: "string" - Input: topic
+#> 
+#> ── Output 
+#> Type: "object(story: string)"
+#> 
+#> ── Instructions 
+#> Given the fields `topic`, produce the fields `story`.
 
-print_chunks <- coro::async(function(generator) {
-  for (chunk in coro::await_each(generator)) cat(chunk)
-})
-print_chunks(chunks)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY")) && rlang::is_installed("coro")) {
+  chunks <- stream_async(
+    storyteller,
+    topic = "a lighthouse keeper",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+
+  print_chunks <- coro::async(function(generator) {
+    for (chunk in coro::await_each(generator)) cat(chunk)
+  })
+  print_chunks(chunks)
+}
+# }
 ```

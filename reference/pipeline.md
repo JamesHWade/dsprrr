@@ -127,14 +127,16 @@ run(summarize %>>% shout, text = "Matching names connect on their own.")
 #> [1] "MATCHING NAMES CONNECT ON THEI"
 #> 
 
-if (FALSE) { # \dontrun{
-outline <- module(signature("topic -> outline"))
-draft <- chain_of_thought("outline -> article")
-writer <- outline %>>% draft
-run(
-  writer,
-  topic = "Testing R code that calls language models",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  outline <- module(signature("topic -> outline"))
+  draft <- chain_of_thought("outline -> article")
+  writer <- outline %>>% draft
+  run(
+    writer,
+    topic = "Testing R code that calls language models",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
+# }
 ```

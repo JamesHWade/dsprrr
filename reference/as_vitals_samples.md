@@ -79,10 +79,17 @@ as_vitals_samples(traces)
 #> 1 trace_0001 question: What is 2+2?     <named list> <named list>    gpt-…     1
 #> 2 trace_0002 question: Capital of Fran… <named list> <named list>    gpt-…     1
 
-if (FALSE) { # \dontrun{
-samples <- as_vitals_samples(
-  export_traces(classifier, include_prompts = TRUE, include_outputs = TRUE)
+# Convert exported traces from a module run
+shout <- module_fn("text -> reply", function(text) toupper(text))
+run(shout, text = "hello")
+#> $reply
+#> [1] "HELLO"
+#> 
+as_vitals_samples(
+  export_traces(shout, include_prompts = TRUE, include_outputs = TRUE)
 )
-vitals::vitals_bind(dsprrr = samples)
-} # }
+#> # A tibble: 1 × 6
+#>   id         input result           solver_metadata  model epoch
+#>   <chr>      <chr> <list>           <list>           <chr> <int>
+#> 1 trace_0001 NA    <named list [1]> <named list [6]> NA        1
 ```

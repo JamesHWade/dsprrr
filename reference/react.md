@@ -141,11 +141,19 @@ agent
 #> • lookup_population
 #> Max iterations: 5
 
-if (FALSE) { # \dontrun{
-llm <- ellmer::chat_openai(model = "gpt-6-luna")
-run(agent, question = "How many more people live in Paris than in Lyon?", .llm = llm)
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  llm <- ellmer::chat_openai(model = "gpt-6-luna")
+  run(
+    agent,
+    question = "How many more people live in Paris than in Lyon?",
+    .llm = llm
+  )
 
-questions <- data.frame(question = c("Population of Paris?", "Population of Lyon?"))
-run_dataset(agent, questions, .llm = llm)
-} # }
+  questions <- data.frame(
+    question = c("Population of Paris?", "Population of Lyon?")
+  )
+  run_dataset(agent, questions, .llm = llm)
+}
+# }
 ```

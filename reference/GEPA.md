@@ -262,45 +262,47 @@ tp
 #> selection: pareto
 #> seed: 42
 
-if (FALSE) { # \dontrun{
-# Feedback tells the reflection step why an answer was wrong. The metric
-# receives the run result and the whole data row.
-feedback_metric <- metric_with_feedback(
-  function(prediction, expected) {
-    if (identical(prediction$answer, expected$answer)) {
-      list(score = 1, feedback = "Correct.")
-    } else {
-      list(
-        score = 0,
-        feedback = paste0(
-          "Expected '", expected$answer,
-          "' but got '", prediction$answer, "'."
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  # Feedback tells the reflection step why an answer was wrong. The metric
+  # receives the run result and the whole data row.
+  feedback_metric <- metric_with_feedback(
+    function(prediction, expected) {
+      if (identical(prediction$answer, expected$answer)) {
+        list(score = 1, feedback = "Correct.")
+      } else {
+        list(
+          score = 0,
+          feedback = paste0(
+            "Expected '", expected$answer,
+            "' but got '", prediction$answer, "'."
+          )
         )
-      )
-    }
-  },
-  field = "answer"
-)
-tp <- GEPA(
-  metric = feedback_metric,
-  population_size = 6L,
-  generations = 2L,
-  seed = 42L
-)
+      }
+    },
+    field = "answer"
+  )
+  tp <- GEPA(
+    metric = feedback_metric,
+    population_size = 6L,
+    generations = 2L,
+    seed = 42L
+  )
 
-qa <- module(signature("question -> answer"))
-trainset <- data.frame(
-  question = c("What is 2 + 2?", "What is the capital of France?"),
-  answer = c("4", "Paris")
-)
-# `.llm` runs the program; `.reflection_llm` writes the reflections.
-optimized <- compile(
-  qa,
-  tp,
-  trainset,
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  .reflection_llm = ellmer::chat_openai(model = "gpt-6-astra")
-)
-optimization_result(optimized)
-} # }
+  qa <- module(signature("question -> answer"))
+  trainset <- data.frame(
+    question = c("What is 2 + 2?", "What is the capital of France?"),
+    answer = c("4", "Paris")
+  )
+  # `.llm` runs the program; `.reflection_llm` writes the reflections.
+  optimized <- compile(
+    qa,
+    tp,
+    trainset,
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    .reflection_llm = ellmer::chat_openai(model = "gpt-6-astra")
+  )
+  optimization_result(optimized)
+}
+# }
 ```

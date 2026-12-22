@@ -144,11 +144,13 @@ classifier
 #> ── Demos 
 #> 1 demonstration loaded
 
-if (FALSE) { # \dontrun{
-run(
-  classifier,
-  text = "Great package!",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  run(
+    classifier,
+    text = "Great package!",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
+# }
 ```

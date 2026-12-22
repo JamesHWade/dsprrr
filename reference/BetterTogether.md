@@ -142,29 +142,31 @@ tp
 #> Validation split: 0.1
 #> Optimizers: p and g
 
-if (FALSE) { # \dontrun{
-qa <- module(signature("question -> answer"))
-trainset <- data.frame(
-  question = c("Capital of France?", "Capital of Peru?", "Capital of Chad?"),
-  answer = c("Paris", "Lima", "N'Djamena")
-)
-valset <- data.frame(
-  question = c("Capital of Japan?", "Capital of Kenya?"),
-  answer = c("Tokyo", "Nairobi")
-)
-llm <- ellmer::chat_openai(model = "gpt-6-luna")
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question -> answer"))
+  trainset <- data.frame(
+    question = c("Capital of France?", "Capital of Peru?", "Capital of Chad?"),
+    answer = c("Paris", "Lima", "N'Djamena")
+  )
+  valset <- data.frame(
+    question = c("Capital of Japan?", "Capital of Kenya?"),
+    answer = c("Tokyo", "Nairobi")
+  )
+  llm <- ellmer::chat_openai(model = "gpt-6-luna")
 
-compiled <- compile(qa, tp, trainset, valset = valset, .llm = llm)
-optimization_result(compiled)$extensions$better_together$candidate_programs
+  compiled <- compile(qa, tp, trainset, valset = valset, .llm = llm)
+  optimization_result(compiled)$extensions$better_together$candidate_programs
 
-# Try another strategy without building a new optimizer
-compiled_g <- compile(
-  qa,
-  tp,
-  trainset,
-  valset = valset,
-  .llm = llm,
-  strategy = "g"
-)
-} # }
+  # Try another strategy without building a new optimizer
+  compiled_g <- compile(
+    qa,
+    tp,
+    trainset,
+    valset = valset,
+    .llm = llm,
+    strategy = "g"
+  )
+}
+# }
 ```

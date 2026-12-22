@@ -397,7 +397,8 @@ code_blocks <- function(md) {
 run_block <- function(code) {
   callr::r(
     function(code) {
-      setwd(tempdir())
+      oldwd <- setwd(tempdir())
+      on.exit(setwd(oldwd), add = TRUE)
       tryCatch(
         {
           eval(parse(text = code), envir = new.env())

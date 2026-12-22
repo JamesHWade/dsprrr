@@ -29,7 +29,7 @@ appending a fixed instruction suffix when no reflection chat is available."><met
 
     <a class="navbar-brand me-2" href="../index.html">dsprrr</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.1.0.9000</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.1.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -373,47 +373,49 @@ reflection.</p>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">selection</span>: pareto</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">seed</span>: 42</span>
 <span class="r-in"><span></span></span>
-<span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
-<span class="r-in"><span><span class="co"># Feedback tells the reflection step why an answer was wrong. The metric</span></span></span>
-<span class="r-in"><span><span class="co"># receives the run result and the whole data row.</span></span></span>
-<span class="r-in"><span><span class="va">feedback_metric</span> <span class="op">&lt;-</span> <span class="fu"><a href="metric_with_feedback.html">metric_with_feedback</a></span><span class="op">(</span></span></span>
-<span class="r-in"><span>  <span class="kw">function</span><span class="op">(</span><span class="va">prediction</span>, <span class="va">expected</span><span class="op">)</span> <span class="op">{</span></span></span>
-<span class="r-in"><span>    <span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="va">prediction</span><span class="op">$</span><span class="va">answer</span>, <span class="va">expected</span><span class="op">$</span><span class="va">answer</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span></span>
-<span class="r-in"><span>      <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>score <span class="op">=</span> <span class="fl">1</span>, feedback <span class="op">=</span> <span class="st">"Correct."</span><span class="op">)</span></span></span>
-<span class="r-in"><span>    <span class="op">}</span> <span class="kw">else</span> <span class="op">{</span></span></span>
-<span class="r-in"><span>      <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span></span>
-<span class="r-in"><span>        score <span class="op">=</span> <span class="fl">0</span>,</span></span>
-<span class="r-in"><span>        feedback <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste0</a></span><span class="op">(</span></span></span>
-<span class="r-in"><span>          <span class="st">"Expected '"</span>, <span class="va">expected</span><span class="op">$</span><span class="va">answer</span>,</span></span>
-<span class="r-in"><span>          <span class="st">"' but got '"</span>, <span class="va">prediction</span><span class="op">$</span><span class="va">answer</span>, <span class="st">"'."</span></span></span>
+<span class="r-in"><span><span class="co"># \donttest{</span></span></span>
+<span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/nchar.html" class="external-link">nzchar</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/Sys.getenv.html" class="external-link">Sys.getenv</a></span><span class="op">(</span><span class="st">"OPENAI_API_KEY"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span></span>
+<span class="r-in"><span>  <span class="co"># Feedback tells the reflection step why an answer was wrong. The metric</span></span></span>
+<span class="r-in"><span>  <span class="co"># receives the run result and the whole data row.</span></span></span>
+<span class="r-in"><span>  <span class="va">feedback_metric</span> <span class="op">&lt;-</span> <span class="fu"><a href="metric_with_feedback.html">metric_with_feedback</a></span><span class="op">(</span></span></span>
+<span class="r-in"><span>    <span class="kw">function</span><span class="op">(</span><span class="va">prediction</span>, <span class="va">expected</span><span class="op">)</span> <span class="op">{</span></span></span>
+<span class="r-in"><span>      <span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="va">prediction</span><span class="op">$</span><span class="va">answer</span>, <span class="va">expected</span><span class="op">$</span><span class="va">answer</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span></span>
+<span class="r-in"><span>        <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>score <span class="op">=</span> <span class="fl">1</span>, feedback <span class="op">=</span> <span class="st">"Correct."</span><span class="op">)</span></span></span>
+<span class="r-in"><span>      <span class="op">}</span> <span class="kw">else</span> <span class="op">{</span></span></span>
+<span class="r-in"><span>        <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span></span>
+<span class="r-in"><span>          score <span class="op">=</span> <span class="fl">0</span>,</span></span>
+<span class="r-in"><span>          feedback <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste0</a></span><span class="op">(</span></span></span>
+<span class="r-in"><span>            <span class="st">"Expected '"</span>, <span class="va">expected</span><span class="op">$</span><span class="va">answer</span>,</span></span>
+<span class="r-in"><span>            <span class="st">"' but got '"</span>, <span class="va">prediction</span><span class="op">$</span><span class="va">answer</span>, <span class="st">"'."</span></span></span>
+<span class="r-in"><span>          <span class="op">)</span></span></span>
 <span class="r-in"><span>        <span class="op">)</span></span></span>
-<span class="r-in"><span>      <span class="op">)</span></span></span>
-<span class="r-in"><span>    <span class="op">}</span></span></span>
-<span class="r-in"><span>  <span class="op">}</span>,</span></span>
-<span class="r-in"><span>  field <span class="op">=</span> <span class="st">"answer"</span></span></span>
-<span class="r-in"><span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="va">tp</span> <span class="op">&lt;-</span> <span class="fu">GEPA</span><span class="op">(</span></span></span>
-<span class="r-in"><span>  metric <span class="op">=</span> <span class="va">feedback_metric</span>,</span></span>
-<span class="r-in"><span>  population_size <span class="op">=</span> <span class="fl">6L</span>,</span></span>
-<span class="r-in"><span>  generations <span class="op">=</span> <span class="fl">2L</span>,</span></span>
-<span class="r-in"><span>  seed <span class="op">=</span> <span class="fl">42L</span></span></span>
-<span class="r-in"><span><span class="op">)</span></span></span>
+<span class="r-in"><span>      <span class="op">}</span></span></span>
+<span class="r-in"><span>    <span class="op">}</span>,</span></span>
+<span class="r-in"><span>    field <span class="op">=</span> <span class="st">"answer"</span></span></span>
+<span class="r-in"><span>  <span class="op">)</span></span></span>
+<span class="r-in"><span>  <span class="va">tp</span> <span class="op">&lt;-</span> <span class="fu">GEPA</span><span class="op">(</span></span></span>
+<span class="r-in"><span>    metric <span class="op">=</span> <span class="va">feedback_metric</span>,</span></span>
+<span class="r-in"><span>    population_size <span class="op">=</span> <span class="fl">6L</span>,</span></span>
+<span class="r-in"><span>    generations <span class="op">=</span> <span class="fl">2L</span>,</span></span>
+<span class="r-in"><span>    seed <span class="op">=</span> <span class="fl">42L</span></span></span>
+<span class="r-in"><span>  <span class="op">)</span></span></span>
 <span class="r-in"><span></span></span>
-<span class="r-in"><span><span class="va">qa</span> <span class="op">&lt;-</span> <span class="fu"><a href="module.html">module</a></span><span class="op">(</span><span class="fu"><a href="signature.html">signature</a></span><span class="op">(</span><span class="st">"question -&gt; answer"</span><span class="op">)</span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="va">trainset</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span></span>
-<span class="r-in"><span>  question <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"What is 2 + 2?"</span>, <span class="st">"What is the capital of France?"</span><span class="op">)</span>,</span></span>
-<span class="r-in"><span>  answer <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"4"</span>, <span class="st">"Paris"</span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="co"># `.llm` runs the program; `.reflection_llm` writes the reflections.</span></span></span>
-<span class="r-in"><span><span class="va">optimized</span> <span class="op">&lt;-</span> <span class="fu"><a href="compile.html">compile</a></span><span class="op">(</span></span></span>
-<span class="r-in"><span>  <span class="va">qa</span>,</span></span>
-<span class="r-in"><span>  <span class="va">tp</span>,</span></span>
-<span class="r-in"><span>  <span class="va">trainset</span>,</span></span>
-<span class="r-in"><span>  .llm <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_openai.html" class="external-link">chat_openai</a></span><span class="op">(</span>model <span class="op">=</span> <span class="st">"gpt-6-luna"</span><span class="op">)</span>,</span></span>
-<span class="r-in"><span>  .reflection_llm <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_openai.html" class="external-link">chat_openai</a></span><span class="op">(</span>model <span class="op">=</span> <span class="st">"gpt-6-astra"</span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="fu"><a href="optimization_result.html">optimization_result</a></span><span class="op">(</span><span class="va">optimized</span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
+<span class="r-in"><span>  <span class="va">qa</span> <span class="op">&lt;-</span> <span class="fu"><a href="module.html">module</a></span><span class="op">(</span><span class="fu"><a href="signature.html">signature</a></span><span class="op">(</span><span class="st">"question -&gt; answer"</span><span class="op">)</span><span class="op">)</span></span></span>
+<span class="r-in"><span>  <span class="va">trainset</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span></span>
+<span class="r-in"><span>    question <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"What is 2 + 2?"</span>, <span class="st">"What is the capital of France?"</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>    answer <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"4"</span>, <span class="st">"Paris"</span><span class="op">)</span></span></span>
+<span class="r-in"><span>  <span class="op">)</span></span></span>
+<span class="r-in"><span>  <span class="co"># `.llm` runs the program; `.reflection_llm` writes the reflections.</span></span></span>
+<span class="r-in"><span>  <span class="va">optimized</span> <span class="op">&lt;-</span> <span class="fu"><a href="compile.html">compile</a></span><span class="op">(</span></span></span>
+<span class="r-in"><span>    <span class="va">qa</span>,</span></span>
+<span class="r-in"><span>    <span class="va">tp</span>,</span></span>
+<span class="r-in"><span>    <span class="va">trainset</span>,</span></span>
+<span class="r-in"><span>    .llm <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_openai.html" class="external-link">chat_openai</a></span><span class="op">(</span>model <span class="op">=</span> <span class="st">"gpt-6-luna"</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>    .reflection_llm <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_openai.html" class="external-link">chat_openai</a></span><span class="op">(</span>model <span class="op">=</span> <span class="st">"gpt-6-astra"</span><span class="op">)</span></span></span>
+<span class="r-in"><span>  <span class="op">)</span></span></span>
+<span class="r-in"><span>  <span class="fu"><a href="optimization_result.html">optimization_result</a></span><span class="op">(</span><span class="va">optimized</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="op">}</span></span></span>
+<span class="r-in"><span><span class="co"># }</span></span></span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

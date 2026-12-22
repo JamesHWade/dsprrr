@@ -142,35 +142,78 @@ Other grid search:
 ## Examples
 
 ``` r
-if (FALSE) { # \dontrun{
-classifier <- module(signature("text -> sentiment"))
+# Offline stand-in so the grid search structure can be inspected without an API key
+rule <- module_fn(
+  "text -> sentiment",
+  function(text) if (grepl("love", text, ignore.case = TRUE)) "positive" else "negative"
+)
 devset <- data.frame(
   text = c("I love it!", "Terrible experience", "It's okay"),
   sentiment = c("positive", "negative", "neutral")
 )
-
 optimize_grid(
-  classifier,
+  rule,
   data = devset,
   metric = metric_exact_match(field = "sentiment"),
-  grid = data.frame(reasoning_effort = c("none", "low", "medium")),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  grid = data.frame(temperature = c(0, 0.5))
 )
+#> 
+#> ── Module ──
+#> 
+#> ── Signature 
+#> 
+#> ── Signature ──
+#> 
+#> ── Inputs 
+#> • text: "string" - Input: text
+#> 
+#> ── Output 
+#> Type: "object(sentiment: string)"
+#> 
+#> ── Instructions 
+#> Given the fields `text`, produce the fields `sentiment`.
+#> 
+#> ── Configuration 
+#> compiled: TRUE
+#> teleprompter: GridSearch
+#> 
+#> ── Compilation Status 
+#> ✔ Compiled
+#> Best score: 0.667
+#> Trials evaluated: 2
+module_trials(rule)
+#> # A tibble: 1 × 7
+#>   n_trials best_trial best_score mean_score std_error best_params      trials  
+#>      <int>      <int>      <dbl>      <dbl>     <dbl> <list>           <list>  
+#> 1        2          1      0.667      0.667         0 <named list [1]> <tibble>
 
-# `classifier` now carries the best setting and the trials
-classifier$config$reasoning_effort
-module_trials(classifier)
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  classifier <- module(signature("text -> sentiment"))
 
-# Named lists are crossed into a grid
-optimize_grid(
-  classifier,
-  data = devset,
-  metric = metric_exact_match(field = "sentiment"),
-  parameters = list(
-    reasoning_effort = c("none", "low"),
-    instructions_suffix = c("Answer with one word.", "Be decisive.")
-  ),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-} # }
+  optimize_grid(
+    classifier,
+    data = devset,
+    metric = metric_exact_match(field = "sentiment"),
+    grid = data.frame(reasoning_effort = c("none", "low", "medium")),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+
+  # `classifier` now carries the best setting and the trials
+  classifier$config$reasoning_effort
+  module_trials(classifier)
+
+  # Named lists are crossed into a grid
+  optimize_grid(
+    classifier,
+    data = devset,
+    metric = metric_exact_match(field = "sentiment"),
+    parameters = list(
+      reasoning_effort = c("none", "low"),
+      instructions_suffix = c("Answer with one word.", "Be decisive.")
+    ),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
+# }
 ```

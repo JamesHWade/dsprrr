@@ -56,7 +56,7 @@ compiled <- compile(classifier, LabeledFewShot(k = 2L), trainset)
 
 board <- pins::board_temp()
 pin_module_config(board, "sentiment-classifier", compiled)
-#> Creating new version '20261218T192719Z-446b6'
+#> Creating new version '20261222T022635Z-8690d'
 #> Writing to pin 'sentiment-classifier'
 #> ✔ Pinned program artifact: "sentiment-classifier"
 #> ℹ Root module: <PredictModule>
@@ -71,11 +71,13 @@ restored <- restore_module_config(artifact)
 restored$is_compiled()
 #> [1] TRUE
 
-if (FALSE) { # \dontrun{
-run(
-  restored,
-  text = "This is great!",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  run(
+    restored,
+    text = "This is great!",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
+# }
 ```

@@ -31,7 +31,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">dsprrr</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.1.0.9000</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.1.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -775,7 +775,7 @@ optimization harnesses</a>.</p>
 are answered from a memory and disk cache. The first cache hit in a
 session prints “Using cached LLM responses”.</p>
 <div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/configure_cache.html">configure_cache</a></span><span class="op">(</span>enable_disk <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span> <span class="co"># memory only, for this session</span></span>
+<code class="sourceCode R"><span><span class="va">old_cache</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/configure_cache.html">configure_cache</a></span><span class="op">(</span>enable_disk <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span> <span class="co"># memory only, for this session</span></span>
 <span><span class="fu"><a href="../reference/cache_stats.html">cache_stats</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; ── dsprrr Cache Statistics</span></span>

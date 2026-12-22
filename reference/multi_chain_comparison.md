@@ -117,15 +117,17 @@ mcc_with_question <- multi_chain_comparison(
   )
 )
 
-if (FALSE) { # \dontrun{
-run(
-  mcc_with_question,
-  question = "A bat and a ball cost $1.10. The bat costs $1 more. What does the ball cost?",
-  .llm = ellmer::chat_openai(
-    model = "gpt-6-luna",
-    params = ellmer::params(reasoning_effort = "none")
-  ),
-  .cache = FALSE
-)
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  run(
+    mcc_with_question,
+    question = "A bat and a ball cost $1.10. The bat costs $1 more. What does the ball cost?",
+    .llm = ellmer::chat_openai(
+      model = "gpt-6-luna",
+      params = ellmer::params(reasoning_effort = "none")
+    ),
+    .cache = FALSE
+  )
+}
+# }
 ```

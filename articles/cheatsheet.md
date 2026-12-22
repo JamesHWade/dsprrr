@@ -474,7 +474,7 @@ prints “Using cached LLM responses”.
 
 ``` r
 
-configure_cache(enable_disk = FALSE) # memory only, for this session
+old_cache <- configure_cache(enable_disk = FALSE) # memory only, for this session
 cache_stats()
 #> 
 #> ── dsprrr Cache Statistics

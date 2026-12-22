@@ -97,8 +97,10 @@ review()
 identical(get_default_chat(create = FALSE), careful)
 #> [1] FALSE
 
-if (FALSE) { # \dontrun{
-summarize <- module(signature("text -> summary"))
-with_lm(fast, run(summarize, text = "A long article ..."))
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  summarize <- module(signature("text -> summary"))
+  with_lm(fast, run(summarize, text = "A long article ..."))
+}
+# }
 ```

@@ -125,8 +125,10 @@ tsk <- as_vitals_task(
 tsk
 #> An evaluation task test-data.
 
-if (FALSE) { # \dontrun{
-tsk$eval()
-tsk$get_cost()
-} # }
+# \donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  tsk$eval()
+  tsk$get_cost()
+}
+# }
 ```
