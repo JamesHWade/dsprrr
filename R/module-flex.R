@@ -91,12 +91,14 @@
 #' program <- flex("question -> answer")
 #' cat(program$module_src)
 #'
-#' \dontrun{
-#' run(
-#'   program,
-#'   question = "Why is the sky blue?",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   run(
+#'     program,
+#'     question = "Why is the sky blue?",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#' }
 #' }
 flex <- function(
   signature,

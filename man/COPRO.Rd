@@ -90,26 +90,28 @@ tp <- COPRO(
 )
 tp
 
-\dontrun{
-qa <- module(signature("question -> answer"))
-trainset <- data.frame(
-  question = c("Capital of France?", "Capital of Peru?", "Capital of Chad?"),
-  answer = c("Paris", "Lima", "N'Djamena")
-)
-tp <- COPRO(
-  metric = metric_exact_match(field = "answer"),
-  prompt_model = ellmer::chat_openai(model = "gpt-6-luna"),
-  init_temperature = NULL,
-  breadth = 4L,
-  depth = 2L
-)
-compiled <- compile(
-  qa,
-  tp,
-  trainset,
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-optimization_result(compiled)$trials
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question -> answer"))
+  trainset <- data.frame(
+    question = c("Capital of France?", "Capital of Peru?", "Capital of Chad?"),
+    answer = c("Paris", "Lima", "N'Djamena")
+  )
+  tp <- COPRO(
+    metric = metric_exact_match(field = "answer"),
+    prompt_model = ellmer::chat_openai(model = "gpt-6-luna"),
+    init_temperature = NULL,
+    breadth = 4L,
+    depth = 2L
+  )
+  compiled <- compile(
+    qa,
+    tp,
+    trainset,
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  optimization_result(compiled)$trials
+}
 }
 }
 \seealso{

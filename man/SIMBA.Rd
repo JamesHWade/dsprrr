@@ -111,24 +111,26 @@ tp <- SIMBA(
 )
 tp
 
-\dontrun{
-qa <- module(signature("question -> answer"))
-trainset <- data.frame(
-  question = c("Capital of France?", "Capital of Peru?", "Capital of Chad?"),
-  answer = c("Paris", "Lima", "N'Djamena")
-)
-tp <- SIMBA(
-  metric = metric_exact_match(field = "answer"),
-  bsize = 8L,
-  prompt_model = ellmer::chat_openai(model = "gpt-6-luna")
-)
-compiled <- compile(
-  qa,
-  tp,
-  trainset,
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-optimization_result(compiled)$extensions$simba$rules
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question -> answer"))
+  trainset <- data.frame(
+    question = c("Capital of France?", "Capital of Peru?", "Capital of Chad?"),
+    answer = c("Paris", "Lima", "N'Djamena")
+  )
+  tp <- SIMBA(
+    metric = metric_exact_match(field = "answer"),
+    bsize = 8L,
+    prompt_model = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  compiled <- compile(
+    qa,
+    tp,
+    trainset,
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  optimization_result(compiled)$extensions$simba$rules
+}
 }
 }
 \seealso{

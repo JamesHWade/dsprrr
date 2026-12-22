@@ -87,34 +87,39 @@ number of candidates tried, and the fold-check outcomes. Use
 \examples{
 ReAnchor(metric = metric_exact_match(field = "match"), folds = 3L)
 
-\dontrun{
-sig <- signature(
-  inputs = list(input("pair", description = "Two product listings")),
-  output_type = ellmer::type_object(
-    match = ellmer::type_boolean("Do the listings describe the same item?")
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  sig <- signature(
+    inputs = list(
+      input("a", description = "First product listing"),
+      input("b", description = "Second product listing")
+    ),
+    output_type = ellmer::type_object(
+      match = ellmer::type_boolean("Do the listings describe the same item?")
+    )
   )
-)
-matcher <- module(sig) |> with_decisions(match = decision_bool())
+  matcher <- module(sig) |> with_decisions(match = decision_bool())
 
-trainset <- data.frame(
-  a = c("Widget Pro", "Widget Pro"),
-  b = c("Widget Pro v1", "Gadget Mini"),
-  match = c(TRUE, FALSE)
-)
-valset <- data.frame(
-  a = "Widget Pro",
-  b = "Widget Pro Edition",
-  match = TRUE
-)
-tuned <- compile(
-  matcher,
-  ReAnchor(metric = metric_exact_match(field = "match")),
-  trainset,
-  valset = valset,
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-decision_settings(tuned)
-optimization_result(tuned)$extensions$re_anchor
+  trainset <- data.frame(
+    a = c("Widget Pro", "Widget Pro"),
+    b = c("Widget Pro v1", "Gadget Mini"),
+    match = c(TRUE, FALSE)
+  )
+  valset <- data.frame(
+    a = "Widget Pro",
+    b = "Widget Pro Edition",
+    match = TRUE
+  )
+  tuned <- compile(
+    matcher,
+    ReAnchor(metric = metric_exact_match(field = "match")),
+    trainset,
+    valset = valset,
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  decision_settings(tuned)
+  optimization_result(tuned)$extensions$re_anchor
+}
 }
 }
 \seealso{

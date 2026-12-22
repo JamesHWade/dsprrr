@@ -38,15 +38,21 @@ grid-search trials in \code{module$state$trials}, which \code{\link[=optimize_gr
 mod <- module(signature("text -> sentiment"))
 module_trials(mod)
 
-\dontrun{
-optimize_grid(
-  mod,
-  data = devset,
-  metric = metric_exact_match(field = "sentiment"),
-  grid = data.frame(reasoning_effort = c("none", "low", "medium")),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-module_trials(mod)$best_params
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  devset <- data.frame(
+    text = c("I love it!", "Terrible experience", "It's okay"),
+    sentiment = c("positive", "negative", "neutral")
+  )
+  optimize_grid(
+    mod,
+    data = devset,
+    metric = metric_exact_match(field = "sentiment"),
+    grid = data.frame(reasoning_effort = c("none", "low", "medium")),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  module_trials(mod)$best_params
+}
 }
 }
 \seealso{

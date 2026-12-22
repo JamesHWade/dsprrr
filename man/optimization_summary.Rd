@@ -38,16 +38,18 @@ trainset <- data.frame(
 compiled <- compile(classifier, LabeledFewShot(k = 2L), trainset)
 optimization_summary(compiled)$best_params
 
-\dontrun{
-# After a search with several trials, printing gives an overview
-optimize_grid(
-  classifier,
-  data = trainset,
-  metric = metric_exact_match(field = "sentiment"),
-  grid = data.frame(reasoning_effort = c("none", "low")),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
-optimization_summary(classifier)
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  # After a search with several trials, printing gives an overview
+  optimize_grid(
+    classifier,
+    data = trainset,
+    metric = metric_exact_match(field = "sentiment"),
+    grid = data.frame(reasoning_effort = c("none", "low")),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  optimization_summary(classifier)
+}
 }
 }
 \seealso{

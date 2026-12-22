@@ -25,34 +25,39 @@
 #'
 #' @export
 #' @family integrations
-#' @examples
-#' \dontrun{
-#' # Create a ragnar store from documents
-#' library(ragnar)
-#' store <- ragnar_store_create(
-#'   embed = \\(x) embed_openai(x, model = "text-embedding-3-small")
-#' )
-#' for (i in seq_along(my_docs)) {
-#'   doc <- MarkdownDocument(my_docs[[i]], origin = paste0("doc-", i))
-#'   ragnar_store_insert(store, markdown_chunk(doc))
+#' @examplesIf rlang::is_installed("ragnar")
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   # Create a ragnar store from documents
+#'   my_docs <- c(
+#'     "Use configure_cache(enable = FALSE) to disable caching.",
+#'     "Use clear_cache() to remove cached responses."
+#'   )
+#'   store <- ragnar::ragnar_store_create(
+#'     embed = function(x) ragnar::embed_openai(x, model = "text-embedding-3-small")
+#'   )
+#'   for (i in seq_along(my_docs)) {
+#'     doc <- ragnar::MarkdownDocument(my_docs[[i]], origin = paste0("doc-", i))
+#'     ragnar::ragnar_store_insert(store, ragnar::markdown_chunk(doc))
+#'   }
+#'   ragnar::ragnar_store_build_index(store)
+#'
+#'   # Create a search tool
+#'   search_tool <- ragnar_tool(store, k = 3L)
+#'   search_tool("How do I configure the cache?")
+#'
+#'   # Use with a ReAct module
+#'   agent <- react("question -> answer", tools = list(search_tool))
+#'   run(
+#'     agent,
+#'     question = "How do I turn caching off?",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'
+#'   # Or register it on an ellmer Chat
+#'   chat <- ellmer::chat_openai(model = "gpt-6-luna")
+#'   chat$register_tool(search_tool)
 #' }
-#' ragnar_store_build_index(store)
-#'
-#' # Create a search tool
-#' search_tool <- ragnar_tool(store, k = 3L)
-#' search_tool("How do I configure the cache?")
-#'
-#' # Use with a ReAct module
-#' agent <- react("question -> answer", tools = list(search_tool))
-#' run(
-#'   agent,
-#'   question = "How do I turn caching off?",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
-#'
-#' # Or register it on an ellmer Chat
-#' chat <- ellmer::chat_openai(model = "gpt-6-luna")
-#' chat$register_tool(search_tool)
 #' }
 ragnar_tool <- function(
   store,
@@ -174,23 +179,25 @@ format_search_results <- function(results) {
 #'
 #' @export
 #' @family integrations
-#' @examples
-#' \dontrun{
-#' # Create tool directly from documents
-#' docs <- c(
-#'   "R is a programming language for statistical computing.",
-#'   "Python is a general-purpose programming language.",
-#'   "Julia is designed for high-performance numerical computing."
-#' )
+#' @examplesIf rlang::is_installed("ragnar")
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   # Create tool directly from documents
+#'   docs <- c(
+#'     "R is a programming language for statistical computing.",
+#'     "Python is a general-purpose programming language.",
+#'     "Julia is designed for high-performance numerical computing."
+#'   )
 #'
-#' search_tool <- create_search_tool(
-#'   documents = docs,
-#'   embedding_fn = \\(x) ragnar::embed_openai(x, model = "text-embedding-3-small"),
-#'   k = 2
-#' )
+#'   search_tool <- create_search_tool(
+#'     documents = docs,
+#'     embedding_fn = function(x) ragnar::embed_openai(x, model = "text-embedding-3-small"),
+#'     k = 2
+#'   )
 #'
-#' # Use the tool
-#' search_tool("What language is best for statistics?")
+#'   # Use the tool
+#'   search_tool("What language is best for statistics?")
+#' }
 #' }
 create_search_tool <- function(
   documents,

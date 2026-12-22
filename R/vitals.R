@@ -36,13 +36,16 @@
 #'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
 #' )
 #'
-#' \dontrun{
-#' tsk <- vitals::Task$new(
-#'   dataset = tibble::tibble(input = "What is 2 + 2?", target = "4"),
-#'   solver = solver,
-#'   scorer = vitals::detect_includes()
-#' )
-#' tsk$eval()
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   tsk <- vitals::Task$new(
+#'     dataset = tibble::tibble(input = "What is 2 + 2?", target = "4"),
+#'     solver = solver,
+#'     scorer = vitals::detect_includes(),
+#'     dir = tempdir()
+#'   )
+#'   tsk$eval()
+#' }
 #' }
 #' @export
 as_vitals_solver <- function(
@@ -361,20 +364,24 @@ as_dsprrr_metric <- function(
 #' number <- metric_detect_pattern("([0-9]+)")
 #' number("The total is 42", data.frame(target = "42"))
 #'
-#' \dontrun{
+#' \donttest{
 #' # Model-graded metrics call scorer_chat once per example
-#' graded <- metric_model_graded_qa(
-#'   scorer_chat = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
-#' graded(
-#'   "Paris",
-#'   data.frame(input = "What is the capital of France?", target = "Paris")
-#' )
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   graded <- metric_model_graded_qa(
+#'     scorer_chat = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'   graded(
+#'     "Paris",
+#'     data.frame(input = "What is the capital of France?", target = "Paris")
+#'   )
+#' }
 #'
-#' fact <- metric_model_graded_fact(
-#'   scorer_chat = ellmer::chat_anthropic(model = "claude-sonnet-4-5"),
-#'   partial_credit = TRUE
-#' )
+#' if (nzchar(Sys.getenv("ANTHROPIC_API_KEY"))) {
+#'   fact <- metric_model_graded_fact(
+#'     scorer_chat = ellmer::chat_anthropic(model = "claude-sonnet-4-5"),
+#'     partial_credit = TRUE
+#'   )
+#' }
 #' }
 metric_model_graded_qa <- function(
   template = NULL,
@@ -560,14 +567,21 @@ empty_vitals_cost <- function() {
 #' # Nothing has run in this session yet
 #' as_vitals_cost(session_cost())
 #'
-#' \dontrun{
-#' result <- evaluate(
-#'   classifier,
-#'   testset,
-#'   metric = metric_exact_match(field = "sentiment"),
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
-#' as_vitals_cost(result)
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   classifier <- module(signature("text -> sentiment"))
+#'   testset <- data.frame(
+#'     text = c("Great!", "Terrible."),
+#'     sentiment = c("positive", "negative")
+#'   )
+#'   result <- evaluate(
+#'     classifier,
+#'     testset,
+#'     metric = metric_exact_match(field = "sentiment"),
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'   as_vitals_cost(result)
+#' }
 #' }
 as_vitals_cost <- function(x, source = "solver", ...) {
   UseMethod("as_vitals_cost")
@@ -756,9 +770,11 @@ infer_provider_from_model <- function(model) {
 #' )
 #' tsk
 #'
-#' \dontrun{
-#' tsk$eval()
-#' tsk$get_cost()
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   tsk$eval()
+#'   tsk$get_cost()
+#' }
 #' }
 as_vitals_task <- function(
   module,
@@ -899,12 +915,12 @@ as_vitals_task <- function(
 #' )
 #' as_vitals_samples(traces)
 #'
-#' \dontrun{
-#' samples <- as_vitals_samples(
-#'   export_traces(classifier, include_prompts = TRUE, include_outputs = TRUE)
+#' # Convert exported traces from a module run
+#' shout <- module_fn("text -> reply", function(text) toupper(text))
+#' run(shout, text = "hello")
+#' as_vitals_samples(
+#'   export_traces(shout, include_prompts = TRUE, include_outputs = TRUE)
 #' )
-#' vitals::vitals_bind(dsprrr = samples)
-#' }
 as_vitals_samples <- function(
   traces,
   input_column = NULL,
@@ -1023,12 +1039,8 @@ as_vitals_samples <- function(
 #'   output_tokens = 6L,
 #'   cost = 0.0001
 #' ))
-#' as_dsprrr_traces(samples)
-#'
-#' \dontrun{
-#' traces <- as_dsprrr_traces(tsk$get_samples())
+#' traces <- as_dsprrr_traces(samples)
 #' summarize_traces_df(traces)
-#' }
 as_dsprrr_traces <- function(
   samples,
   include_prompts = TRUE,

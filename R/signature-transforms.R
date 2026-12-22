@@ -290,22 +290,24 @@ with_reasoning <- function(
 #'   config = list(reasoning_effort = "low")
 #' )
 #'
-#' \dontrun{
-#' result <- run(
-#'   solver,
-#'   question = "What is 15 * 24?",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
-#' result$reasoning
-#' result$answer
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   result <- run(
+#'     solver,
+#'     question = "What is 15 * 24?",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#'   result$reasoning
+#'   result$answer
 #'
-#' native_result <- run(
-#'   native_solver,
-#'   question = "What is 15 * 24?",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-#'   .return_format = "structured"
-#' )
-#' get_metadata(native_result)$native_reasoning
+#'   native_result <- run(
+#'     native_solver,
+#'     question = "What is 15 * 24?",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+#'     .return_format = "structured"
+#'   )
+#'   get_metadata(native_result)$native_reasoning
+#' }
 #' }
 chain_of_thought <- function(
   x,

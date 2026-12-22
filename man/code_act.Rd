@@ -87,12 +87,14 @@ agent <- code_act(
 )
 agent
 
-\dontrun{
-run(
-  agent,
-  question = "What is 10\% of 2,450?",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  run(
+    agent,
+    question = "What is 10\% of 2,450?",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
 }
 \dontshow{\}) # examplesIf}
 }

@@ -32,7 +32,10 @@ knitr::opts_chunk$set(
 if (should_eval) {
   # Cassettes replay in order; a cache hit on the second run's first request
   # would shift every later response.
-  dsprrr::configure_cache(enable_memory = FALSE, enable_disk = FALSE)
+  saved_cache <- dsprrr::configure_cache(
+    enable_memory = FALSE,
+    enable_disk = FALSE
+  )
 
   if (!is.null(vcr::current_cassette())) {
     try(vcr::eject_cassette(), silent = TRUE)
@@ -327,7 +330,8 @@ code_blocks <- function(md) {
 run_block <- function(code) {
   callr::r(
     function(code) {
-      setwd(tempdir())
+      oldwd <- setwd(tempdir())
+      on.exit(setwd(oldwd), add = TRUE)
       tryCatch(
         {
           eval(parse(text = code), envir = new.env())
@@ -498,3 +502,15 @@ a pipeline, grade its outputs with executable R checks, and let an optimizer
 harvest passing examples across every step.
 [Compile and optimize](compilation-optimization.html) covers the other
 optimizers and how to choose between them.
+
+```{r}
+#| include: false
+#| eval: true
+if (should_eval) {
+  if (is.null(saved_cache)) {
+    dsprrr::configure_cache()
+  } else {
+    do.call(dsprrr::configure_cache, saved_cache)
+  }
+}
+```

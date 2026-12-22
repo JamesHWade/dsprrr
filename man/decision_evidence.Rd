@@ -31,7 +31,6 @@ self-reported confidence.
 Extracts the decoded evidence for decision outputs from structured results.
 }
 \examples{
-\dontrun{
 sig <- signature(
   inputs = list(input("ticket", description = "Customer report")),
   output_type = ellmer::type_object(
@@ -39,14 +38,18 @@ sig <- signature(
   )
 )
 triage <- module(sig) |> with_decisions(urgent = decision_bool())
+decision_settings(triage)
 
-result <- run(
-  triage,
-  ticket = "Checkout fails for every customer since 9am.",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  .return_format = "structured"
-)
-decision_evidence(result)
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  result <- run(
+    triage,
+    ticket = "Checkout fails for every customer since 9am.",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    .return_format = "structured"
+  )
+  decision_evidence(result)
+}
 }
 }
 \seealso{

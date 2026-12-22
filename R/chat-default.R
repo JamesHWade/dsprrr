@@ -435,9 +435,11 @@ get_scoped_lm <- function() {
 #' # Outside the block and the function, no scoped chat is left
 #' identical(get_default_chat(create = FALSE), careful)
 #'
-#' \dontrun{
-#' summarize <- module(signature("text -> summary"))
-#' with_lm(fast, run(summarize, text = "A long article ..."))
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   summarize <- module(signature("text -> summary"))
+#'   with_lm(fast, run(summarize, text = "A long article ..."))
+#' }
 #' }
 with_lm <- function(lm, code) {
   # Validate input
@@ -492,15 +494,12 @@ local_lm <- function(lm, .env = parent.frame()) {
 #' @export
 #' @family configuration
 #' @examples
-#' \dontrun{
-#' # Configure with auto-detection (uses env vars)
-#' dsp_configure()
+#' # Save the current default chat so we can restore it afterward
+#' previous <- get_default_chat(create = FALSE)
 #'
-#' # Configure with specific provider and model
+#' # Configure with a specific provider and model (no API call is made yet)
 #' dsp_configure(provider = "openai", model = "gpt-6-luna")
-#'
-#' # Configure with temperature
-#' dsp_configure(provider = "anthropic", temperature = 0.7)
+#' get_default_chat(create = FALSE)
 #'
 #' # gpt-6-luna takes a temperature only with reasoning turned off
 #' dsp_configure(
@@ -510,8 +509,16 @@ local_lm <- function(lm, .env = parent.frame()) {
 #'   params = ellmer::params(reasoning_effort = "none")
 #' )
 #'
-#' # Now run() uses this configuration
-#' run(module(signature("question -> answer")), question = "What is 2+2?")
+#' # Restore previous default chat
+#' set_default_chat(previous)
+#'
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   previous <- get_default_chat(create = FALSE)
+#'   dsp_configure(provider = "openai", model = "gpt-6-luna")
+#'   run(module(signature("question -> answer")), question = "What is 2+2?")
+#'   set_default_chat(previous)
+#' }
 #' }
 dsp_configure <- function(
   provider = NULL,

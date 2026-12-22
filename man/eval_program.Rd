@@ -84,19 +84,21 @@ result <- eval_program(
 result@mean_score
 result@examples
 
-\dontrun{
-qa <- module(signature("question -> answer"))
-qa_data <- data.frame(
-  question = c("What is 2+2?", "What is 3+3?"),
-  answer = c("4", "6")
-)
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question -> answer"))
+  qa_data <- data.frame(
+    question = c("What is 2+2?", "What is 3+3?"),
+    answer = c("4", "6")
+  )
 
-eval_program(
-  qa,
-  qa_data,
-  metric = metric_exact_match(field = "answer"),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
+  eval_program(
+    qa,
+    qa_data,
+    metric = metric_exact_match(field = "answer"),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+}
 }
 }
 \seealso{

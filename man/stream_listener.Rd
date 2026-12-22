@@ -31,14 +31,16 @@ structured output cannot be streamed.
 \examples{
 show_answer <- stream_listener("answer", function(chunk) cat(chunk))
 
-\dontrun{
-storyteller <- module(signature("question -> answer"))
-run_stream(
-  storyteller,
-  question = "Tell me a short story about a lighthouse.",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  listeners = show_answer
-)
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  storyteller <- module(signature("question -> answer"))
+  run_stream(
+    storyteller,
+    question = "Tell me a short story about a lighthouse.",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    listeners = show_answer
+  )
+}
 }
 }
 \seealso{

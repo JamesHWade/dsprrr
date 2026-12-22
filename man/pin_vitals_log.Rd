@@ -43,23 +43,49 @@ rejected. The pin also records the dsprrr version, the time and, when
 \code{module} is given, the module's class, compiled status and inputs.
 }
 \examples{
-\dontrun{
-board <- pins::board_folder("pins")
-
+\dontshow{if (rlang::is_installed("pins")) withAutoprint(\{ # examplesIf}
+board <- pins::board_temp()
+rule <- module_fn(
+  "text -> sentiment",
+  function(text) if (grepl("great", text, ignore.case = TRUE)) "positive" else "negative"
+)
+testset <- data.frame(
+  text = c("Great!", "Terrible."),
+  sentiment = c("positive", "negative")
+)
 eval_result <- evaluate(
-  classifier,
+  rule,
   testset,
-  metric = metric_exact_match(field = "sentiment"),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  metric = metric_exact_match(field = "sentiment")
 )
 pin_vitals_log(
   board,
-  "sentiment-eval",
+  "rule-eval",
   eval_result,
-  module = classifier,
-  description = "Test set evaluation"
+  module = rule,
+  description = "Offline evaluation"
 )
+pins::pin_read(board, "rule-eval")$mean_score
+
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  classifier <- module(signature("text -> sentiment"))
+  eval_result <- evaluate(
+    classifier,
+    testset,
+    metric = metric_exact_match(field = "sentiment"),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
+  pin_vitals_log(
+    board,
+    "sentiment-eval",
+    eval_result,
+    module = classifier,
+    description = "Test set evaluation"
+  )
 }
+}
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 Other persistence:

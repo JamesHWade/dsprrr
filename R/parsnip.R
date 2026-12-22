@@ -291,13 +291,16 @@ register_dsprrr_engine <- function() {
 #'   factor(c("positive", "negative"))
 #' )
 #'
-#' \dontrun{
-#' set_default_chat(ellmer::chat_openai(model = "gpt-6-luna"))
-#' fit <- fit_llm_predict(
-#'   data.frame(text = c("helpful", "unhelpful")),
-#'   factor(c("positive", "negative"))
-#' )
-#' predict_llm_class(fit, data.frame(text = "clear and useful"))
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   previous <- set_default_chat(ellmer::chat_openai(model = "gpt-6-luna"))
+#'   fit <- fit_llm_predict(
+#'     data.frame(text = c("helpful", "unhelpful")),
+#'     factor(c("positive", "negative"))
+#'   )
+#'   predict_llm_class(fit, data.frame(text = "clear and useful"))
+#'   set_default_chat(previous)
+#' }
 #' }
 #' @export
 fit_llm_predict <- function(

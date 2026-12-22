@@ -92,28 +92,30 @@
 #' }
 #' evaluate(rule, testset, metric = same_label)$mean_score
 #'
-#' \dontrun{
-#' classifier <- module(
-#'   signature("text -> sentiment: enum('positive', 'negative')")
-#' )
-#' llm <- ellmer::chat_openai(model = "gpt-6-luna")
-#' result <- evaluate(
-#'   classifier,
-#'   testset,
-#'   metric = metric_exact_match(field = "sentiment"),
-#'   .llm = llm
-#' )
-#' result$n_errors
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   classifier <- module(
+#'     signature("text -> sentiment: enum('positive', 'negative')")
+#'   )
+#'   llm <- ellmer::chat_openai(model = "gpt-6-luna")
+#'   result <- evaluate(
+#'     classifier,
+#'     testset,
+#'     metric = metric_exact_match(field = "sentiment"),
+#'     .llm = llm
+#'   )
+#'   result$n_errors
 #'
-#' # Run every row three times to see how much the score varies
-#' repeated <- evaluate(
-#'   classifier,
-#'   testset,
-#'   metric = metric_exact_match(field = "sentiment"),
-#'   .llm = llm,
-#'   epochs = 3L
-#' )
-#' repeated$ci_95
+#'   # Run every row three times to see how much the score varies
+#'   repeated <- evaluate(
+#'     classifier,
+#'     testset,
+#'     metric = metric_exact_match(field = "sentiment"),
+#'     .llm = llm,
+#'     epochs = 3L
+#'   )
+#'   repeated$ci_95
+#' }
 #' }
 #' @export
 evaluate <- function(module, ...) {

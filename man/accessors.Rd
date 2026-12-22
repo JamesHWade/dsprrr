@@ -94,16 +94,18 @@ get_metadata(result)$latency_ms
 get_tokens(result)
 get_cost(result)
 
-\dontrun{
-qa <- module(signature("question -> answer"))
-batch <- run(
-  qa,
-  question = c("What is 2 + 2?", "What is 3 + 3?"),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  .return_format = "structured"
-)
-get_tokens(batch)
-get_cost(batch)$total
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  qa <- module(signature("question -> answer"))
+  batch <- run(
+    qa,
+    question = c("What is 2 + 2?", "What is 3 + 3?"),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    .return_format = "structured"
+  )
+  get_tokens(batch)
+  get_cost(batch)$total
+}
 }
 }
 \seealso{

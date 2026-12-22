@@ -47,15 +47,17 @@
 #' shout <- module_fn("summary -> reply", function(summary) toupper(summary))
 #' run(summarize %>>% shout, text = "Matching names connect on their own.")
 #'
-#' \dontrun{
-#' outline <- module(signature("topic -> outline"))
-#' draft <- chain_of_thought("outline -> article")
-#' writer <- outline %>>% draft
-#' run(
-#'   writer,
-#'   topic = "Testing R code that calls language models",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna")
-#' )
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   outline <- module(signature("topic -> outline"))
+#'   draft <- chain_of_thought("outline -> article")
+#'   writer <- outline %>>% draft
+#'   run(
+#'     writer,
+#'     topic = "Testing R code that calls language models",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna")
+#'   )
+#' }
 #' }
 #' @name pipeline
 NULL

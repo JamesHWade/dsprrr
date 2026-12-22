@@ -812,7 +812,6 @@ assert_decisions_supported <- function(module, path) {
 #' @family decisions
 #' @export
 #' @examples
-#' \dontrun{
 #' sig <- signature(
 #'   inputs = list(input("ticket", description = "Customer report")),
 #'   output_type = ellmer::type_object(
@@ -820,14 +819,18 @@ assert_decisions_supported <- function(module, path) {
 #'   )
 #' )
 #' triage <- module(sig) |> with_decisions(urgent = decision_bool())
+#' decision_settings(triage)
 #'
-#' result <- run(
-#'   triage,
-#'   ticket = "Checkout fails for every customer since 9am.",
-#'   .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-#'   .return_format = "structured"
-#' )
-#' decision_evidence(result)
+#' \donttest{
+#' if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+#'   result <- run(
+#'     triage,
+#'     ticket = "Checkout fails for every customer since 9am.",
+#'     .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+#'     .return_format = "structured"
+#'   )
+#'   decision_evidence(result)
+#' }
 #' }
 decision_evidence <- function(x) {
   metadata <- decision_result_metadata(x)

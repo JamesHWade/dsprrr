@@ -72,15 +72,29 @@ single module.
 }
 }
 \examples{
-\dontrun{
-writer <- module(signature("question -> answer"))
+# Function-backed modules with multiple outputs deliver complete field values
+shout <- module_fn(
+  "text -> reply, n_chars: int",
+  function(text) list(reply = toupper(text), n_chars = nchar(text))
+)
 run_stream(
-  writer,
-  question = "Tell me a short story about a lighthouse.",
-  .llm = ellmer::chat_openai(model = "gpt-6-luna"),
-  listeners = stream_listener("answer", function(chunk) cat(chunk)),
+  shout,
+  text = "hello",
+  listeners = stream_listener("reply", function(chunk) cat(chunk, "\n")),
   on_status = function(event) message("[", event$type, "] step ", event$step)
 )
+
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  writer <- module(signature("question -> answer"))
+  run_stream(
+    writer,
+    question = "Tell me a short story about a lighthouse.",
+    .llm = ellmer::chat_openai(model = "gpt-6-luna"),
+    listeners = stream_listener("answer", function(chunk) cat(chunk)),
+    on_status = function(event) message("[", event$type, "] step ", event$step)
+  )
+}
 }
 }
 \seealso{

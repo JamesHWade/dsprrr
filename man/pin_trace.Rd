@@ -53,23 +53,25 @@ run(shout, text = "hello")
 pin_trace(board, "shout-traces", shout, include_outputs = TRUE)
 pins::pin_read(board, "shout-traces")$summary
 
-\dontrun{
-board <- pins::board_folder("pins")
-classifier <- module(signature("text -> sentiment"))
-run(
-  classifier,
-  text = c("Great!", "Terrible."),
-  .llm = ellmer::chat_openai(model = "gpt-6-luna")
-)
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  board <- pins::board_temp()
+  classifier <- module(signature("text -> sentiment"))
+  run(
+    classifier,
+    text = c("Great!", "Terrible."),
+    .llm = ellmer::chat_openai(model = "gpt-6-luna")
+  )
 
-pin_trace(
-  board,
-  "sentiment-traces",
-  classifier,
-  include_prompts = TRUE,
-  description = "Production run traces"
-)
-pins::pin_read(board, "sentiment-traces")$summary
+  pin_trace(
+    board,
+    "sentiment-traces",
+    classifier,
+    include_prompts = TRUE,
+    description = "Production run traces"
+  )
+  pins::pin_read(board, "sentiment-traces")$summary
+}
 }
 \dontshow{\}) # examplesIf}
 }

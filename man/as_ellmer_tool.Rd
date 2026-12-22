@@ -85,15 +85,17 @@ shout <- module_fn("text -> reply", function(text) toupper(text))
 shout_tool <- as_ellmer_tool(shout, name = "shout", description = "Upper-case text.")
 shout_tool(text = "quiet please")
 
-\dontrun{
-sentiment <- module(
-  signature("text -> sentiment: enum('positive', 'negative', 'neutral')")
-)
-sentiment_tool <- as_ellmer_tool(sentiment, name = "analyze_sentiment")
+\donttest{
+if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
+  sentiment <- module(
+    signature("text -> sentiment: enum('positive', 'negative', 'neutral')")
+  )
+  sentiment_tool <- as_ellmer_tool(sentiment, name = "analyze_sentiment")
 
-chat <- ellmer::chat_openai(model = "gpt-6-luna")
-chat$register_tool(sentiment_tool)
-chat$chat("What is the sentiment of: 'I love this product!'")
+  chat <- ellmer::chat_openai(model = "gpt-6-luna")
+  chat$register_tool(sentiment_tool)
+  chat$chat("What is the sentiment of: 'I love this product!'")
+}
 }
 }
 \seealso{
