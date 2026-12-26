@@ -71,6 +71,7 @@ Other teleprompters:
 \code{\link[=BetterTogether]{BetterTogether()}},
 \code{\link[=BootstrapFewShot]{BootstrapFewShot()}},
 \code{\link[=BootstrapFewShotWithRandomSearch]{BootstrapFewShotWithRandomSearch()}},
+\code{\link[=BootstrapFinetune]{BootstrapFinetune()}},
 \code{\link[=COPRO]{COPRO()}},
 \code{\link[=GEPA]{GEPA()}},
 \code{\link[=GridSearchTeleprompter]{GridSearchTeleprompter()}},
@@ -81,6 +82,7 @@ Other teleprompters:
 \code{\link[=ReAnchor]{ReAnchor()}},
 \code{\link[=SIMBA]{SIMBA()}},
 \code{\link[=Teleprompter]{Teleprompter()}},
-\code{\link[=compile]{compile()}}
+\code{\link[=compile]{compile()}},
+\code{\link[=finetune_backend]{finetune_backend()}}
 }
 \concept{teleprompters}

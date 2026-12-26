@@ -1,0 +1,593 @@
+# BootstrapFinetune Teleprompter
+#
+# Distills prompt-based programs into fine-tuned model weights via
+# provider-neutral supervised fine-tuning (SFT) backends.
+
+#' BootstrapFinetune: distill teacher traces into fine-tuned model weights
+#'
+#' @include teleprompter.R optimizer-core.R optimizer-logging.R finetune-backend.R
+#'
+#' @description
+#' `BootstrapFinetune()` implements DSPy's weight-distillation optimizer. It
+#' runs a teacher program (typically already optimized with [BootstrapFewShot()],
+#' [MIPROv2()], or [GEPA()]) across `trainset`, optionally filters successful
+#' traces with `metric`, converts each predictor's inputs and outputs into
+#' standardized chat-SFT training examples, submits them to a
+#' [finetune_backend()], and returns a student program wired to the resulting
+#' fine-tuned model(s) with few-shot demonstrations stripped by default.
+#'
+#' @details
+#' Works on single modules as well as composite programs (`PipelineModule`,
+#' `ParallelModule`, and custom [module_graph()] composites), respecting
+#' [freeze_modules()].
+#'
+#' When `multitask = TRUE` (the default), traces from every tunable predictor
+#' in the program graph are pooled into a single fine-tuning dataset and one
+#' fine-tuned model is attached across predictors. When `multitask = FALSE`,
+#' each predictor path receives its own dataset and fine-tuning job.
+#'
+#' When `metric` is `NULL`, all successful teacher traces are retained, enabling
+#' distillation on unlabeled inputs. When `metric` is provided, only traces
+#' passing `metric_threshold` (or scoring strictly above `0` when
+#' `metric_threshold` is `NULL`) are included in the fine-tuning dataset.
+#'
+#' @param metric Optional metric function used to filter teacher traces. When
+#'   `NULL` (the default), all successful teacher traces are kept (unlabeled
+#'   distillation).
+#' @param metric_threshold Optional numeric threshold for keeping a teacher
+#'   trace when `metric` is provided. `NULL` keeps traces with `score > 0`.
+#' @param max_errors Integer; stop after this many consecutive failed teacher
+#'   evaluations when [compile()] gets no `control` (default `5L`).
+#' @param backend A [finetune_backend()] object controlling how training data
+#'   is exported or submitted (for example [finetune_jsonl_backend()] or
+#'   [finetune_openai_backend()]). `NULL` defaults to
+#'   `finetune_jsonl_backend()`.
+#' @param target_model Optional base model identifier to fine-tune (for example
+#'   `"gpt-4o-mini-2024-07-18"`). When `NULL`, inferred from `.student_llm` or
+#'   `.llm` if available.
+#' @param multitask Logical scalar: `TRUE` (the default) pools traces across
+#'   all predictors into one fine-tuning job; `FALSE` trains one model per
+#'   predictor.
+#' @param train_kwargs Named list of backend-specific training hyperparameters
+#'   (for example `list(n_epochs = 3L)`).
+#' @param strip_demos Logical scalar: `TRUE` (the default) clears few-shot
+#'   demonstrations on the fine-tuned student predictors because those
+#'   behaviors are distilled into model weights.
+#' @param num_threads Optional positive integer concurrency hint (default
+#'   `NULL`).
+#' @param seed Optional random seed for shuffling training records before
+#'   submission (default `0L`).
+#' @param log_dir Optional directory for a [TrialLog].
+#'
+#' @return A `BootstrapFinetune` object to pass to [compile()].
+#' @family teleprompters
+#' @export
+#' @examples
+#' tp <- BootstrapFinetune(
+#'   metric = metric_exact_match(field = "answer"),
+#'   backend = finetune_jsonl_backend(dir = tempdir()),
+#'   target_model = "gpt-4o-mini-2024-07-18"
+#' )
+#' tp
+BootstrapFinetune <- S7::new_class(
+  "BootstrapFinetune",
+  parent = Teleprompter,
+  properties = list(
+    backend = S7::new_property(
+      S7::class_any,
+      default = NULL,
+      validator = function(value) {
+        if (!is.null(value) && !inherits(value, "dsprrr_finetune_backend")) {
+          return("backend must be a dsprrr_finetune_backend or NULL")
+        }
+        NULL
+      }
+    ),
+    target_model = S7::new_property(
+      S7::class_any,
+      default = NULL,
+      validator = function(value) {
+        if (is.null(value)) {
+          return(NULL)
+        }
+        if (
+          !is.character(value) ||
+            length(value) != 1L ||
+            is.na(value) ||
+            !nzchar(trimws(value))
+        ) {
+          return("target_model must be a single non-empty string or NULL")
+        }
+        NULL
+      }
+    ),
+    multitask = prop_scalar_bool("multitask", default = TRUE),
+    train_kwargs = S7::new_property(
+      S7::class_list,
+      default = list(),
+      validator = function(value) {
+        if (length(value) > 0L && is.null(names(value))) {
+          return("train_kwargs must be a named list")
+        }
+        NULL
+      }
+    ),
+    strip_demos = prop_scalar_bool("strip_demos", default = TRUE),
+    num_threads = prop_optional_seed(
+      default = NULL,
+      whole_number = TRUE,
+      min = 1L,
+      message = "num_threads must be a positive integer or NULL"
+    ),
+    seed = prop_optional_seed(default = 0L),
+    log_dir = prop_optional_log_dir()
+  )
+)
+
+#' Format a predictor trace into one chat-SFT training record
+#' @noRd
+finetune_format_chat_record <- function(
+  predictor,
+  inputs,
+  output,
+  strip_demos = TRUE,
+  path = "$"
+) {
+  clean_mod <- copy_module(predictor)
+  if (isTRUE(strip_demos)) {
+    clean_mod$demos <- list()
+  }
+  instructions <- clean_mod$signature@instructions %||% ""
+  user_content <- build_prompt(clean_mod, inputs)
+
+  assistant_content <- if (is.character(output) && length(output) == 1L) {
+    output
+  } else {
+    as.character(jsonlite::toJSON(
+      output,
+      auto_unbox = TRUE,
+      null = "null"
+    ))
+  }
+
+  messages <- list()
+  if (nzchar(trimws(instructions))) {
+    messages[[length(messages) + 1L]] <- list(
+      role = "system",
+      content = instructions
+    )
+  }
+  messages[[length(messages) + 1L]] <- list(
+    role = "user",
+    content = user_content
+  )
+  messages[[length(messages) + 1L]] <- list(
+    role = "assistant",
+    content = assistant_content
+  )
+
+  list(
+    predictor_path = path,
+    messages = messages
+  )
+}
+
+#' Compile method for BootstrapFinetune
+#' @noRd
+compile_bootstrap_finetune <- function(
+  teleprompter,
+  program,
+  trainset,
+  teacher = NULL,
+  .llm = NULL,
+  .student_llm = NULL,
+  control = NULL,
+  ...
+) {
+  if (!inherits(program, "Module")) {
+    cli::cli_abort("BootstrapFinetune requires a Module object")
+  }
+  if (!is.data.frame(trainset)) {
+    cli::cli_abort("{.arg trainset} must be a data frame")
+  }
+  if (nrow(trainset) == 0L) {
+    cli::cli_warn("Empty trainset provided, returning unmodified program")
+    return(program)
+  }
+  if (!is.null(teacher) && !inherits(teacher, "Module")) {
+    cli::cli_abort("{.arg teacher} must be a Module object or NULL")
+  }
+
+  targets <- graph_demo_targets(program, boundaries = "respect")
+  if (length(targets) == 0L) {
+    targets <- graph_instruction_targets(program, boundaries = "respect")
+  }
+  if (length(targets) == 0L) {
+    cli::cli_abort(
+      "BootstrapFinetune requires at least one mutable predictor in the program graph",
+      class = "dsprrr_optimizer_ineligible_error"
+    )
+  }
+  target_paths <- names(targets)
+  is_single_root <- length(target_paths) == 1L && identical(target_paths, "$")
+
+  control <- optimizer_control_for_teleprompter(
+    teleprompter,
+    control = control
+  )
+  budget <- new_optimizer_budget(control)
+  backend <- teleprompter@backend %||% finetune_jsonl_backend()
+
+  if (!is.null(teleprompter@seed) && !is.na(teleprompter@seed)) {
+    withr::local_seed(as.integer(teleprompter@seed))
+  }
+
+  teacher_prog <- copy_module(teacher %||% program)
+  teacher_targets <- stats::setNames(
+    lapply(target_paths, function(path) {
+      graph_target_module(teacher_prog, path)
+    }),
+    target_paths
+  )
+
+  input_names <- get_input_names(program$signature)
+  metric <- teleprompter@metric
+  threshold <- teleprompter@metric_threshold
+
+  records_by_path <- stats::setNames(
+    vector("list", length(target_paths)),
+    target_paths
+  )
+  n_collected <- 0L
+  n_kept <- 0L
+  kept_scores <- numeric()
+
+  # Trace teacher across trainset rows under OptimizerBudget control
+  for (row_idx in seq_len(nrow(trainset))) {
+    if (optimizer_budget_stopped(budget)) {
+      break
+    }
+    unit_id <- paste0("bootstrap_finetune:trace:row:", row_idx)
+    if (
+      !optimizer_budget_preflight(
+        budget,
+        stage = "bootstrap_finetune_trace",
+        planned = list(metric_calls = if (is.null(metric)) 0L else 1L),
+        unit_id = unit_id,
+        work_unit = "bootstrap_finetune_row",
+        max_started = 0L
+      )
+    ) {
+      break
+    }
+
+    row_df <- trainset[row_idx, , drop = FALSE]
+    example_inputs <- as.list(row_df[intersect(input_names, names(row_df))])
+    collector <- new_predictor_trace_collector(teacher_targets)
+
+    run_out <- tryCatch(
+      {
+        on.exit(clear_predictor_trace_collector(collector), add = TRUE)
+        with_dsprrr_context_sync(
+          list(bootstrap_trace_collector = collector),
+          teacher_prog$forward(
+            example_inputs,
+            .llm = .llm,
+            trace = TRUE
+          )
+        )
+      },
+      error = function(e) e
+    )
+
+    if (inherits(run_out, "condition")) {
+      record_optimizer_outcome(
+        budget,
+        success = FALSE,
+        stage = "bootstrap_finetune_trace",
+        condition = run_out
+      )
+      next
+    }
+
+    n_collected <- n_collected + 1L
+    captured <- collect_predictor_traces(collector, target_paths)
+    prediction <- optimizer_forward_output(run_out)
+    row_meta <- if (
+      is.data.frame(run_out) &&
+        "metadata" %in% names(run_out) &&
+        nrow(run_out) > 0L
+    ) {
+      run_out$metadata[[1L]] %||% list()
+    } else {
+      list()
+    }
+
+    # Evaluate metric if supplied
+    keep <- TRUE
+    score_val <- NA_real_
+    if (!is.null(metric)) {
+      metric_res <- tryCatch(
+        {
+          prog_trace <- new_program_trace(
+            events = list(),
+            metadata = row_meta,
+            row_id = row_idx,
+            epoch = 1L
+          )
+          normalize_metric_result(
+            invoke_metric(metric, prediction, row_df, prog_trace)
+          )
+        },
+        error = function(e) e
+      )
+      if (inherits(metric_res, "condition")) {
+        record_optimizer_outcome(
+          budget,
+          success = FALSE,
+          stage = "bootstrap_finetune_trace",
+          condition = metric_res
+        )
+        next
+      }
+      score_val <- metric_res$score
+      keep <- if (is.na(score_val)) {
+        FALSE
+      } else if (!is.null(threshold)) {
+        score_val >= threshold
+      } else {
+        score_val > 0
+      }
+    }
+
+    record_optimizer_usage(
+      budget,
+      list(
+        metric_calls = if (is.null(metric)) 0L else 1L,
+        provider_calls = as.integer(row_meta$provider_calls %||% 1L),
+        input_tokens = as.integer(row_meta$input_tokens %||% 0L),
+        output_tokens = as.integer(row_meta$output_tokens %||% 0L),
+        total_tokens = as.integer(row_meta$total_tokens %||% 0L),
+        known_cost = as.numeric(row_meta$cost %||% 0)
+      ),
+      stage = "bootstrap_finetune_trace",
+      unit_id = unit_id,
+      work_unit = "bootstrap_finetune_row",
+      max_started = 1L
+    )
+    record_optimizer_outcome(
+      budget,
+      success = TRUE,
+      stage = "bootstrap_finetune_trace"
+    )
+    optimizer_budget_complete_unit(budget, unit_id)
+
+    if (!isTRUE(keep)) {
+      next
+    }
+    n_kept <- n_kept + 1L
+    if (!is.na(score_val)) {
+      kept_scores <- c(kept_scores, score_val)
+    }
+
+    for (path in target_paths) {
+      traces <- captured[[path]] %||% list()
+      if (length(traces) == 0L && is_single_root) {
+        traces <- list(list(inputs = example_inputs, output = prediction))
+      }
+      student_target <- graph_target_module(program, path)
+      for (tr in traces) {
+        rec <- finetune_format_chat_record(
+          predictor = student_target,
+          inputs = tr$inputs,
+          output = tr$output,
+          strip_demos = teleprompter@strip_demos,
+          path = path
+        )
+        records_by_path[[path]][[length(records_by_path[[path]]) + 1L]] <- rec
+      }
+    }
+  }
+
+  all_records <- unlist(records_by_path, recursive = FALSE, use.names = FALSE)
+  if (length(all_records) == 0L) {
+    cli::cli_warn(
+      "BootstrapFinetune collected zero qualifying training examples; returning unmodified student copy"
+    )
+    student <- copy_module(program)
+    budget_summary <- optimizer_budget_summary(budget)
+    record_optimization_result(
+      student,
+      optimizer = "BootstrapFinetune",
+      status = if (optimizer_budget_stopped(budget)) "partial" else "completed",
+      best_score = if (length(kept_scores) > 0L) {
+        mean(kept_scores)
+      } else {
+        NA_real_
+      },
+      best_params = list(
+        backend = backend$name,
+        multitask = teleprompter@multitask,
+        n_examples = 0L
+      ),
+      trials = tibble::tibble(),
+      budget = budget_summary,
+      stop_reason = optimization_stop_reason(budget_summary) %||%
+        "no_training_data",
+      extensions = list(
+        backend = backend$name,
+        multitask = teleprompter@multitask,
+        target_paths = target_paths,
+        n_traces_collected = n_collected,
+        n_traces_kept = n_kept,
+        jobs = list(),
+        fine_tuned_models = character()
+      )
+    )
+    return(student)
+  }
+
+  template_chat <- .student_llm %||% .llm %||% program$chat
+  target_model <- teleprompter@target_model %||%
+    if (!is.null(template_chat)) {
+      tryCatch(template_chat$get_model(), error = function(e) NULL)
+    } else {
+      NULL
+    }
+
+  submit_and_poll <- function(dataset, job_name, paths) {
+    if (length(dataset) > 1L) {
+      dataset <- dataset[sample.int(length(dataset))]
+    }
+    job <- backend$start(
+      dataset = dataset,
+      target_model = target_model,
+      train_kwargs = teleprompter@train_kwargs,
+      metadata = list(
+        job_name = job_name,
+        target_paths = paths,
+        multitask = teleprompter@multitask
+      )
+    )
+    if (!inherits(job, "dsprrr_finetune_job")) {
+      job <- new_finetune_job(
+        id = job$id %||% job_name,
+        backend = backend$name,
+        status = job$status %||% "succeeded",
+        target_model = job$target_model %||% target_model,
+        fine_tuned_model = job$fine_tuned_model %||% NULL,
+        n_examples = job$n_examples %||% length(dataset),
+        dataset_path = job$dataset_path %||% NULL,
+        metrics = job$metrics %||% list(),
+        error = job$error %||% NULL
+      )
+    }
+    job <- backend$poll(job)
+    if (!identical(job$status, "succeeded")) {
+      cli::cli_abort(
+        c(
+          "Fine-tuning job {.val {job$id}} did not succeed (status: {.val {job$status}})",
+          if (!is.null(job$error)) c("x" = "{job$error}")
+        ),
+        class = "dsprrr_finetune_job_failed"
+      )
+    }
+    job
+  }
+
+  student <- copy_module(program)
+  jobs <- list()
+  fine_tuned_models <- character()
+
+  if (isTRUE(teleprompter@multitask)) {
+    job <- submit_and_poll(all_records, "multitask", target_paths)
+    jobs[["multitask"]] <- job
+    if (!is.null(job$fine_tuned_model)) {
+      fine_tuned_models[["multitask"]] <- job$fine_tuned_model
+    }
+    ft_chat <- backend$as_chat(job, template_chat = template_chat)
+    for (path in target_paths) {
+      target_mod <- graph_target_module(student, path)
+      if (isTRUE(teleprompter@strip_demos)) {
+        target_mod$demos <- list()
+      }
+      if (!is.null(ft_chat)) {
+        target_mod$chat <- ft_chat
+      }
+    }
+  } else {
+    for (path in target_paths) {
+      path_records <- records_by_path[[path]]
+      if (length(path_records) == 0L) {
+        next
+      }
+      job <- submit_and_poll(path_records, path, path)
+      jobs[[path]] <- job
+      if (!is.null(job$fine_tuned_model)) {
+        fine_tuned_models[[path]] <- job$fine_tuned_model
+      }
+      ft_chat <- backend$as_chat(job, template_chat = template_chat)
+      target_mod <- graph_target_module(student, path)
+      if (isTRUE(teleprompter@strip_demos)) {
+        target_mod$demos <- list()
+      }
+      if (!is.null(ft_chat)) {
+        target_mod$chat <- ft_chat
+      }
+    }
+  }
+
+  if (!is_single_root) {
+    module_graph_refresh_all(student)
+  }
+
+  budget_summary <- optimizer_budget_summary(budget)
+  job_summaries <- lapply(jobs, finetune_job_summary)
+  trials <- tibble::tibble(
+    trial_id = seq_along(job_summaries),
+    job_id = vapply(job_summaries, `[[`, character(1), "id"),
+    target = names(job_summaries),
+    status = vapply(job_summaries, `[[`, character(1), "status"),
+    n_examples = vapply(job_summaries, `[[`, integer(1), "n_examples"),
+    fine_tuned_model = vapply(
+      job_summaries,
+      `[[`,
+      character(1),
+      "fine_tuned_model"
+    )
+  )
+
+  record_optimization_result(
+    student,
+    optimizer = "BootstrapFinetune",
+    status = if (optimizer_budget_stopped(budget)) "partial" else "completed",
+    best_score = if (length(kept_scores) > 0L) mean(kept_scores) else NA_real_,
+    best_trial = if (nrow(trials) > 0L) 1L else NULL,
+    best_params = list(
+      backend = backend$name,
+      multitask = teleprompter@multitask,
+      n_examples = length(all_records),
+      n_jobs = length(jobs)
+    ),
+    trials = trials,
+    lineage = list(
+      target_paths = target_paths,
+      fine_tuned_models = fine_tuned_models
+    ),
+    budget = budget_summary,
+    stop_reason = optimization_stop_reason(budget_summary),
+    extensions = list(
+      backend = backend$name,
+      multitask = teleprompter@multitask,
+      strip_demos = teleprompter@strip_demos,
+      target_model = target_model,
+      target_paths = target_paths,
+      n_traces_collected = n_collected,
+      n_traces_kept = n_kept,
+      jobs = job_summaries,
+      fine_tuned_models = fine_tuned_models
+    )
+  )
+
+  student
+}
+
+# Print a BootstrapFinetune object through its S7 method.
+print_bootstrap_finetune <- function(x, ...) {
+  cli::cli_h3("BootstrapFinetune Teleprompter")
+  cli::cli_text(
+    "{.field backend}: {if (is.null(x@backend)) 'jsonl (default)' else x@backend$name}"
+  )
+  cli::cli_text(
+    "{.field target_model}: {x@target_model %||% '(inferred from Chat)'}"
+  )
+  cli::cli_text("{.field multitask}: {x@multitask}")
+  cli::cli_text("{.field strip_demos}: {x@strip_demos}")
+  if (!is.null(x@metric_threshold)) {
+    cli::cli_text("{.field metric_threshold}: {x@metric_threshold}")
+  }
+  if (!is.null(x@seed)) {
+    cli::cli_text("{.field seed}: {x@seed}")
+  }
+  invisible(x)
+}

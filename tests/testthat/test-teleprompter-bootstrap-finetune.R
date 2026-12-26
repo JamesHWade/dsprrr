@@ -1,0 +1,288 @@
+# Tests for BootstrapFinetune teleprompter and fine-tuning backends (#232)
+
+test_that("BootstrapFinetune validates properties and prints cleanly", {
+  tp <- BootstrapFinetune(
+    metric = metric_exact_match(field = "answer"),
+    target_model = "gpt-4o-mini-2024-07-18",
+    multitask = TRUE,
+    train_kwargs = list(n_epochs = 2L)
+  )
+  expect_s3_class(tp, "dsprrr::BootstrapFinetune")
+  expect_s3_class(tp, "dsprrr::Teleprompter")
+  expect_identical(tp@target_model, "gpt-4o-mini-2024-07-18")
+  expect_true(tp@multitask)
+  expect_true(tp@strip_demos)
+  expect_message(print(tp), "BootstrapFinetune")
+
+  expect_error(BootstrapFinetune(backend = list()), "dsprrr_finetune_backend")
+  expect_error(BootstrapFinetune(target_model = ""), "non-empty string")
+  expect_error(BootstrapFinetune(train_kwargs = list(1L, 2L)), "named list")
+})
+
+test_that("BootstrapFinetune distills filtered teacher traces to JSONL and strips demos", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  out_dir <- withr::local_tempdir()
+  ft_chat <- new_test_chat(
+    model = "ft:student-model-v1",
+    chat_structured = function(prompt, type, ...) list(answer = "distilled")
+  )
+  backend <- finetune_jsonl_backend(
+    dir = out_dir,
+    chat_factory = function(job, template_chat) ft_chat
+  )
+  expect_message(print(backend), "Fine-Tuning Backend")
+
+  # Teacher has few-shot demos; student should get demos stripped and ft_chat attached
+  teacher <- module(
+    signature("question -> answer", instructions = "Answer concisely."),
+    demos = list(list(
+      inputs = list(question = "demo_q"),
+      output = list(answer = "demo_a")
+    ))
+  )
+  student_base <- module(
+    signature("question -> answer", instructions = "Answer concisely."),
+    demos = teacher$demos
+  )
+
+  teacher_chat <- new_test_chat(
+    model = "teacher-large",
+    chat_structured = function(prompt, type, ...) {
+      if (grepl("q_bad", prompt, fixed = TRUE)) {
+        list(answer = "wrong")
+      } else {
+        list(answer = "good")
+      }
+    }
+  )
+
+  trainset <- data.frame(
+    question = c("q1", "q_bad", "q2"),
+    answer = c("good", "good", "good")
+  )
+
+  compiled <- compile(
+    student_base,
+    BootstrapFinetune(
+      metric = metric_exact_match(field = "answer"),
+      backend = backend,
+      target_model = "student-small",
+      strip_demos = TRUE,
+      seed = 42L
+    ),
+    trainset,
+    teacher = teacher,
+    .llm = teacher_chat
+  )
+
+  # Demos stripped on fine-tuned student and ft_chat attached
+  expect_length(compiled$demos, 0L)
+  expect_identical(compiled$chat$get_model(), "ft:student-model-v1")
+
+  res <- optimization_result(compiled)
+  expect_identical(res$optimizer, "BootstrapFinetune")
+  expect_identical(res$status, "completed")
+  ext <- res$extensions$bootstrap_finetune
+  expect_identical(ext$n_traces_collected, 3L)
+  expect_identical(ext$n_traces_kept, 2L)
+  expect_identical(ext$backend, "jsonl")
+
+  # Verify exported JSONL format (valid chat SFT lines, no demos in user msg)
+  jsonl_path <- ext$jobs$multitask$dataset_path
+  expect_true(file.exists(jsonl_path))
+  lines <- readLines(jsonl_path)
+  expect_length(lines, 2L)
+  parsed <- lapply(lines, jsonlite::fromJSON, simplifyVector = FALSE)
+  for (rec in parsed) {
+    expect_named(rec, "messages")
+    roles <- vapply(rec$messages, `[[`, character(1), "role")
+    expect_identical(roles, c("system", "user", "assistant"))
+    expect_identical(rec$messages[[1L]]$content, "Answer concisely.")
+    expect_false(grepl("demo_q", rec$messages[[2L]]$content, fixed = TRUE))
+    expect_match(rec$messages[[3L]]$content, '"answer":"good"', fixed = TRUE)
+  }
+
+  # Artifact persistence works cleanly
+  art <- program_artifact(compiled)
+  expect_s3_class(art, "dsprrr_program_artifact")
+})
+
+test_that("BootstrapFinetune supports unlabeled distillation and multitask = FALSE pipelines", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  step1 <- module(signature("question -> draft", instructions = "Draft step"))
+  step2 <- module(signature("draft -> answer", instructions = "Final step"))
+  pipe_prog <- pipeline(step1, step2)
+
+  teacher_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      if ("draft" %in% names(type@properties)) {
+        list(draft = "drafted")
+      } else {
+        list(answer = "finalized")
+      }
+    }
+  )
+
+  # Unlabeled trainset (no answer column, metric = NULL)
+  unlabeled <- data.frame(question = c("u1", "u2"))
+
+  # Case 1: multitask = TRUE -> 1 combined job with 4 records (2 rows x 2 steps)
+  dir_mt <- withr::local_tempdir()
+  comp_mt <- compile(
+    pipe_prog,
+    BootstrapFinetune(
+      metric = NULL,
+      backend = finetune_jsonl_backend(dir = dir_mt),
+      target_model = "small-base",
+      multitask = TRUE
+    ),
+    unlabeled,
+    .llm = teacher_chat
+  )
+  ext_mt <- optimization_result(comp_mt)$extensions$bootstrap_finetune
+  expect_length(ext_mt$jobs, 1L)
+  expect_identical(ext_mt$jobs$multitask$n_examples, 4L)
+
+  # Case 2: multitask = FALSE -> 2 separate jobs, distinct fine-tuned chats per step
+  dir_sep <- withr::local_tempdir()
+  assigned_models <- character()
+  sep_backend <- finetune_jsonl_backend(
+    dir = dir_sep,
+    chat_factory = function(job, template_chat) {
+      m <- paste0("ft:", job$id)
+      assigned_models <<- c(assigned_models, m)
+      new_test_chat(model = m)
+    }
+  )
+  comp_sep <- compile(
+    pipe_prog,
+    BootstrapFinetune(
+      metric = NULL,
+      backend = sep_backend,
+      target_model = "small-base",
+      multitask = FALSE
+    ),
+    unlabeled,
+    .llm = teacher_chat
+  )
+  ext_sep <- optimization_result(comp_sep)$extensions$bootstrap_finetune
+  expect_length(ext_sep$jobs, 2L)
+  expect_length(assigned_models, 2L)
+  expect_false(identical(
+    comp_sep$steps[[1L]]@module$chat$get_model(),
+    comp_sep$steps[[2L]]@module$chat$get_model()
+  ))
+})
+
+test_that("finetune_openai_backend uploads, polls, attaches fine-tuned chat, and cancels cleanly", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  req_log <- list()
+  poll_count <- 0L
+  mock_transport <- function(req) {
+    req_log[[length(req_log) + 1L]] <<- list(url = req$url, method = req$method)
+    if (grepl("/files$", req$url)) {
+      return(list(id = "file-abc123", object = "file"))
+    }
+    if (grepl("/fine_tuning/jobs$", req$url)) {
+      return(list(
+        id = "ftjob-xyz789",
+        status = "queued",
+        model = "gpt-4o-mini-2024-07-18"
+      ))
+    }
+    if (grepl("/fine_tuning/jobs/ftjob-xyz789/cancel$", req$url)) {
+      return(list(id = "ftjob-xyz789", status = "cancelled"))
+    }
+    if (grepl("/fine_tuning/jobs/ftjob-xyz789$", req$url)) {
+      poll_count <<- poll_count + 1L
+      if (poll_count == 1L) {
+        return(list(id = "ftjob-xyz789", status = "running"))
+      }
+      return(list(
+        id = "ftjob-xyz789",
+        status = "succeeded",
+        fine_tuned_model = "ft:gpt-4o-mini:org:custom:999"
+      ))
+    }
+    stop("Unexpected URL: ", req$url)
+  }
+
+  backend <- finetune_openai_backend(
+    api_key = "sk-test-offline",
+    base_url = "https://mock.openai.local/v1",
+    poll_interval = 0,
+    max_wait = 30,
+    .transport = mock_transport
+  )
+
+  mod <- module(signature("question -> answer", instructions = "Solve it."))
+  teacher_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) list(answer = "42")
+  )
+  trainset <- data.frame(question = c("q1", "q2"), answer = c("42", "42"))
+
+  compiled <- compile(
+    mod,
+    BootstrapFinetune(
+      metric = metric_exact_match(field = "answer"),
+      backend = backend,
+      target_model = "gpt-4o-mini-2024-07-18",
+      train_kwargs = list(n_epochs = 3L, suffix = "dsprrr")
+    ),
+    trainset,
+    .llm = teacher_chat
+  )
+
+  expect_identical(poll_count, 2L)
+  expect_identical(
+    compiled$chat$get_model(),
+    "ft:gpt-4o-mini:org:custom:999"
+  )
+  ext <- optimization_result(compiled)$extensions$bootstrap_finetune
+  expect_identical(
+    ext$fine_tuned_models[["multitask"]],
+    "ft:gpt-4o-mini:org:custom:999"
+  )
+
+  # Cancel endpoint works cleanly
+  cancelled <- backend$cancel(dsprrr:::new_finetune_job(
+    id = "ftjob-xyz789",
+    backend = "openai",
+    status = "running"
+  ))
+  expect_identical(cancelled$status, "cancelled")
+
+  # Failed cloud job raises structured error
+  fail_backend <- finetune_backend(
+    name = "failing",
+    start = function(dataset, target_model, train_kwargs, metadata) {
+      dsprrr:::new_finetune_job(
+        id = "fail-1",
+        backend = "failing",
+        status = "failed",
+        error = "dataset too small"
+      )
+    }
+  )
+  expect_error(
+    compile(
+      mod,
+      BootstrapFinetune(
+        metric = metric_exact_match(field = "answer"),
+        backend = fail_backend
+      ),
+      trainset,
+      .llm = teacher_chat
+    ),
+    class = "dsprrr_finetune_job_failed"
+  )
+})

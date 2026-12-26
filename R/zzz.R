@@ -18,6 +18,7 @@
     BootstrapFewShotWithRandomSearch
   ) <- print_bootstrap_few_shot_random_search
   S7::method(print, BootstrapFewShot) <- print_bootstrap_few_shot
+  S7::method(print, BootstrapFinetune) <- print_bootstrap_finetune
   S7::method(print, COPRO) <- print_copro
   S7::method(print, GEPA) <- print_gepa
   S7::method(print, AutoResearch) <- print_auto_research
@@ -47,6 +48,7 @@
     list(GridSearchTeleprompter, "compile_gridsearch"),
     list(BootstrapFewShot, "compile_bootstrap"),
     list(BootstrapFewShotWithRandomSearch, "compile_bootstrap_rs"),
+    list(BootstrapFinetune, "compile_bootstrap_finetune"),
     list(BetterTogether, "compile_better_together"),
     list(Omni, "compile_omni"),
     list(AutoResearch, "compile_autoresearch"),
