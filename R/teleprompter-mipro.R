@@ -22,13 +22,14 @@
 #'   rows, plus [BootstrapFewShot()] runs with different seeds. Because
 #'   BootstrapFewShot does not currently shuffle rows, the bootstrapped sets
 #'   are often identical.
-#' * Instructions: the program's own instructions, plus variants that append a
-#'   short dataset summary (the input and output column names) and one tip
-#'   from a fixed list: "Be concise and accurate.", "Reason step-by-step before
-#'   answering.", "Only use information in the inputs.", "Avoid assumptions;
-#'   stick to the data." and "Return only the final output field." Unlike
-#'   DSPy's MIPROv2, no model writes instructions, so there are at most six
-#'   distinct instruction candidates.
+#' * Instructions: the program's own instructions, plus candidate rewrites.
+#'   When `prompt_model` is provided or `propose_instructions = TRUE`, MIPROv2
+#'   uses a grounded LLM proposer (calling `prompt_model %||% .llm` on a fresh,
+#'   turn-cleared clone with `init_temperature`) that summarizes the dataset,
+#'   inspects sampled demonstrations and signature fields, and proposes diverse
+#'   task-specific instructions. When disabled (`propose_instructions = FALSE`)
+#'   or when no prompt Chat is available or a proposal fails, MIPROv2 falls back
+#'   cleanly to deterministic tip-based variants (up to 6 distinct candidates).
 #'
 #' ## Search
 #'
@@ -80,6 +81,19 @@
 #'   search. `NULL` (the default) uses the `.llm` passed to [compile()]. The
 #'   demonstration runs always use `.llm`, and the compiled program does not
 #'   keep `task_model`.
+#' @param prompt_model Optional ellmer Chat used to summarize the dataset and
+#'   propose grounded instruction candidates. Each proposal uses a fresh,
+#'   turn-cleared clone so the supplied Chat is never mutated. When `NULL` (the
+#'   default) and `propose_instructions = TRUE`, `.llm` is used instead.
+#' @param init_temperature Optional sampling temperature applied to cloned
+#'   `prompt_model` calls during instruction proposal (default `1.0`). Set to
+#'   `NULL` to keep the prompt Chat's configured temperature unchanged.
+#' @param propose_instructions Optional logical controlling whether MIPROv2
+#'   calls an LLM to propose grounded instruction candidates. `NULL` (the
+#'   default) enables LLM proposals automatically when `prompt_model` is
+#'   supplied and uses static tips otherwise. `TRUE` enables LLM proposals using
+#'   `prompt_model %||% .llm` (falling back cleanly to static tips if
+#'   unavailable); `FALSE` always uses static tips.
 #' @param trial_temperature Optional temperature for scoring candidates. The
 #'   default `NULL` preserves each predictor's settings. The override applies
 #'   only during search. Each trial has a separate response cache entry,
@@ -141,6 +155,21 @@ MIPROv2 <- S7::new_class(
   parent = Teleprompter,
   properties = list(
     task_model = prop_optional_chat("task_model"),
+    prompt_model = prop_optional_chat("prompt_model"),
+    init_temperature = prop_optional_temperature(
+      "init_temperature",
+      default = 1.0
+    ),
+    propose_instructions = S7::new_property(
+      S7::class_any,
+      default = NULL,
+      validator = function(value) {
+        if (!is.null(value) && !rlang::is_bool(value)) {
+          return("propose_instructions must be TRUE, FALSE, or NULL")
+        }
+        NULL
+      }
+    ),
     teacher_settings = prop_bootstrap_teacher_settings(),
     max_bootstrapped_demos = prop_scalar_int(
       "max_bootstrapped_demos",
@@ -412,7 +441,23 @@ compile_mipro <- function(
           .llm = teleprompter@task_model %||% .llm,
           registry = registry,
           path = "task_runtime"
-        )
+        ),
+        propose_instructions = mipro_use_llm_proposer(teleprompter),
+        init_temperature = if (mipro_use_llm_proposer(teleprompter)) {
+          teleprompter@init_temperature
+        } else {
+          NULL
+        },
+        prompt_runtime = if (mipro_use_llm_proposer(teleprompter)) {
+          optimizer_checkpoint_effective_runtime_identity(
+            program,
+            .llm = teleprompter@prompt_model %||% .llm,
+            registry = registry,
+            path = "prompt_runtime"
+          )
+        } else {
+          NULL
+        }
       ),
       control = control,
       initial_state = list(
@@ -540,7 +585,9 @@ compile_mipro <- function(
         program = program,
         trainset = trainset,
         teleprompter = teleprompter,
-        max_candidates = settings$instruction_candidates
+        max_candidates = settings$instruction_candidates,
+        .llm = .llm,
+        budget = budget
       )
     } else {
       generate_mipro_instruction_candidates(
@@ -548,7 +595,9 @@ compile_mipro <- function(
         trainset = trainset,
         demo_candidates = demo_candidates,
         teleprompter = teleprompter,
-        max_candidates = settings$instruction_candidates
+        max_candidates = settings$instruction_candidates,
+        .llm = .llm,
+        budget = budget
       )
     }
     state$instruction_candidates <- instruction_candidates
@@ -963,19 +1012,180 @@ mipro_bootstrap_seeds <- function(seed, n) {
   as.integer(sample.int(10000L, n))
 }
 
+mipro_use_llm_proposer <- function(teleprompter) {
+  if (!is.null(teleprompter@propose_instructions)) {
+    return(isTRUE(teleprompter@propose_instructions))
+  }
+  !is.null(teleprompter@prompt_model)
+}
+
+mipro_clone_prompt_chat <- function(chat, temperature = NULL) {
+  cloned <- clone_ellmer_chat(chat, arg = "prompt_model", reset_turns = TRUE)
+  if (!is.null(temperature)) {
+    cloned <- apply_chat_params(cloned, list(temperature = temperature))
+  }
+  cloned
+}
+
+mipro_prompt_chat_call <- function(
+  chat,
+  prompt,
+  temperature = NULL,
+  budget = NULL,
+  unit_id = NULL
+) {
+  if (!is.null(budget) && optimizer_budget_stopped(budget)) {
+    return(NULL)
+  }
+  cloned <- mipro_clone_prompt_chat(chat, temperature = temperature)
+  invoke <- function() {
+    chat_formals <- names(formals(cloned$chat))
+    args <- list(prompt)
+    if ("echo" %in% chat_formals) {
+      args$echo <- "none"
+    }
+    tryCatch(
+      do.call(cloned$chat, args),
+      error = function(e) {
+        cli::cli_warn(
+          "MIPROv2 instruction proposal call failed; falling back to static candidate: {conditionMessage(e)}",
+          class = "dsprrr_mipro_proposal_warning"
+        )
+        NULL
+      }
+    )
+  }
+
+  response <- if (!is.null(budget)) {
+    req <- optimizer_budgeted_provider_call(
+      budget = budget,
+      model = cloned,
+      stage = "mipro_instruction_proposal",
+      unit_id = unit_id %||% "mipro:propose",
+      call = invoke,
+      success = function(value, condition) {
+        is.null(condition) &&
+          is.character(value) &&
+          length(value) == 1L &&
+          !is.na(value) &&
+          nzchar(trimws(value))
+      }
+    )
+    req$value
+  } else {
+    invoke()
+  }
+
+  if (!is.character(response) || length(response) != 1L || is.na(response)) {
+    return(NULL)
+  }
+  cleaned <- trimws(response)
+  cleaned <- gsub("^```(?:text|markdown)?\\s*\\n?", "", cleaned)
+  cleaned <- gsub("\\n?```$", "", cleaned)
+  cleaned <- trimws(cleaned)
+  if (nzchar(cleaned)) cleaned else NULL
+}
+
+mipro_format_sample_rows <- function(trainset, signature, max_rows = 4L) {
+  n <- min(nrow(trainset), as.integer(max_rows))
+  if (n <= 0L) {
+    return("(no rows)")
+  }
+  input_names <- get_input_names(signature)
+  output_col <- find_output_column(trainset, input_names)
+  cols <- unique(c(
+    intersect(input_names, names(trainset)),
+    if (!is.null(output_col) && output_col %in% names(trainset)) output_col
+  ))
+  if (length(cols) == 0L) {
+    cols <- names(trainset)[seq_len(min(ncol(trainset), 4L))]
+  }
+
+  lines <- vapply(
+    seq_len(n),
+    function(i) {
+      fields <- vapply(
+        cols,
+        function(col) {
+          val <- format_prompt_value(trainset[[col]][[i]])
+          if (nchar(val) > 120L) {
+            val <- paste0(substr(val, 1L, 117L), "...")
+          }
+          paste0(col, ": ", val)
+        },
+        character(1)
+      )
+      paste0("- ", paste(fields, collapse = " | "))
+    },
+    character(1)
+  )
+  paste(lines, collapse = "\n")
+}
+
+mipro_sample_demos_excerpt <- function(
+  demo_candidates,
+  signature,
+  max_demos = 3L
+) {
+  if (!is.list(demo_candidates) || length(demo_candidates) == 0L) {
+    return("")
+  }
+  demos <- list()
+  for (cand in demo_candidates) {
+    if (is.list(cand$demos) && length(cand$demos) > 0L) {
+      demos <- c(demos, cand$demos)
+    }
+    if (length(demos) >= max_demos) {
+      break
+    }
+  }
+  if (length(demos) == 0L) {
+    return("")
+  }
+  demos <- demos[seq_len(min(length(demos), max_demos))]
+  format_demos(demos, signature)
+}
+
+mipro_proposal_tips <- function() {
+  c(
+    "Be concise and accurate.",
+    "Reason step-by-step before answering.",
+    "Only use information in the inputs.",
+    "Avoid assumptions; stick to the data.",
+    "Return only the final output field.",
+    "Adopt a domain-expert perspective tailored to this dataset.",
+    "Explicitly handle edge cases and ambiguous inputs carefully.",
+    "Keep formatting strict and consistent across every example.",
+    "Prioritize high-precision criteria that separate closely related outputs.",
+    "Verify the answer against all supplied input fields before responding.",
+    "Use clear, concrete decision rules grounded in the examples."
+  )
+}
+
 generate_mipro_instruction_candidates <- function(
   program,
   trainset,
   demo_candidates,
   teleprompter,
-  max_candidates
+  max_candidates,
+  .llm = NULL,
+  budget = NULL
 ) {
+  prompt_chat <- if (mipro_use_llm_proposer(teleprompter)) {
+    teleprompter@prompt_model %||% .llm
+  } else {
+    NULL
+  }
   generate_mipro_instruction_candidates_for_signature(
     signature = program$signature,
     summary_signature = program$signature,
     trainset = trainset,
     max_candidates = max_candidates,
-    seed = teleprompter@seed
+    seed = teleprompter@seed,
+    demo_candidates = demo_candidates,
+    prompt_chat = prompt_chat,
+    init_temperature = teleprompter@init_temperature,
+    budget = budget
   )
 }
 
@@ -984,16 +1194,20 @@ generate_mipro_instruction_candidates_for_signature <- function(
   summary_signature,
   trainset,
   max_candidates,
-  seed
+  seed,
+  demo_candidates = list(),
+  prompt_chat = NULL,
+  init_temperature = 1.0,
+  budget = NULL,
+  component_path = "$"
 ) {
   base <- signature@instructions
   if (!nzchar(base)) {
     base <- "Use the inputs to produce the requested output."
   }
 
-  dataset_summary <- summarize_mipro_dataset(trainset, summary_signature)
-
-  tips <- c(
+  static_summary <- summarize_mipro_dataset(trainset, summary_signature)
+  static_tips <- c(
     "Be concise and accurate.",
     "Reason step-by-step before answering.",
     "Only use information in the inputs.",
@@ -1001,31 +1215,161 @@ generate_mipro_instruction_candidates_for_signature <- function(
     "Return only the final output field."
   )
 
-  tip_count <- max(0L, max_candidates - 1L)
-  sampled_tips <- if (tip_count == 0L) {
-    character(0)
-  } else if (!is.null(seed)) {
-    withr::with_seed(
-      as.integer(seed),
-      sample(tips, size = min(tip_count, length(tips)))
+  candidates <- list(
+    list(
+      id = "base",
+      instructions = base,
+      params = list(id = "base", tip = NA_character_, source = "base")
     )
-  } else {
-    sample(tips, size = min(tip_count, length(tips)))
+  )
+
+  target_proposals <- max(0L, as.integer(max_candidates) - 1L)
+  if (target_proposals == 0L) {
+    return(candidates)
   }
 
-  candidates <- list()
+  # Grounded LLM instruction proposer (DSPy GroundedProposer-style)
+  if (!is.null(prompt_chat)) {
+    sample_rows <- mipro_format_sample_rows(trainset, summary_signature)
+    demos_excerpt <- mipro_sample_demos_excerpt(demo_candidates, signature)
 
-  candidates[[length(candidates) + 1L]] <- list(
-    id = "base",
-    instructions = base,
-    params = list(id = "base", tip = NA_character_)
-  )
+    summary_prompt <- paste(
+      "Summarize the following task dataset in 2-3 concise sentences.",
+      "Describe the domain, input patterns, and output conventions.",
+      "",
+      static_summary,
+      "",
+      "Sample rows:",
+      sample_rows,
+      sep = "\n"
+    )
+    llm_summary <- mipro_prompt_chat_call(
+      chat = prompt_chat,
+      prompt = summary_prompt,
+      temperature = init_temperature,
+      budget = budget,
+      unit_id = paste0("mipro:dataset_summary:", component_path)
+    )
+    grounded_summary <- llm_summary %||% static_summary
+
+    all_tips <- mipro_proposal_tips()
+    tip_order <- if (!is.null(seed)) {
+      withr::with_seed(
+        as.integer(seed),
+        sample(
+          all_tips,
+          size = target_proposals,
+          replace = target_proposals > length(all_tips)
+        )
+      )
+    } else {
+      sample(
+        all_tips,
+        size = target_proposals,
+        replace = target_proposals > length(all_tips)
+      )
+    }
+
+    seen_instructions <- base
+    for (i in seq_len(target_proposals)) {
+      tip <- tip_order[[i]]
+      proposal_prompt <- paste(
+        c(
+          "You are an expert prompt engineer optimizing instructions for an LLM module.",
+          "",
+          "Dataset summary:",
+          grounded_summary,
+          "",
+          paste0(
+            "Target module inputs: ",
+            paste(get_input_names(signature), collapse = ", ")
+          ),
+          paste0(
+            "Target module outputs: ",
+            paste(
+              signature_output_field_names(signature@output_type),
+              collapse = ", "
+            )
+          ),
+          "",
+          "Current base instructions:",
+          base,
+          if (nzchar(demos_excerpt)) {
+            c("", "Sample demonstrations:", demos_excerpt)
+          },
+          "",
+          paste0("Guidance tip for candidate ", i, ": ", tip),
+          "",
+          "Write one improved, self-contained system instruction for this module.",
+          "Return ONLY the instruction text."
+        ),
+        collapse = "\n"
+      )
+
+      proposed <- mipro_prompt_chat_call(
+        chat = prompt_chat,
+        prompt = proposal_prompt,
+        temperature = init_temperature,
+        budget = budget,
+        unit_id = paste0("mipro:propose:", component_path, ":", i)
+      )
+
+      if (!is.null(proposed) && !proposed %in% seen_instructions) {
+        seen_instructions <- c(seen_instructions, proposed)
+        candidates[[length(candidates) + 1L]] <- list(
+          id = sprintf("proposed_%02d", i),
+          instructions = proposed,
+          params = list(
+            id = sprintf("proposed_%02d", i),
+            tip = tip,
+            source = "llm",
+            dataset_summary = grounded_summary
+          )
+        )
+      } else {
+        fallback_tip <- static_tips[[((i - 1L) %% length(static_tips)) + 1L]]
+        fallback_instr <- paste(
+          base,
+          static_summary,
+          fallback_tip,
+          sep = "\n\n"
+        )
+        if (!fallback_instr %in% seen_instructions) {
+          seen_instructions <- c(seen_instructions, fallback_instr)
+          candidates[[length(candidates) + 1L]] <- list(
+            id = paste0(
+              "tip_",
+              gsub("[^a-z]+", "_", tolower(fallback_tip))
+            ),
+            instructions = fallback_instr,
+            params = list(
+              id = fallback_tip,
+              tip = fallback_tip,
+              source = "static_fallback"
+            )
+          )
+        }
+      }
+    }
+
+    return(candidates)
+  }
+
+  # Deterministic static tip candidates when LLM proposer is disabled/unavailable
+  sampled_tips <- if (!is.null(seed)) {
+    withr::with_seed(
+      as.integer(seed),
+      sample(static_tips, size = min(target_proposals, length(static_tips)))
+    )
+  } else {
+    sample(static_tips, size = min(target_proposals, length(static_tips)))
+  }
 
   for (tip in sampled_tips) {
     candidates[[length(candidates) + 1L]] <- list(
       id = paste0("tip_", gsub("[^a-z]+", "_", tolower(tip))),
-      instructions = paste(base, dataset_summary, tip, sep = "\n\n"),
-      params = list(id = tip, tip = tip)
+      instructions = paste(base, static_summary, tip, sep = "\n\n"),
+      params = list(id = tip, tip = tip, source = "static")
     )
   }
 
@@ -1036,7 +1380,9 @@ generate_mipro_component_instruction_candidates <- function(
   program,
   trainset,
   teleprompter,
-  max_candidates
+  max_candidates,
+  .llm = NULL,
+  budget = NULL
 ) {
   predictors <- mipro_named_predictors(program)
   if (length(predictors) == 0L) {
@@ -1046,8 +1392,14 @@ generate_mipro_component_instruction_candidates <- function(
     )
   }
 
+  prompt_chat <- if (mipro_use_llm_proposer(teleprompter)) {
+    teleprompter@prompt_model %||% .llm
+  } else {
+    NULL
+  }
+
   by_path <- Map(
-    function(predictor, index) {
+    function(predictor, path, index) {
       seed <- if (is.null(teleprompter@seed)) {
         NULL
       } else {
@@ -1058,10 +1410,15 @@ generate_mipro_component_instruction_candidates <- function(
         summary_signature = program$signature,
         trainset = trainset,
         max_candidates = max_candidates,
-        seed = seed
+        seed = seed,
+        prompt_chat = prompt_chat,
+        init_temperature = teleprompter@init_temperature,
+        budget = budget,
+        component_path = path
       )
     },
     predictor = unname(predictors),
+    path = names(predictors),
     index = seq_along(predictors)
   )
   names(by_path) <- names(predictors)

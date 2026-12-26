@@ -1,5 +1,9 @@
 # dsprrr (development version)
 
+* Added an LLM-backed grounded instruction proposer and optional `prompt_model`,
+  `init_temperature`, and `propose_instructions` controls to `MIPROv2()`,
+  grounding instruction proposals in dataset summaries and sampled
+  demonstrations with clean fallback to static tips (#224).
 * Added System One / Decisions API support via `system_one_module()`
   (OpenRouter `/api/v1/decisions`, TypeSafe `/v1/systemone`, and Ollama
   `/v1/systemone`) mapping signature fields to `choice`, `noul`, and `score`

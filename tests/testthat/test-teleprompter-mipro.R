@@ -82,8 +82,142 @@ test_that("MIPROv2 validates properties", {
   expect_error(MIPROv2(task_model = function(...) NULL), "ellmer Chat")
   expect_error(MIPROv2(task_model = list(chat = identity)), "ellmer Chat")
 
-  expect_error(MIPROv2(prompt_model = task_model), "unused argument")
-  expect_error(MIPROv2(init_temperature = 1), "unused argument")
+  expect_identical(MIPROv2(prompt_model = task_model)@prompt_model, task_model)
+  expect_equal(MIPROv2(init_temperature = 0.7)@init_temperature, 0.7)
+  expect_true(MIPROv2(propose_instructions = TRUE)@propose_instructions)
+  expect_error(MIPROv2(prompt_model = list(chat = identity)), "ellmer Chat")
+  expect_error(MIPROv2(propose_instructions = "yes"), "TRUE, FALSE, or NULL")
+})
+
+test_that("MIPROv2 generates LLM-grounded instruction candidates with prompt_model and falls back cleanly", {
+  local_reset_cache()
+  prompts_seen <- character()
+  proposal_idx <- 0L
+
+  prompt_chat <- new_test_chat(
+    chat = function(prompt, ...) {
+      prompts_seen <<- c(prompts_seen, prompt)
+      if (grepl("Summarize the following task dataset", prompt)) {
+        return(
+          "Short arithmetic question answering dataset mapping expressions to numeric strings."
+        )
+      }
+      proposal_idx <<- proposal_idx + 1L
+      paste0(
+        "Grounded instruction variant ",
+        proposal_idx,
+        ": compute exact arithmetic."
+      )
+    }
+  )
+
+  task_chat <- new_test_chat(
+    chat_structured = function(prompt, ...) {
+      if (grepl("Grounded instruction variant", prompt)) {
+        list(answer = "4")
+      } else {
+        list(answer = "0")
+      }
+    }
+  )
+
+  sig <- signature(
+    "question -> answer",
+    instructions = "Answer math questions."
+  )
+  mod <- module(sig)
+  trainset <- data.frame(
+    question = c("2+2", "3+1", "1+3"),
+    answer = c("4", "4", "4"),
+    stringsAsFactors = FALSE
+  )
+
+  tp <- MIPROv2(
+    metric = metric_exact_match(field = "answer"),
+    prompt_model = prompt_chat,
+    init_temperature = 0.9,
+    auto = NULL,
+    num_candidates = 8L,
+    max_bootstrapped_demos = 0L,
+    max_labeled_demos = 1L,
+    seed = 42L
+  )
+
+  compiled <- compile(mod, tp, trainset, .llm = task_chat)
+  meta <- mipro_test_metadata(compiled)
+
+  # 1 dataset summary + 7 proposals (exceeds old static cap of 6!)
+  expect_length(meta$instruction_candidates, 8L)
+  sources <- vapply(meta$instruction_candidates, `[[`, character(1), "source")
+  expect_identical(sources[[1L]], "base")
+  expect_true(all(sources[-1L] == "llm"))
+  expect_true(any(grepl(
+    "Short arithmetic question answering dataset",
+    prompts_seen
+  )))
+  expect_true(any(grepl("Sample demonstrations:", prompts_seen)))
+  expect_match(
+    compiled$signature@instructions,
+    "Grounded instruction variant"
+  )
+  # Caller prompt_chat was never mutated
+  expect_length(prompt_chat$get_turns(), 0L)
+  expect_null(prompt_chat$get_model_object()@params$temperature)
+
+  # propose_instructions = TRUE without prompt_model uses .llm
+  llm_prompts <- 0L
+  shared_chat <- new_test_chat(
+    chat = function(prompt, ...) {
+      llm_prompts <<- llm_prompts + 1L
+      paste0("Shared LLM instruction ", llm_prompts)
+    },
+    chat_structured = function(...) list(answer = "4")
+  )
+  tp_shared <- MIPROv2(
+    metric = metric_exact_match(field = "answer"),
+    propose_instructions = TRUE,
+    auto = NULL,
+    num_candidates = 5L,
+    max_bootstrapped_demos = 0L,
+    max_labeled_demos = 0L,
+    seed = 7L
+  )
+  res_shared <- compile(mod, tp_shared, trainset, .llm = shared_chat)
+  expect_gte(llm_prompts, 5L)
+  expect_identical(
+    mipro_test_metadata(res_shared)$instruction_candidates[[2L]]$source,
+    "llm"
+  )
+
+  # Failing prompt_model falls back cleanly to static tips with warning
+  failing_prompt <- new_test_chat(
+    chat = function(...) stop("proposer offline")
+  )
+  tp_fb <- MIPROv2(
+    metric = metric_exact_match(field = "answer"),
+    prompt_model = failing_prompt,
+    auto = NULL,
+    num_candidates = 5L,
+    max_bootstrapped_demos = 0L,
+    max_labeled_demos = 0L,
+    seed = 7L
+  )
+  res_fb <- suppressWarnings(compile(mod, tp_fb, trainset, .llm = task_chat))
+  expect_identical(
+    mipro_test_metadata(res_fb)$instruction_candidates[[2L]]$source,
+    "static_fallback"
+  )
+  suppressWarnings(expect_warning(
+    dsprrr:::generate_mipro_instruction_candidates_for_signature(
+      signature = sig,
+      summary_signature = sig,
+      trainset = trainset,
+      max_candidates = 2L,
+      seed = 7L,
+      prompt_chat = failing_prompt
+    ),
+    class = "dsprrr_mipro_proposal_warning"
+  ))
 })
 
 test_that("MIPROv2 runs end-to-end with auto=light", {
