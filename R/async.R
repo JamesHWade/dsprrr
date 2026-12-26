@@ -311,7 +311,9 @@ run_async <- function(
     decision_records = NULL
   ) {
     # Replayed assistant turns do not represent new provider usage.
-    usage <- if (identical(lookup$status, "hit")) {
+    usage <- if (
+      identical(lookup$status, "hit") && !isTRUE(adapter_meta$adapter_fallback)
+    ) {
       list(provider_calls = 0L)
     } else {
       chat_usage_metadata(llm, turns_before = turns_before)
@@ -418,6 +420,9 @@ run_async <- function(
           function(adapter_res) {
             adapter_meta$adapter <- adapter_res$adapter
             adapter_meta$adapter_fallback <- isTRUE(adapter_res$fallback)
+            if (!is.null(adapter_res$lookup)) {
+              lookup <<- adapter_res$lookup
+            }
             adapter_res$output
           }
         )

@@ -237,7 +237,16 @@ adapter_type_label <- function(type_spec) {
     return(paste0("JSON array of ", adapter_type_label(type_spec@items)))
   }
   if (inherits(type_spec, "ellmer::TypeObject")) {
-    fields <- names(type_spec@properties)
+    props <- type_spec@properties
+    keep <- !vapply(props, inherits, logical(1), what = "ellmer::TypeIgnore")
+    props <- props[keep]
+    fields <- vapply(
+      names(props),
+      function(nm) {
+        paste0('"', nm, '": <', adapter_type_label(props[[nm]]), ">")
+      },
+      character(1)
+    )
     return(paste0("JSON object {", paste(fields, collapse = ", "), "}"))
   }
   "value"
@@ -489,14 +498,25 @@ S7::method(adapter_format, ChatAdapter) <- function(
     )
   }
 
-  # Format current inputs
+  # Format current inputs (or rendered module template when provided)
+  dots <- list(...)
+  template_prompt <- dots$template_prompt %||% NULL
+  has_template <- is.character(template_prompt) &&
+    length(template_prompt) == 1L &&
+    !is.na(template_prompt) &&
+    nzchar(template_prompt)
+
   input_lines <- character()
-  for (name in names(inputs)) {
-    input_lines <- c(
-      input_lines,
-      paste0("[[ ## ", name, " ## ]]"),
-      format_prompt_value(inputs[[name]])
-    )
+  if (has_template) {
+    input_lines <- c(input_lines, template_prompt)
+  } else {
+    for (name in names(inputs)) {
+      input_lines <- c(
+        input_lines,
+        paste0("[[ ## ", name, " ## ]]"),
+        format_prompt_value(inputs[[name]])
+      )
+    }
   }
   input_lines <- c(
     input_lines,
@@ -761,7 +781,18 @@ S7::method(adapter_format, JSONAdapter) <- function(
     parts <- c(parts, paste(demo_lines, collapse = "\n"))
   }
 
-  input_text <- format_inputs(inputs, signature@inputs)
+  dots <- list(...)
+  template_prompt <- dots$template_prompt %||% NULL
+  input_text <- if (
+    is.character(template_prompt) &&
+      length(template_prompt) == 1L &&
+      !is.na(template_prompt) &&
+      nzchar(template_prompt)
+  ) {
+    template_prompt
+  } else {
+    format_inputs(inputs, signature@inputs)
+  }
   parts <- c(parts, input_text, "Return ONLY the JSON object.")
 
   paste(parts, collapse = "\n\n")
@@ -895,6 +926,57 @@ adapter_chat_text <- function(llm, payload) {
   as.character(response)[[1L]]
 }
 
+#' Construct an effective Signature matching the request output schema
+#' @noRd
+adapter_effective_signature <- function(signature, output_type) {
+  if (identical(output_type, signature@output_type)) {
+    return(signature)
+  }
+  Signature(
+    inputs = signature@inputs,
+    output_type = output_type,
+    instructions = signature@instructions
+  )
+}
+
+#' Render a PredictModule's template when present for adapter formatting
+#' @noRd
+adapter_rendered_template <- function(module, inputs, use_template = TRUE) {
+  if (
+    !isTRUE(use_template) ||
+      !inherits(module, "PredictModule") ||
+      !is.character(module$template) ||
+      length(module$template) != 1L ||
+      is.na(module$template) ||
+      !nzchar(module$template)
+  ) {
+    return(NULL)
+  }
+  build_prompt_parts(module, inputs)$user_prompt
+}
+
+#' Format a prompt for an Adapter while preserving module templates
+#' @noRd
+adapter_format_module_prompt <- function(
+  adapter,
+  signature,
+  inputs,
+  demos = list(),
+  template_prompt = NULL
+) {
+  if (is.null(template_prompt)) {
+    adapter_format(adapter, signature, inputs, demos = demos)
+  } else {
+    adapter_format(
+      adapter,
+      signature,
+      inputs,
+      demos = demos,
+      template_prompt = template_prompt
+    )
+  }
+}
+
 #' Execute a module request through an active Adapter (sync)
 #' @noRd
 adapter_call_llm <- function(
@@ -906,17 +988,29 @@ adapter_call_llm <- function(
   output_type,
   .cache = NULL,
   rollout_id = NULL,
-  .observer = NULL
+  .observer = NULL,
+  use_template = TRUE
 ) {
   demos <- if (inherits(module, "PredictModule")) {
     module$demos %||% list()
   } else {
     list()
   }
-  sig <- module$signature
+  sig <- adapter_effective_signature(module$signature, output_type)
+  template_prompt <- adapter_rendered_template(
+    module,
+    inputs,
+    use_template = use_template
+  )
 
   if (S7::S7_inherits(adapter, ChatAdapter)) {
-    formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+    formatted <- adapter_format_module_prompt(
+      adapter,
+      sig,
+      inputs,
+      demos = demos,
+      template_prompt = template_prompt
+    )
     payload <- adapter_build_payload(formatted, inputs)
     text_response <- adapter_chat_text(llm, payload)
     parsed <- tryCatch(
@@ -946,7 +1040,8 @@ adapter_call_llm <- function(
       output_type = output_type,
       .cache = .cache,
       rollout_id = rollout_id,
-      .observer = .observer
+      .observer = .observer,
+      use_template = use_template
     )
     fb_res$adapter <- paste0("ChatAdapter->", fb_res$adapter)
     fb_res$fallback <- TRUE
@@ -979,7 +1074,13 @@ adapter_call_llm <- function(
       }
     }
 
-    formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+    formatted <- adapter_format_module_prompt(
+      adapter,
+      sig,
+      inputs,
+      demos = demos,
+      template_prompt = template_prompt
+    )
     payload <- adapter_build_payload(formatted, inputs)
     text_response <- adapter_chat_text(llm, payload)
     parsed <- adapter_parse(adapter, text_response, output_type)
@@ -992,7 +1093,13 @@ adapter_call_llm <- function(
   }
 
   # Custom Adapter subclass: use adapter_format + chat + adapter_parse
-  formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+  formatted <- adapter_format_module_prompt(
+    adapter,
+    sig,
+    inputs,
+    demos = demos,
+    template_prompt = template_prompt
+  )
   payload <- adapter_build_payload(formatted, inputs)
   text_response <- adapter_chat_text(llm, payload)
   parsed <- adapter_parse(adapter, text_response, output_type)
@@ -1013,14 +1120,20 @@ adapter_call_llm_async <- function(
   inputs,
   request,
   output_type,
-  .cache = NULL
+  .cache = NULL,
+  use_template = TRUE
 ) {
   demos <- if (inherits(module, "PredictModule")) {
     module$demos %||% list()
   } else {
     list()
   }
-  sig <- module$signature
+  sig <- adapter_effective_signature(module$signature, output_type)
+  template_prompt <- adapter_rendered_template(
+    module,
+    inputs,
+    use_template = use_template
+  )
 
   call_chat_async <- function(payload) {
     chat_async <- tryCatch(llm[["chat_async"]], error = function(e) NULL)
@@ -1035,7 +1148,13 @@ adapter_call_llm_async <- function(
   }
 
   if (S7::S7_inherits(adapter, ChatAdapter)) {
-    formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+    formatted <- adapter_format_module_prompt(
+      adapter,
+      sig,
+      inputs,
+      demos = demos,
+      template_prompt = template_prompt
+    )
     payload <- adapter_build_payload(formatted, inputs)
     return(promises::then(
       call_chat_async(payload),
@@ -1048,7 +1167,8 @@ adapter_call_llm_async <- function(
           return(list(
             output = parsed,
             adapter = "ChatAdapter",
-            fallback = FALSE
+            fallback = FALSE,
+            lookup = list(status = "bypass")
           ))
         }
         if (!isTRUE(adapter@fallback)) {
@@ -1063,7 +1183,8 @@ adapter_call_llm_async <- function(
             inputs = inputs,
             request = request,
             output_type = output_type,
-            .cache = .cache
+            .cache = .cache,
+            use_template = use_template
           ),
           function(fb_res) {
             fb_res$adapter <- paste0("ChatAdapter->", fb_res$adapter)
@@ -1077,7 +1198,13 @@ adapter_call_llm_async <- function(
 
   if (S7::S7_inherits(adapter, JSONAdapter)) {
     json_text_fallback <- function(was_fallback) {
-      formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+      formatted <- adapter_format_module_prompt(
+        adapter,
+        sig,
+        inputs,
+        demos = demos,
+        template_prompt = template_prompt
+      )
       payload <- adapter_build_payload(formatted, inputs)
       promises::then(
         call_chat_async(payload),
@@ -1085,14 +1212,34 @@ adapter_call_llm_async <- function(
           list(
             output = adapter_parse(adapter, text_response, output_type),
             adapter = "JSONAdapter",
-            fallback = was_fallback
+            fallback = was_fallback,
+            lookup = list(status = "bypass")
           )
         }
       )
     }
 
     if (isTRUE(adapter@use_native_structured_output)) {
+      lookup <- cache_structured_lookup(
+        llm,
+        request$payload,
+        output_type,
+        .cache = .cache,
+        async = TRUE
+      )
+      if (identical(lookup$status, "hit")) {
+        return(promises::promise_resolve(list(
+          output = lookup$result,
+          adapter = "JSONAdapter",
+          fallback = FALSE,
+          lookup = lookup
+        )))
+      }
       args <- c(prompt_parts(request$payload), list(type = output_type))
+      run_context <- chat_run_context(llm, "chat_structured_async")
+      if (!is.null(run_context)) {
+        args$run_context <- run_context
+      }
       native_promise <- tryCatch(
         {
           res <- do.call(llm$chat_structured_async, args)
@@ -1103,7 +1250,12 @@ adapter_call_llm_async <- function(
       return(promises::then(
         native_promise,
         onFulfilled = function(val) {
-          list(output = val, adapter = "JSONAdapter", fallback = FALSE)
+          list(
+            output = val,
+            adapter = "JSONAdapter",
+            fallback = FALSE,
+            lookup = lookup
+          )
         },
         onRejected = function(err) {
           if (!isTRUE(adapter@fallback)) {
@@ -1117,7 +1269,13 @@ adapter_call_llm_async <- function(
     return(json_text_fallback(FALSE))
   }
 
-  formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+  formatted <- adapter_format_module_prompt(
+    adapter,
+    sig,
+    inputs,
+    demos = demos,
+    template_prompt = template_prompt
+  )
   payload <- adapter_build_payload(formatted, inputs)
   promises::then(
     call_chat_async(payload),
@@ -1125,7 +1283,8 @@ adapter_call_llm_async <- function(
       list(
         output = adapter_parse(adapter, text_response, output_type),
         adapter = class(adapter)[1L],
-        fallback = FALSE
+        fallback = FALSE,
+        lookup = list(status = "bypass")
       )
     }
   )
@@ -1298,6 +1457,7 @@ react_forward_text_tools <- function(
       instructions = module$signature@instructions %||% "",
       inputs = inputs
     ),
+    use_template = FALSE,
     output_type = module$signature@output_type,
     .cache = FALSE
   )
