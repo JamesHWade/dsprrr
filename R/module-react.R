@@ -188,6 +188,7 @@ ReactModule <- R6::R6Class(
       if (!is.null(.history)) {
         llm <- react_history_prepare(llm, .history)
       }
+      llm <- prepare_chat_for_request(llm, request)
       finalization <- validate_react_finalization(
         self$config$.react_finalization %||% "structured"
       )

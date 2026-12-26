@@ -863,6 +863,7 @@ stream_async <- function(module, ..., .llm = NULL, .history = NULL) {
   inputs <- list(...)
   request <- build_module_request(module, inputs)
   llm <- resolve_module_llm(module, .llm = .llm)
+  llm <- prepare_chat_for_request(llm, request)
 
   # Use ellmer's async stream method
   llm$stream_async(request$payload)

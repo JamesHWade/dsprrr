@@ -337,6 +337,45 @@ mirai_batch_worker <- function(
     ))
   }
 
+  req <- requests[[i]]
+  if (
+    !isTRUE(req$chat_prepared) &&
+      is.character(req$system_prompt) &&
+      length(req$system_prompt) == 1L &&
+      !is.na(req$system_prompt) &&
+      nzchar(req$system_prompt)
+  ) {
+    set_sys <- tryCatch(worker_llm$set_system_prompt, error = function(e) NULL)
+    if (is.function(set_sys)) {
+      get_sys <- tryCatch(
+        worker_llm$get_system_prompt,
+        error = function(e) NULL
+      )
+      existing <- if (is.function(get_sys)) {
+        tryCatch(get_sys(), error = function(e) NULL)
+      } else {
+        NULL
+      }
+      existing_str <- if (
+        is.character(existing) &&
+          length(existing) >= 1L &&
+          any(nzchar(existing))
+      ) {
+        paste(existing[nzchar(existing)], collapse = "\n\n")
+      } else {
+        ""
+      }
+      composed <- if (
+        !nzchar(existing_str) || identical(existing_str, req$system_prompt)
+      ) {
+        req$system_prompt
+      } else {
+        paste(existing_str, req$system_prompt, sep = "\n\n")
+      }
+      set_sys(composed)
+    }
+  }
+
   get_turns <- tryCatch(worker_llm$get_turns, error = function(e) NULL)
   turns_before <- if (is.function(get_turns)) {
     tryCatch(get_turns(), error = function(e) NULL)
@@ -887,6 +926,13 @@ plan_mirai_batch <- function(module, input_sets, n, .llm, .concurrency) {
     build_module_request(module, input_set)
   })
   llm_template <- resolve_module_llm(module, .llm = .llm)
+  if (length(requests) > 0L) {
+    llm_template <- prepare_chat_for_request(llm_template, requests[[1L]])
+    requests <- lapply(requests, function(req) {
+      req$chat_prepared <- TRUE
+      req
+    })
+  }
   baseline_turns <- batch_chat_turns(llm_template)
   batch_started_at <- Sys.time()
   batch_started_elapsed <- concurrency_elapsed()

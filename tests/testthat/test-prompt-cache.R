@@ -364,3 +364,211 @@ test_that("batch execution reuses separated system_prompt on every item", {
     c("# Input: question\nquestion: q1", "# Input: question\nquestion: q2")
   )
 })
+
+test_that("stream(), stream_async(), ReactModule, and mirai batch apply separated system_prompt", {
+  sig <- signature(
+    "question -> answer",
+    instructions = "Shared static instructions."
+  )
+  demos <- list(list(
+    inputs = list(question = "1+1"),
+    output = list(answer = "2")
+  ))
+  mod <- module(
+    sig,
+    demos = demos,
+    config = list(prompt_cache = TRUE)
+  )
+
+  set_method <- function(ch, name, fn) {
+    if (exists(name, envir = ch, inherits = FALSE)) {
+      override_test_chat_method(ch, name, fn)
+    } else {
+      ch[[name]] <- fn
+    }
+  }
+
+  # Module$stream() and stream_async()
+  seen_stream <- new.env(parent = emptyenv())
+  make_stream_chat <- function(sys = NULL) {
+    ch <- new_test_chat(system_prompt = sys)
+    set_method(ch, "stream", function(prompt, ...) {
+      seen_stream$sync_sys <- ch$get_system_prompt()
+      seen_stream$sync_usr <- prompt
+      list("chunk")
+    })
+    set_method(ch, "stream_async", function(prompt, ...) {
+      seen_stream$async_sys <- ch$get_system_prompt()
+      seen_stream$async_usr <- prompt
+      list("async-chunk")
+    })
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_stream_chat(sys = ch$get_system_prompt())
+    })
+    ch
+  }
+  stream_chat <- make_stream_chat(sys = "Base.")
+  expect_identical(
+    mod$stream(question = "2+2", .llm = stream_chat),
+    list("chunk")
+  )
+  expect_identical(
+    stream_async(mod, question = "3+3", .llm = stream_chat),
+    list("async-chunk")
+  )
+  expect_identical(stream_chat$get_system_prompt(), "Base.")
+  expect_match(seen_stream$sync_sys, "Base\\.")
+  expect_match(seen_stream$sync_sys, "Shared static instructions\\.")
+  expect_match(seen_stream$sync_sys, "Example 1:")
+  expect_identical(seen_stream$sync_usr, "# Input: question\nquestion: 2+2")
+  expect_match(seen_stream$async_sys, "Shared static instructions\\.")
+  expect_identical(seen_stream$async_usr, "# Input: question\nquestion: 3+3")
+
+  # ReactModule sync forward()
+  seen_react <- new.env(parent = emptyenv())
+  make_react_chat <- function(sys = NULL) {
+    ch <- new_test_chat(
+      system_prompt = sys,
+      chat = function(prompt, ...) {
+        seen_react$sync_sys <- ch$get_system_prompt()
+        seen_react$sync_usr <- prompt
+        "thought"
+      },
+      chat_structured = function(prompt, ...) {
+        list(answer = "4")
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_react_chat(sys = ch$get_system_prompt())
+    })
+    ch
+  }
+  react_mod <- react(
+    sig,
+    tools = list(),
+    demos = demos,
+    config = list(prompt_cache = TRUE)
+  )
+  react_chat <- make_react_chat()
+  react_out <- run(react_mod, question = "2+2", .llm = react_chat)
+  expect_identical(react_out, list(answer = "4"))
+  expect_null(react_chat$get_system_prompt())
+  expect_match(seen_react$sync_sys, "Shared static instructions\\.")
+  expect_match(seen_react$sync_sys, "Example 1:")
+  expect_identical(seen_react$sync_usr, "# Input: question\nquestion: 2+2")
+
+  # ReactModule async run_async()
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  make_react_async_chat <- function(sys = NULL) {
+    ch <- new_test_chat(system_prompt = sys)
+    tools_state <- list()
+    set_method(ch, "get_tools", function() tools_state)
+    set_method(ch, "set_tools", function(tools) {
+      tools_state <<- tools
+      invisible(ch)
+    })
+    set_method(ch, "register_tool", function(tool) {
+      tools_state <<- c(tools_state, list(tool))
+      invisible(ch)
+    })
+    set_method(ch, "chat_async", function(prompt, ...) {
+      seen_react$async_sys <- ch$get_system_prompt()
+      seen_react$async_usr <- prompt
+      promises::promise_resolve("thought")
+    })
+    set_method(
+      ch,
+      "chat_structured_async",
+      function(prompt, ...) {
+        promises::promise_resolve(list(answer = "4"))
+      }
+    )
+    set_method(ch, "on_request_start", function(cb) {
+      function() invisible(NULL)
+    })
+    set_method(ch, "on_request_end", function(cb) {
+      function() invisible(NULL)
+    })
+    set_method(ch, "on_tool_request", function(cb) {
+      function() invisible(NULL)
+    })
+    set_method(ch, "on_tool_result", function(cb) {
+      function() invisible(NULL)
+    })
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_react_async_chat(sys = ch$get_system_prompt())
+    })
+    ch
+  }
+  react_async_chat <- make_react_async_chat()
+  async_out <- NULL
+  promises::then(
+    run_async(react_mod, question = "2+2", .llm = react_async_chat),
+    function(val) {
+      async_out <<- val
+    }
+  )
+  while (!later::loop_empty()) {
+    later::run_now()
+  }
+  expect_identical(async_out, list(answer = "4"))
+  expect_null(react_async_chat$get_system_prompt())
+  expect_match(seen_react$async_sys, "Shared static instructions\\.")
+  expect_identical(seen_react$async_usr, "# Input: question\nquestion: 2+2")
+
+  # plan_mirai_batch() and mirai_batch_worker()
+  seen_mirai <- new.env(parent = emptyenv())
+  make_mirai_chat <- function(sys = NULL) {
+    ch <- new_test_chat(
+      system_prompt = sys,
+      chat_structured = function(prompt, ...) {
+        seen_mirai$sys <- ch$get_system_prompt()
+        seen_mirai$usr <- prompt
+        list(answer = "4")
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_mirai_chat(sys = ch$get_system_prompt())
+    })
+    ch
+  }
+  mirai_chat <- make_mirai_chat()
+  mirai_runtime <- dsprrr:::normalize_concurrency_runtime(
+    concurrency_control(backend = "mirai", max_active = 1L),
+    .chat = mirai_chat
+  )
+  plan <- dsprrr:::plan_mirai_batch(
+    module = mod,
+    input_sets = list(list(question = "2+2")),
+    n = 1L,
+    .llm = mirai_chat,
+    .concurrency = mirai_runtime
+  )
+  expect_null(mirai_chat$get_system_prompt())
+  expect_match(
+    plan$llm_template$get_system_prompt(),
+    "Shared static instructions\\."
+  )
+  expect_match(plan$llm_template$get_system_prompt(), "Example 1:")
+
+  # Direct mirai_batch_worker() call with unprepared chat still applies system_prompt
+  unprepared <- new_test_chat()
+  override_test_chat_method(
+    unprepared,
+    "chat_structured",
+    function(prompt, ...) {
+      list(sys = unprepared$get_system_prompt(), usr = prompt)
+    }
+  )
+  req_direct <- dsprrr:::build_module_request(mod, list(question = "5+5"))
+  rec <- dsprrr:::mirai_batch_worker(
+    1L,
+    list(req_direct),
+    sig@output_type,
+    unprepared
+  )
+  expect_true(isTRUE(rec$ok))
+  expect_match(rec$response$sys, "Shared static instructions\\.")
+  expect_identical(rec$response$usr, "# Input: question\nquestion: 5+5")
+})

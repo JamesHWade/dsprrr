@@ -119,13 +119,23 @@ react_run_async <- function(
   rlang::check_installed("promises", reason = "for asynchronous execution")
 
   request <- build_module_request(module, inputs)
-  llm <- resolve_module_llm(module, .llm = llm)
-  react_async_assert_chat(llm)
-  reservation <- reserve_async_chat(llm, operation = "run_async (ReAct)")
+  reserved_llm <- resolve_module_llm(module, .llm = llm)
+  react_async_assert_chat(reserved_llm)
+  reservation <- reserve_async_chat(
+    reserved_llm,
+    operation = "run_async (ReAct)"
+  )
+  llm <- tryCatch(
+    prepare_chat_for_request(reserved_llm, request),
+    error = function(error) {
+      release_async_chat(reserved_llm, reservation)
+      rlang::cnd_signal(error)
+    }
+  )
   started_at <- Sys.time()
   turns_before <- batch_chat_turns(llm)
   if (is.null(turns_before)) {
-    release_async_chat(llm, reservation)
+    release_async_chat(reserved_llm, reservation)
     cli::cli_abort(
       "The ellmer Chat history cannot be inspected for async ReAct execution",
       class = "dsprrr_react_async_chat_error"
@@ -193,7 +203,7 @@ react_run_async <- function(
       },
       error = identity
     )
-    release_async_chat(llm, reservation)
+    release_async_chat(reserved_llm, reservation)
     control$.settle()
     if (inherits(first_error, "condition")) {
       rlang::cnd_signal(first_error)
