@@ -1952,3 +1952,112 @@ test_that("checkpointed GEPA resumes minibatch discovery rows identically", {
     optimizer_checkpoint_read(full_path)$progress$search_state$all_records
   )
 })
+
+test_that("checkpointed GEPA screens children on validation minibatches and resumes mid-screen", {
+  dir <- local_private_storage_dir()
+  path <- file.path(dir, "gepa-val-screen.rds")
+  full_path <- file.path(dir, "gepa-val-screen-full.rds")
+
+  valset <- data.frame(
+    question = paste0("q", seq_len(4L)),
+    answer = paste0("v", seq_len(4L)),
+    stringsAsFactors = FALSE
+  )
+
+  # Baseline scores 1 on v1..v2 (0 on v3..v4 -> full 0.5).
+  # Mutated child ("Mutated") scores 0 on v1..v2 (1 on v3..v4 -> full 0.5 if not
+  # screened, but minibatch on v1..v2 scores 0 < parent 1 so it MUST be screened out).
+  eval_calls <- new.env(parent = emptyenv())
+  eval_calls$n <- 0L
+  mocks <- gepa_resume_test_mocks()
+  testthat::local_mocked_bindings(
+    eval_program = function(program, dataset, metric, .llm = NULL, ...) {
+      eval_calls$n <- eval_calls$n + 1L
+      is_child <- grepl("Mutated", program$signature@instructions, fixed = TRUE)
+      ans <- as.character(dataset$answer[[1L]])
+      ok <- if (!is_child) {
+        ans %in% c("v1", "v2")
+      } else {
+        ans %in% c("v3", "v4")
+      }
+      pred <- if (ok) ans else "wrong"
+      score <- as.numeric(ok)
+      EvalResult(
+        examples = data.frame(
+          score = score,
+          error = NA_character_,
+          predicted = pred,
+          feedback = NA_character_
+        ),
+        mean_score = score,
+        n_evaluated = 1L,
+        n_errors = 0L,
+        provider_calls = 0L,
+        metric_calls = 1L,
+        provider_usage_unknown = FALSE,
+        token_usage_unknown = FALSE
+      )
+    },
+    gepa_propose_component_instructions = mocks$propose,
+    .package = "dsprrr"
+  )
+
+  teleprompter <- GEPA(
+    metric = gepa_resume_test_metrics()[[1L]],
+    population_size = 2L,
+    generations = 1L,
+    minibatch_size = 2L,
+    seed = 99L,
+    verbose = FALSE
+  )
+
+  # Uninterrupted checkpointed run: baseline runs 4 val rows, child runs ONLY
+  # 2 minibatch rows and is screened out (6 total eval calls, NOT 8).
+  eval_calls$n <- 0L
+  res_full <- gepa_resume_test_compile(
+    full_path,
+    teleprompter = teleprompter,
+    trainset = valset,
+    valset = valset
+  )
+  expect_identical(eval_calls$n, 6L)
+  expect_identical(
+    optimization_result(res_full)$extensions$gepa$minibatch_rejections,
+    1L
+  )
+
+  # Interrupted mid-minibatch (5 metric calls = 4 baseline + 1 of 2 minibatch rows)
+  eval_calls$n <- 0L
+  partial <- gepa_resume_test_compile(
+    path,
+    control_args = list(max_metric_calls = 5L),
+    teleprompter = teleprompter,
+    trainset = valset,
+    valset = valset
+  )
+  expect_true(gepa_test_metadata(partial)$partial)
+  expect_identical(eval_calls$n, 5L)
+  saved_state <- optimizer_checkpoint_read(path)$progress$search_state
+  expect_identical(saved_state$active_evaluation$role, "minibatch_screen")
+  expect_length(saved_state$active_evaluation$rows, 1L)
+
+  # Resume completes the 2nd minibatch row, rejects child, and matches full run
+  resumed <- gepa_resume_test_compile(
+    path,
+    control_args = list(max_metric_calls = 100L),
+    teleprompter = teleprompter,
+    trainset = valset,
+    valset = valset,
+    resume = TRUE
+  )
+  expect_false(gepa_test_metadata(resumed)$partial)
+  expect_identical(eval_calls$n, 6L)
+  expect_identical(
+    optimization_result(resumed)$extensions$gepa$minibatch_rejections,
+    1L
+  )
+  expect_identical(
+    optimizer_checkpoint_read(path)$progress$search_state$all_records,
+    optimizer_checkpoint_read(full_path)$progress$search_state$all_records
+  )
+})
