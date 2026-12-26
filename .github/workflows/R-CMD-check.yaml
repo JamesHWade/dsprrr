@@ -24,6 +24,8 @@ jobs:
       fail-fast: false
       matrix:
         config:
+          # macos-latest runs on Apple Silicon (ARM64) and passed qualification
+          # in ~25 min; keep the 60-minute cap for cold-cache headroom.
           - {os: macos-latest,   r: 'release', timeout: 60}
           - {os: windows-latest, r: 'release', timeout: 30}
           - {os: ubuntu-latest,  r: 'release', timeout: 30}
@@ -34,7 +36,7 @@ jobs:
       R_KEEP_PKG_SOURCE: yes
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: r-lib/actions/setup-pandoc@v2
 
