@@ -118,6 +118,22 @@ react_run_async <- function(
   control$.claim()
   rlang::check_installed("promises", reason = "for asynchronous execution")
 
+  active_adapter <- resolve_module_adapter(module)
+  if (
+    !is.null(active_adapter) &&
+      isFALSE(active_adapter@use_native_function_calling)
+  ) {
+    return(react_run_async_text_tools(
+      module = module,
+      inputs = inputs,
+      llm = llm,
+      adapter = active_adapter,
+      return_format = return_format,
+      trace_fields = trace_fields,
+      control = control
+    ))
+  }
+
   request <- build_module_request(module, inputs)
   reserved_llm <- resolve_module_llm(module, .llm = llm)
   react_async_assert_chat(reserved_llm)

@@ -507,3 +507,196 @@ test_that("run_async() with native JSONAdapter honors response caching", {
   expect_identical(res1$metadata$cache, "miss")
   expect_identical(res2$metadata$cache, "hit")
 })
+
+test_that("JSON repair preserves commas inside quoted string values", {
+  adapter <- JSONAdapter(
+    use_native_structured_output = FALSE,
+    repair_json = TRUE
+  )
+  sig <- signature("q -> answer: string, n: int")
+
+  # Trailing comma outside string is removed while comma before } inside string is kept
+  raw <- '{"answer":"keep,}","n":1,}'
+  parsed <- adapter_parse(adapter, raw, sig@output_type)
+  expect_identical(parsed$answer, "keep,}")
+  expect_identical(parsed$n, 1L)
+
+  # Markdown-fenced valid JSON with escaped quotes and comma-brace inside string
+  fenced <- paste(
+    "```json",
+    '{"answer": "say \\",}\\" and [,]", "n": 2}',
+    "```",
+    sep = "\n"
+  )
+  parsed_fenced <- adapter_parse(adapter, fenced, sig@output_type)
+  expect_identical(parsed_fenced$answer, 'say ",}" and [,]')
+  expect_identical(parsed_fenced$n, 2L)
+})
+
+test_that("text-based ReAct rejects malformed Action Input JSON without invoking the tool", {
+  tool_calls <- 0L
+  side_effect_tool <- ellmer::tool(
+    function(x = "default") {
+      tool_calls <<- tool_calls + 1L
+      paste0("ran:", x)
+    },
+    name = "side_effect",
+    description = "Performs a side effect.",
+    arguments = list(x = ellmer::type_string("Value", required = FALSE))
+  )
+
+  sig <- signature("q -> answer: string")
+  mod <- react(
+    sig,
+    tools = list(side_effect_tool),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+
+  prompts_seen <- character()
+  turn_idx <- 0L
+  chat <- new_test_chat()
+  override_test_chat_method(chat, "chat", function(prompt, ...) {
+    turn_idx <<- turn_idx + 1L
+    prompts_seen <<- c(prompts_seen, prompt)
+    if (turn_idx == 1L) {
+      paste(
+        "Thought: Call tool with bad json",
+        "Action: side_effect",
+        "Action Input: {bad json",
+        sep = "\n"
+      )
+    } else if (turn_idx == 2L) {
+      "Thought: Done\nAction: finish\nAction Input: {}"
+    } else {
+      "[[ ## answer ## ]]\nrecovered\n[[ ## completed ## ]]"
+    }
+  })
+
+  res <- run(mod, q = "test", .llm = chat, .return_format = "structured")
+  expect_identical(tool_calls, 0L)
+  expect_identical(res$output, list(answer = "recovered"))
+  expect_match(prompts_seen[[2L]], "Error: Invalid Action Input JSON")
+  expect_match(
+    res$metadata$trajectory[[1L]]$observation,
+    "Error: Invalid Action Input JSON"
+  )
+})
+
+test_that("text-based ReAct preserves continuation history when .history is supplied", {
+  sig <- signature("q -> answer: string")
+  mod <- react(
+    sig,
+    tools = list(),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+
+  prior <- conversation_history(list(
+    ellmer::UserTurn(list(ellmer::ContentText("prior question"))),
+    ellmer::AssistantTurn(list(ellmer::ContentText("prior answer")))
+  ))
+
+  turn_idx <- 0L
+  make_hist_chat <- function(turns = list()) {
+    turns_state <- turns
+    ch <- new_test_chat()
+    override_test_chat_method(ch, "get_turns", function() turns_state)
+    override_test_chat_method(ch, "set_turns", function(t) {
+      turns_state <<- t
+      invisible(ch)
+    })
+    override_test_chat_method(ch, "chat", function(prompt, ...) {
+      turn_idx <<- turn_idx + 1L
+      reply <- if (turn_idx == 1L) {
+        "Thought: Ready\nAction: finish\nAction Input: {}"
+      } else {
+        "[[ ## answer ## ]]\ncontinued\n[[ ## completed ## ]]"
+      }
+      turns_state <<- c(
+        turns_state,
+        list(
+          ellmer::UserTurn(list(ellmer::ContentText(prompt))),
+          ellmer::AssistantTurn(list(ellmer::ContentText(reply)))
+        )
+      )
+      reply
+    })
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_hist_chat(turns = turns_state)
+    })
+    ch
+  }
+
+  chat <- make_hist_chat()
+  res <- run(
+    mod,
+    q = "follow-up",
+    .llm = chat,
+    .history = prior,
+    .return_format = "structured"
+  )
+  expect_identical(res$output, list(answer = "continued"))
+  expect_s3_class(
+    res$metadata$conversation_history,
+    "dsprrr_history"
+  )
+  expect_gt(
+    length(res$metadata$conversation_history$turns),
+    length(prior$turns)
+  )
+})
+
+test_that("run_async() honors use_native_function_calling = FALSE on ReactModule", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  add_tool <- ellmer::tool(
+    function(a, b) as.numeric(a) + as.numeric(b),
+    name = "add",
+    description = "Add two numbers",
+    arguments = list(
+      a = ellmer::type_number("First number"),
+      b = ellmer::type_number("Second number")
+    )
+  )
+
+  sig <- signature("q -> answer: string")
+  mod <- react(
+    sig,
+    tools = list(add_tool),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+
+  turn_idx <- 0L
+  chat <- new_test_chat()
+  chat$register_tool <- function(...) {
+    stop("Native tool registration must not be called")
+  }
+  chat$chat_async <- function(prompt, ...) {
+    turn_idx <<- turn_idx + 1L
+    reply <- if (turn_idx == 1L) {
+      'Thought: Add 2 and 3\nAction: add\nAction Input: {"a": 2, "b": 3}'
+    } else if (turn_idx == 2L) {
+      "Thought: Result is 5\nAction: finish\nAction Input: {}"
+    } else {
+      "[[ ## answer ## ]]\n5\n[[ ## completed ## ]]"
+    }
+    promises::promise_resolve(reply)
+  }
+
+  res <- NULL
+  promises::then(
+    run_async(mod, q = "2+3", .llm = chat, .return_format = "structured"),
+    function(val) {
+      res <<- val
+    }
+  )
+  while (!later::loop_empty()) {
+    later::run_now()
+  }
+
+  expect_s3_class(res, "dsprrr_result")
+  expect_identical(res$output, list(answer = "5"))
+  expect_false(isTRUE(res$metadata$native_function_calling))
+  expect_identical(res$metadata$iterations, 1L)
+  expect_identical(res$metadata$trajectory[[1L]]$observation, "5")
+})

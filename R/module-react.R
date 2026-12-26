@@ -201,7 +201,8 @@ ReactModule <- R6::R6Class(
           request = request,
           llm = llm,
           adapter = active_adapter,
-          trace = trace
+          trace = trace,
+          .history = .history
         ))
       }
       finalization <- validate_react_finalization(

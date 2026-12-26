@@ -615,6 +615,46 @@ S7::method(adapter_parse, ChatAdapter) <- function(
 
 # JSONAdapter format & parse ----------------------------------------------
 
+#' Remove trailing commas outside JSON string literals
+#' @noRd
+adapter_strip_trailing_json_commas <- function(text) {
+  chars <- strsplit(text, "", fixed = TRUE)[[1L]]
+  n <- length(chars)
+  if (n == 0L) {
+    return(text)
+  }
+  keep <- rep(TRUE, n)
+  in_string <- FALSE
+  escaped <- FALSE
+  for (i in seq_len(n)) {
+    ch <- chars[[i]]
+    if (in_string) {
+      if (escaped) {
+        escaped <- FALSE
+      } else if (identical(ch, "\\")) {
+        escaped <- TRUE
+      } else if (identical(ch, "\"")) {
+        in_string <- FALSE
+      }
+      next
+    }
+    if (identical(ch, "\"")) {
+      in_string <- TRUE
+      next
+    }
+    if (identical(ch, ",")) {
+      j <- i + 1L
+      while (j <= n && chars[[j]] %in% c(" ", "\t", "\r", "\n")) {
+        j <- j + 1L
+      }
+      if (j <= n && chars[[j]] %in% c("}", "]")) {
+        keep[[i]] <- FALSE
+      }
+    }
+  }
+  paste0(chars[keep], collapse = "")
+}
+
 #' Extract and optionally repair JSON text from an LLM response
 #' @noRd
 adapter_repair_json_text <- function(text) {
@@ -655,8 +695,8 @@ adapter_repair_json_text <- function(text) {
     }
   }
 
-  # Remove trailing commas before closing } or ]
-  cleaned <- gsub(",\\s*([\\}\\]])", "\\1", cleaned, perl = TRUE)
+  # Remove trailing commas before closing } or ] without mutating string values
+  cleaned <- adapter_strip_trailing_json_commas(cleaned)
   trimws(cleaned)
 }
 
@@ -1332,6 +1372,56 @@ adapter_parse_react_action <- function(text) {
   list(thought = thought, action = action, action_input = action_input)
 }
 
+#' Parse and execute a single text-based ReAct tool invocation
+#' @noRd
+adapter_execute_react_text_tool <- function(
+  tool_map,
+  action_name,
+  action_input
+) {
+  tool <- tool_map[[action_name]]
+  if (is.null(tool)) {
+    return(paste0("Error: Unknown tool '", action_name, "'."))
+  }
+
+  parsed_args <- if (!is.null(action_input) && nzchar(trimws(action_input))) {
+    tryCatch(
+      list(
+        ok = TRUE,
+        value = adapter_parse_json_text(action_input, repair = TRUE)
+      ),
+      error = function(e) {
+        list(ok = FALSE, message = conditionMessage(e))
+      }
+    )
+  } else {
+    list(ok = TRUE, value = list())
+  }
+
+  if (!isTRUE(parsed_args$ok)) {
+    return(paste0("Error: Invalid Action Input JSON: ", parsed_args$message))
+  }
+
+  args <- parsed_args$value
+  if (is.null(args)) {
+    args <- list()
+  } else if (!is.list(args)) {
+    args <- list(args)
+  }
+
+  tryCatch(
+    {
+      res <- do.call(tool, args)
+      if (is.character(res) && length(res) == 1L) {
+        res
+      } else {
+        as.character(jsonlite::toJSON(res, auto_unbox = TRUE))
+      }
+    },
+    error = function(e) paste0("Tool error: ", conditionMessage(e))
+  )
+}
+
 #' Execute ReactModule using text-based tool calling (no native tool API)
 #' @noRd
 react_forward_text_tools <- function(
@@ -1340,7 +1430,8 @@ react_forward_text_tools <- function(
   request,
   llm,
   adapter,
-  trace = TRUE
+  trace = TRUE,
+  .history = NULL
 ) {
   start_time <- Sys.time()
   turns_before <- batch_chat_turns(llm)
@@ -1398,35 +1489,11 @@ react_forward_text_tools <- function(
       )
     }
 
-    tool <- tool_map[[action_name]]
-    observation <- if (is.null(tool)) {
-      paste0("Error: Unknown tool '", action_name, "'.")
-    } else {
-      args <- if (
-        !is.null(parsed$action_input) && nzchar(parsed$action_input)
-      ) {
-        tryCatch(
-          adapter_parse_json_text(parsed$action_input, repair = TRUE),
-          error = function(e) list()
-        )
-      } else {
-        list()
-      }
-      if (!is.list(args)) {
-        args <- list(args)
-      }
-      tryCatch(
-        {
-          res <- do.call(tool, args)
-          if (is.character(res) && length(res) == 1L) {
-            res
-          } else {
-            as.character(jsonlite::toJSON(res, auto_unbox = TRUE))
-          }
-        },
-        error = function(e) paste0("Tool error: ", conditionMessage(e))
-      )
-    }
+    observation <- adapter_execute_react_text_tool(
+      tool_map,
+      action_name,
+      parsed$action_input
+    )
 
     trajectory <- append(
       trajectory,
@@ -1467,6 +1534,11 @@ react_forward_text_tools <- function(
     1000
   usage <- chat_usage_metadata(llm, turns_before = turns_before)
   model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
+  conversation_history <- if (!is.null(.history)) {
+    react_history_finish(llm, .history)
+  } else {
+    NULL
+  }
 
   metadata <- list(
     timestamp = end_time,
@@ -1485,6 +1557,9 @@ react_forward_text_tools <- function(
     cost = usage$cost,
     latency_ms = latency_ms
   )
+  if (!is.null(.history)) {
+    metadata$conversation_history <- conversation_history
+  }
 
   if (trace) {
     trace_entry <- list(
@@ -1510,4 +1585,278 @@ react_forward_text_tools <- function(
     chat = list(llm),
     metadata = list(metadata)
   )
+}
+
+#' Execute ReactModule asynchronously using text-based tool calling
+#' @noRd
+react_run_async_text_tools <- function(
+  module,
+  inputs,
+  llm = NULL,
+  adapter,
+  return_format = c("simple", "structured"),
+  trace_fields = list(),
+  control = NULL,
+  history = NULL
+) {
+  return_format <- match.arg(return_format)
+  validate_react_tools(module$tools)
+  request <- build_module_request(module, inputs)
+  reserved_llm <- resolve_module_llm(module, .llm = llm)
+  chat_async_fn <- tryCatch(reserved_llm[["chat_async"]], error = function(e) {
+    NULL
+  })
+  if (!is.function(chat_async_fn)) {
+    cli::cli_abort(
+      "Async text-based ReAct execution requires {.code chat_async()} on the Chat",
+      class = "dsprrr_async_chat_method_unsupported"
+    )
+  }
+
+  reservation <- reserve_async_chat(
+    reserved_llm,
+    operation = "run_async (ReAct)"
+  )
+  cleaned <- new.env(parent = emptyenv())
+  cleaned$done <- FALSE
+  cleanup <- function() {
+    if (isTRUE(cleaned$done)) {
+      return(invisible(NULL))
+    }
+    cleaned$done <- TRUE
+    tryCatch(
+      release_async_chat(reserved_llm, reservation),
+      error = function(e) NULL
+    )
+    if (!is.null(control)) {
+      tryCatch(control$.settle(), error = function(e) NULL)
+    }
+    invisible(NULL)
+  }
+
+  llm <- tryCatch(
+    {
+      prepared_llm <- reserved_llm
+      if (!is.null(history)) {
+        prepared_llm <- react_history_prepare(prepared_llm, history)
+      }
+      prepare_chat_for_request(prepared_llm, request)
+    },
+    error = function(error) {
+      cleanup()
+      rlang::cnd_signal(error)
+    }
+  )
+
+  start_time <- Sys.time()
+  turns_before <- batch_chat_turns(llm)
+  tool_map <- stats::setNames(
+    module$tools,
+    vapply(module$tools, function(t) t@name, character(1))
+  )
+
+  tool_instructions <- paste(
+    c(
+      request$full_prompt,
+      "",
+      "Available tools:",
+      adapter_format_react_tools(module$tools),
+      "",
+      "On each step, respond using:",
+      "Thought: <your reasoning>",
+      "Action: <tool_name or finish>",
+      "Action Input: <JSON object of tool arguments, or {}>"
+    ),
+    collapse = "\n"
+  )
+
+  state <- new.env(parent = emptyenv())
+  state$trajectory <- list()
+  state$iterations <- 0L
+
+  call_chat_async <- function(prompt) {
+    fn <- tryCatch(llm[["chat_async"]], error = function(e) NULL)
+    if (!is.function(fn)) {
+      cli::cli_abort(
+        "Async text-based ReAct execution requires {.code chat_async()} on the Chat",
+        class = "dsprrr_async_chat_method_unsupported"
+      )
+    }
+    res <- fn(prompt)
+    if (inherits(res, "promise")) res else promises::promise_resolve(res)
+  }
+
+  finalize_async <- function() {
+    if (!is.null(control)) {
+      react_async_check_cancelled(control, "finalization", trace_fields)
+    }
+    final_request <- build_prompt_request(
+      prompt = "Based on the trajectory above, provide the final structured answer.",
+      instructions = module$signature@instructions %||% "",
+      inputs = inputs
+    )
+    promises::then(
+      adapter_call_llm_async(
+        adapter = adapter,
+        module = module,
+        llm = llm,
+        inputs = inputs,
+        request = final_request,
+        output_type = module$signature@output_type,
+        .cache = FALSE,
+        use_template = FALSE
+      ),
+      function(final_res) {
+        end_time <- Sys.time()
+        latency_ms <- as.numeric(difftime(
+          end_time,
+          start_time,
+          units = "secs"
+        )) *
+          1000
+        usage <- chat_usage_metadata(llm, turns_before = turns_before)
+        model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
+        conversation_history <- if (!is.null(history)) {
+          react_history_finish(llm, history)
+        } else {
+          NULL
+        }
+
+        metadata <- list(
+          timestamp = end_time,
+          model = model,
+          prompt = request$prompt,
+          instructions = module$signature@instructions,
+          iterations = state$iterations,
+          trajectory = state$trajectory,
+          native_function_calling = FALSE,
+          adapter = final_res$adapter,
+          adapter_fallback = isTRUE(final_res$fallback),
+          input_tokens = usage$input_tokens,
+          output_tokens = usage$output_tokens,
+          cached_input_tokens = usage$cached_input_tokens,
+          total_tokens = usage$total_tokens,
+          cost = usage$cost,
+          latency_ms = latency_ms
+        )
+        if (!is.null(history)) {
+          metadata$conversation_history <- conversation_history
+        }
+
+        trace_entry <- list(
+          timestamp = end_time,
+          inputs = inputs,
+          output = final_res$output,
+          prompt = request$full_prompt,
+          instructions = module$signature@instructions,
+          iterations = state$iterations,
+          trajectory = state$trajectory,
+          adapter = final_res$adapter,
+          latency_ms = latency_ms,
+          tokens = usage,
+          cost = usage$cost,
+          model = model
+        )
+        module$state$traces <- append(module$state$traces, list(trace_entry))
+        add_to_global_history(trace_entry, source = "ReactModule")
+
+        if (identical(return_format, "structured")) {
+          structure(
+            list(output = final_res$output, chat = llm, metadata = metadata),
+            class = "dsprrr_result"
+          )
+        } else {
+          final_res$output
+        }
+      }
+    )
+  }
+
+  run_step <- function(step, current_prompt) {
+    if (!is.null(control)) {
+      react_async_check_cancelled(control, "provider request", trace_fields)
+    }
+    promises::then(
+      call_chat_async(current_prompt),
+      function(reply) {
+        parsed <- adapter_parse_react_action(reply)
+        action_name <- trimws(parsed$action %||% "finish")
+
+        if (
+          identical(tolower(action_name), "finish") ||
+            !nzchar(action_name) ||
+            length(tool_map) == 0L
+        ) {
+          state$trajectory <- append(
+            state$trajectory,
+            list(list(
+              iteration = step,
+              thought = parsed$thought,
+              action = "finish",
+              observation = NULL
+            ))
+          )
+          return(finalize_async())
+        }
+
+        state$iterations <- state$iterations + 1L
+        if (state$iterations > module$max_iterations) {
+          cli::cli_abort(
+            "ReAct exceeded max_iterations ({module$max_iterations})",
+            class = "dsprrr_react_iteration_limit"
+          )
+        }
+
+        if (!is.null(control)) {
+          react_async_check_cancelled(control, "tool execution", trace_fields)
+        }
+
+        observation <- adapter_execute_react_text_tool(
+          tool_map,
+          action_name,
+          parsed$action_input
+        )
+
+        state$trajectory <- append(
+          state$trajectory,
+          list(list(
+            iteration = step,
+            thought = parsed$thought,
+            action = action_name,
+            action_input = parsed$action_input,
+            observation = observation
+          ))
+        )
+
+        if (step >= module$max_iterations + 1L) {
+          return(finalize_async())
+        }
+
+        next_prompt <- paste0(
+          "Observation: ",
+          observation,
+          "\nContinue with Thought / Action / Action Input (use Action: finish when ready)."
+        )
+        run_step(step + 1L, next_prompt)
+      }
+    )
+  }
+
+  flow <- tryCatch(
+    run_step(1L, tool_instructions),
+    error = function(e) promises::promise_reject(e)
+  )
+  result <- promises::then(
+    flow,
+    onFulfilled = function(value) {
+      cleanup()
+      value
+    },
+    onRejected = function(error) {
+      cleanup()
+      rlang::cnd_signal(error)
+    }
+  )
+  attr(result, "dsprrr_trace_context") <- trace_fields
+  result
 }
