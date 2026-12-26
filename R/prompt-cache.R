@@ -288,8 +288,12 @@ compose_system_prompt <- function(existing, prefix) {
   if (!nzchar(prefix)) {
     return(if (nzchar(existing)) existing else NULL)
   }
-  if (!nzchar(existing) || identical(existing, prefix)) {
-    return(prefix)
+  if (
+    !nzchar(existing) ||
+      identical(existing, prefix) ||
+      endsWith(existing, paste0("\n\n", prefix))
+  ) {
+    return(if (nzchar(existing)) existing else prefix)
   }
   paste(existing, prefix, sep = "\n\n")
 }
@@ -325,6 +329,11 @@ prepare_chat_for_request <- function(llm, request) {
     return(llm)
   }
 
+  prior_prefix_state <- attr(
+    llm,
+    "dsprrr_prompt_cache_prefix_state",
+    exact = TRUE
+  )
   cloned <- clone_ellmer_chat(llm, arg = "chat", reset_turns = FALSE)
 
   if (has_prefix) {
@@ -344,8 +353,30 @@ prepare_chat_for_request <- function(llm, request) {
     } else {
       NULL
     }
-    composed <- compose_system_prompt(existing, system_prefix)
+    existing_norm <- if (
+      is.character(existing) && length(existing) >= 1L && any(nzchar(existing))
+    ) {
+      paste(existing[nzchar(existing)], collapse = "\n\n")
+    } else {
+      ""
+    }
+    base_existing <- if (
+      is.list(prior_prefix_state) &&
+        identical(existing_norm, prior_prefix_state$composed)
+    ) {
+      prior_prefix_state$base
+    } else {
+      existing_norm
+    }
+    composed <- compose_system_prompt(base_existing, system_prefix)
     set_sys(composed)
+    attr(cloned, "dsprrr_prompt_cache_prefix_state") <- list(
+      base = base_existing,
+      prefix = system_prefix,
+      composed = composed
+    )
+  } else if (is.list(prior_prefix_state)) {
+    attr(cloned, "dsprrr_prompt_cache_prefix_state") <- prior_prefix_state
   }
 
   if (has_ttl) {

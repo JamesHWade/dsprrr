@@ -629,3 +629,79 @@ test_that("save_program() and load_program() preserve config$prompt_cache", {
     class = "dsprrr_artifact_malformed"
   )
 })
+
+test_that("prepare_chat_for_request() does not duplicate module prefix when reusing a prepared Chat", {
+  sig <- signature(
+    "question -> answer",
+    instructions = "Module static instructions."
+  )
+  mod <- module(sig, config = list(prompt_cache = TRUE))
+  mod2 <- module(
+    signature("question -> answer", instructions = "Second module prefix."),
+    config = list(prompt_cache = TRUE)
+  )
+
+  seen_sys <- character()
+  make_chat <- function(sys = NULL, turns = list()) {
+    ch <- new_test_chat(system_prompt = sys, turns = turns)
+    override_test_chat_method(ch, "chat_structured", function(prompt, ...) {
+      seen_sys <<- c(seen_sys, ch$get_system_prompt())
+      ch$turns <- c(
+        ch$turns,
+        list(
+          ellmer::UserTurn(list(ellmer::ContentText(prompt))),
+          ellmer::AssistantTurn(list(ellmer::ContentText("ok")))
+        )
+      )
+      list(answer = "ok")
+    })
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_chat(sys = ch$get_system_prompt(), turns = ch$turns)
+    })
+    ch
+  }
+
+  base_chat <- make_chat(sys = "Base persona.")
+  res1 <- mod$forward(
+    list(question = "q1"),
+    .llm = base_chat,
+    .cache = FALSE
+  )
+  prepared1 <- res1$chat[[1L]]
+  expected_sys <- "Base persona.\n\nModule static instructions."
+  expect_identical(prepared1$get_system_prompt(), expected_sys)
+  expect_identical(base_chat$get_system_prompt(), "Base persona.")
+
+  # Reusing the returned prepared Chat must keep the exact same composed prefix
+  res2 <- mod$forward(
+    list(question = "q2"),
+    .llm = prepared1,
+    .cache = FALSE
+  )
+  prepared2 <- res2$chat[[1L]]
+  expect_identical(prepared2$get_system_prompt(), expected_sys)
+  expect_identical(seen_sys, c(expected_sys, expected_sys))
+
+  # Passing the prepared Chat to a different module swaps the module prefix cleanly
+  res_other <- mod2$forward(
+    list(question = "q_other"),
+    .llm = prepared1,
+    .cache = FALSE
+  )
+  expect_identical(
+    res_other$chat[[1L]]$get_system_prompt(),
+    "Base persona.\n\nSecond module prefix."
+  )
+
+  # Manually replacing the system prompt on the prepared Chat is respected as a new base
+  prepared2$set_system_prompt("Updated persona.")
+  res3 <- mod$forward(
+    list(question = "q3"),
+    .llm = prepared2,
+    .cache = FALSE
+  )
+  expect_identical(
+    res3$chat[[1L]]$get_system_prompt(),
+    "Updated persona.\n\nModule static instructions."
+  )
+})
