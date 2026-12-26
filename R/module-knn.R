@@ -288,7 +288,7 @@ KNNFewShotModule <- R6::R6Class(
       query_text <- self$input_text(input_row)
 
       # Compute query embedding
-      query_embedding <- self$vectorizer(query_text)
+      query_embedding <- embed(self$vectorizer, query_text)
       if (is.matrix(query_embedding)) {
         query_embedding <- query_embedding[1, ]
       }

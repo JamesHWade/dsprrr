@@ -17,8 +17,9 @@ create_search_tool(
 \item{documents}{A character vector of documents, or a data frame with a
 \code{text} or \code{content} column.}
 
-\item{embedding_fn}{An embedding function, passed to
-\code{ragnar::ragnar_store_create()} as \code{embed}, for example
+\item{embedding_fn}{An \code{\link[=Embedder]{Embedder()}} created with \link[=Embedder]{embedder()} or an embedding
+function, passed to \code{ragnar::ragnar_store_create()} as \code{embed}, for example
+\code{embedder("openai/text-embedding-3-small")} or
 \verb{\\(x) ragnar::embed_openai(x, model = "text-embedding-3-small")}.}
 
 \item{k}{Number of chunks to return per search.}

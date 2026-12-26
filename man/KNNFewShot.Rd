@@ -9,7 +9,7 @@ KNNFewShot(
   metric_threshold = NULL,
   max_errors = 5L,
   k = 3L,
-  vectorizer = function() NULL,
+  vectorizer = NULL,
   input_text = NULL,
   cache_embeddings = TRUE,
   merge_demos = FALSE
@@ -24,8 +24,9 @@ optimizers (see \code{\link[=Teleprompter]{Teleprompter()}}); \code{KNNFewShot()
 
 \item{k}{Integer number of neighbors used as demonstrations (default \code{3L}).}
 
-\item{vectorizer}{Required. A function that takes a character vector and
-returns a numeric matrix of embeddings, one row per string.}
+\item{vectorizer}{Required. Either an \code{\link[=Embedder]{Embedder()}} created with \link[=Embedder]{embedder()}
+or a function that takes a character vector and returns a numeric matrix of
+embeddings, one row per string.}
 
 \item{input_text}{Optional function that turns a one-row data frame of
 inputs into the text to embed. The default pastes the signature's input

@@ -98,6 +98,7 @@ Collate:
     'dsprrr-package.R'
     'ellmer-types.R'
     'ellmer.R'
+    'embedder.R'
     'evaluate.R'
     'file-identity.R'
     'flex-code-bridge.R'

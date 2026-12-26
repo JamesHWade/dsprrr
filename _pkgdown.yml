@@ -409,9 +409,12 @@ reference:
     - as_dsprrr_metric
 
   - title: Tools and retrieval
-    desc: Expose modules as ellmer tools and search document stores.
+    desc: Expose modules as ellmer tools, compute embeddings, and search document stores.
     contents:
     - as_ellmer_tool
+    - embedder
+    - embed
+    - as_vectorizer
     - ragnar_tool
     - create_search_tool
 

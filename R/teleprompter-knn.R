@@ -22,8 +22,9 @@
 #' @param metric_threshold,max_errors Accepted for consistency with the other
 #'   optimizers (see [Teleprompter()]); `KNNFewShot()` does not use them.
 #' @param k Integer number of neighbors used as demonstrations (default `3L`).
-#' @param vectorizer Required. A function that takes a character vector and
-#'   returns a numeric matrix of embeddings, one row per string.
+#' @param vectorizer Required. Either an [Embedder()] created with [embedder()]
+#'   or a function that takes a character vector and returns a numeric matrix of
+#'   embeddings, one row per string.
 #' @param input_text Optional function that turns a one-row data frame of
 #'   inputs into the text to embed. The default pastes the signature's input
 #'   columns together, separated by spaces. Array and object fields are
@@ -81,10 +82,10 @@ KNNFewShot <- S7::new_class(
   properties = list(
     k = prop_scalar_int("k", default = 3L, min = 1L),
     vectorizer = S7::new_property(
-      S7::class_function,
+      S7::class_any,
       validator = function(value) {
-        if (!is.function(value)) {
-          return("vectorizer must be a function")
+        if (!is.function(value) && !S7::S7_inherits(value, Embedder)) {
+          return("vectorizer must be a function or an Embedder object")
         }
         NULL
       }
@@ -259,7 +260,11 @@ compile_knn <- function(teleprompter, program, trainset, .llm = NULL, ...) {
   cli::cli_inform(
     "Computing embeddings for {nrow(trainset)} training examples..."
   )
-  train_embeddings <- teleprompter@vectorizer(train_texts)
+  train_embeddings <- if (S7::S7_inherits(teleprompter@vectorizer, Embedder)) {
+    embed(teleprompter@vectorizer, train_texts)
+  } else {
+    teleprompter@vectorizer(train_texts)
+  }
 
   # Validate embedding dimensions
 

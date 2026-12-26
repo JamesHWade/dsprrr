@@ -1,5 +1,9 @@
 # dsprrr (development version)
 
+* Added a unified `Embedder` abstraction (`Embedder`, `embedder()`, `embed()`,
+  `as_vectorizer()`) with batching, per-text in-memory caching, L2
+  normalization, `ragnar::embed_*()` provider routing, and first-class support
+  in `KNNFewShot()` and `create_search_tool()` (#236).
 * Added a DSPy-aligned Adapter abstraction (`Adapter()`, `ChatAdapter()`,
   `JSONAdapter()`, `adapter_format()`, `adapter_parse()`, `with_adapter()`,
   `local_adapter()`, `get_adapter()`) with `[[ ## field ## ]]` marker
