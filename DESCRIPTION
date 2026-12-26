@@ -145,6 +145,7 @@ Collate:
     'parsnip.R'
     'pipeline.R'
     'private-storage.R'
+    'prompt-cache.R'
     'r-code-runner.R'
     'ragnar.R'
     'react-async.R'

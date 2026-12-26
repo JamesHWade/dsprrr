@@ -1180,6 +1180,7 @@ process_batch_item <- function(
 ) {
   reasoning_mode <- module_reasoning_mode(module)
   request <- build_module_request(module, input_set)
+  llm <- prepare_chat_for_request(llm, request)
   prompt <- request$prompt
 
   if (.verbose) {
