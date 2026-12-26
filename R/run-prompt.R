@@ -7,7 +7,13 @@ is_content_input <- function(x) {
 
 #' Build a canonical request payload from an already-rendered prompt
 #' @noRd
-build_prompt_request <- function(prompt, instructions = "", inputs = list()) {
+build_prompt_request <- function(
+  prompt,
+  instructions = "",
+  inputs = list(),
+  system_prompt = NULL,
+  prompt_cache = NULL
+) {
   prompt <- as.character(prompt %||% "")
   if (length(prompt) != 1L || is.na(prompt)) {
     prompt <- ""
@@ -16,7 +22,15 @@ build_prompt_request <- function(prompt, instructions = "", inputs = list()) {
   if (length(instructions) != 1L || is.na(instructions)) {
     instructions <- ""
   }
-  full_prompt <- if (nzchar(instructions) && nzchar(prompt)) {
+  system_prompt <- as.character(system_prompt %||% "")
+  if (length(system_prompt) != 1L || is.na(system_prompt)) {
+    system_prompt <- ""
+  }
+
+  has_system_prefix <- nzchar(system_prompt)
+  user_message <- if (has_system_prefix) {
+    prompt
+  } else if (nzchar(instructions) && nzchar(prompt)) {
     paste(instructions, prompt, sep = "\n\n")
   } else if (nzchar(instructions)) {
     instructions
@@ -24,46 +38,98 @@ build_prompt_request <- function(prompt, instructions = "", inputs = list()) {
     prompt
   }
 
+  full_prompt <- if (has_system_prefix) {
+    if (nzchar(prompt)) {
+      paste(system_prompt, prompt, sep = "\n\n")
+    } else {
+      system_prompt
+    }
+  } else {
+    user_message
+  }
+
   content_inputs <- unname(Filter(is_content_input, inputs))
   payload <- if (length(content_inputs) > 0L) {
-    c(list(ellmer::ContentText(full_prompt)), content_inputs)
+    c(list(ellmer::ContentText(user_message)), content_inputs)
   } else {
-    full_prompt
+    user_message
   }
 
   list(
     prompt = prompt,
     instructions = instructions,
+    system_prompt = if (has_system_prefix) system_prompt else NULL,
+    user_message = user_message,
     full_prompt = full_prompt,
     payload = payload,
-    is_multimodal = length(content_inputs) > 0L
+    is_multimodal = length(content_inputs) > 0L,
+    prompt_cache = prompt_cache
   )
 }
 
 #' Build the canonical request payload for a module execution
 #' @noRd
-build_module_request <- function(module, inputs) {
+build_module_request <- function(module, inputs, prompt_cache = NULL) {
+  resolved_cache <- resolve_prompt_cache_control(
+    module = module,
+    prompt_cache = prompt_cache
+  )
+  instructions <- module$signature@instructions %||% ""
+
+  if (
+    !is.null(resolved_cache) &&
+      isTRUE(resolved_cache$enabled) &&
+      !identical(resolved_cache$prefix, "none")
+  ) {
+    parts <- build_prompt_parts(module, inputs)
+    if (identical(resolved_cache$prefix, "instructions_and_demos")) {
+      static_parts <- c(
+        if (nzchar(instructions)) instructions,
+        if (nzchar(parts$demos)) parts$demos
+      )
+      system_prefix <- paste(static_parts, collapse = "\n\n")
+      return(build_prompt_request(
+        prompt = parts$user_prompt,
+        instructions = instructions,
+        inputs = inputs,
+        system_prompt = system_prefix,
+        prompt_cache = resolved_cache
+      ))
+    }
+
+    if (identical(resolved_cache$prefix, "instructions")) {
+      user_parts <- c(
+        if (nzchar(parts$demos)) c(parts$demos, ""),
+        parts$user_prompt
+      )
+      return(build_prompt_request(
+        prompt = paste(user_parts, collapse = "\n"),
+        instructions = instructions,
+        inputs = inputs,
+        system_prompt = instructions,
+        prompt_cache = resolved_cache
+      ))
+    }
+  }
+
   build_prompt_request(
     prompt = build_prompt(module, inputs),
-    instructions = module$signature@instructions %||% "",
-    inputs = inputs
+    instructions = instructions,
+    inputs = inputs,
+    prompt_cache = resolved_cache
   )
 }
 
-
-#' Build a prompt from a module and inputs
-#'
+#' Split a module's rendered prompt into static demos and dynamic user input
 #' @noRd
-build_prompt <- function(module, inputs) {
-  prompt_parts <- character()
-
-  # Add demonstrations if present
-  if (length(module$demos) > 0) {
-    demo_text <- format_demos(module$demos, module$signature)
-    prompt_parts <- c(prompt_parts, demo_text, "")
+build_prompt_parts <- function(module, inputs) {
+  demos <- if (length(module$demos) > 0) {
+    format_demos(module$demos, module$signature)
+  } else {
+    ""
   }
 
-  # Add the main template with inputs
+  user_parts <- character()
   if (nchar(module$template) > 0) {
     if (grepl("\\{\\{[^}]+\\}\\}", module$template)) {
       cli::cli_abort(
@@ -92,15 +158,34 @@ build_prompt <- function(module, inputs) {
       .transformer = transform,
       .envir = parent.frame()
     )
-    prompt_parts <- c(prompt_parts, filled_template)
+    user_parts <- c(user_parts, filled_template)
     for (field in retry_fields) {
-      prompt_parts <- c(prompt_parts, paste0(field, ": ", inputs[[field]]))
+      user_parts <- c(user_parts, paste0(field, ": ", inputs[[field]]))
     }
   } else {
-    # Auto-generate template from inputs
     input_text <- format_inputs(inputs, module$signature@inputs)
-    prompt_parts <- c(prompt_parts, input_text)
+    user_parts <- c(user_parts, input_text)
   }
+
+  list(
+    demos = demos,
+    user_prompt = paste(user_parts, collapse = "\n")
+  )
+}
+
+
+#' Build a prompt from a module and inputs
+#'
+#' @noRd
+build_prompt <- function(module, inputs) {
+  parts <- build_prompt_parts(module, inputs)
+  prompt_parts <- character()
+
+  if (nzchar(parts$demos)) {
+    prompt_parts <- c(prompt_parts, parts$demos, "")
+  }
+
+  prompt_parts <- c(prompt_parts, parts$user_prompt)
 
   paste(prompt_parts, collapse = "\n")
 }

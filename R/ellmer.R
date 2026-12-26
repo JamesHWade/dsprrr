@@ -570,6 +570,58 @@ ellmer_chat_set_runtime_params <- function(chat, params) {
   invisible(chat)
 }
 
+#' Set provider-side cache TTL on a cloned ellmer Chat when supported
+#' @noRd
+ellmer_chat_set_provider_cache <- function(chat, ttl) {
+  state <- ellmer_chat_private_state(
+    chat,
+    "configuring provider prompt caching",
+    extra_class = "dsprrr_prompt_cache_config_error"
+  )
+  provider <- state$provider
+  props <- S7::prop_names(provider)
+  target_prop <- if ("cache" %in% props) {
+    "cache"
+  } else if ("cache_point" %in% props) {
+    "cache_point"
+  } else {
+    NULL
+  }
+
+  if (is.null(target_prop)) {
+    cli::cli_warn(
+      c(
+        "Provider {.cls {class(provider)[1]}} does not expose an explicit cache TTL setting",
+        "i" = "Ignoring {.code ttl = \"{ttl}\"}; static system-prompt separation still applies."
+      ),
+      class = "dsprrr_prompt_cache_ttl_ignored",
+      .frequency = "once",
+      .frequency_id = paste0("prompt_cache_ttl_", class(provider)[1])
+    )
+    return(invisible(chat))
+  }
+
+  tryCatch(
+    {
+      S7::prop(provider, target_prop) <- ttl
+      state$private$provider <- provider
+    },
+    error = function(e) {
+      ellmer_compatibility_abort(
+        "configuring provider prompt caching",
+        paste0(
+          "ellmer rejected the provider cache update: ",
+          conditionMessage(e)
+        ),
+        parent = e,
+        extra_class = "dsprrr_prompt_cache_config_error"
+      )
+    }
+  )
+
+  invisible(chat)
+}
+
 ellmer_chat_cache_methods_supported <- function(chat, async = FALSE) {
   if (!is.environment(chat) || !R6::is.R6(chat) || !inherits(chat, "Chat")) {
     return(FALSE)

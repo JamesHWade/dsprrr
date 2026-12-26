@@ -498,6 +498,9 @@ plan_ellmer_wave <- function(
 
   baseline_turns <- batch_chat_turns(caller_chat)
   chat <- batch_chat_copy(caller_chat, "ellmer parallel execution")
+  if (length(requests) > 0L) {
+    chat <- prepare_chat_for_request(chat, requests[[1L]])
+  }
 
   start_time <- Sys.time()
 
