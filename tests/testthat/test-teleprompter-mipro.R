@@ -1120,3 +1120,141 @@ test_that("MIPRO records the full-evaluation selection outcome", {
   expect_equal(optimization$best_score, 0.8)
   expect_identical(optimization$best_trial, 2L)
 })
+
+test_that("MIPROv2 checkpoints and resumes unfinished LLM instruction proposals cleanly", {
+  sig <- signature(
+    "question -> answer",
+    instructions = "Answer the math question."
+  )
+  trainset <- data.frame(
+    question = c("1+1", "2+2"),
+    answer = c("2", "4"),
+    stringsAsFactors = FALSE
+  )
+  metric <- function(pred, expected) {
+    as.numeric(identical(pred$answer, expected$answer))
+  }
+
+  make_task_chat <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(prompt, ...) {
+        if (grepl("1\\+1", prompt)) list(answer = "2") else list(answer = "4")
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_task_chat()
+    })
+    ch
+  }
+
+  seen_prompts <- character()
+  make_prompt_chat <- function() {
+    ch <- new_test_chat(
+      chat = function(prompt, ...) {
+        seen_prompts <<- c(seen_prompts, prompt)
+        if (grepl("Summarize the following task dataset", prompt)) {
+          "Summary: concise arithmetic addition tasks."
+        } else {
+          m <- regmatches(
+            prompt,
+            regexpr("Guidance tip for candidate [0-9]+: [^\n]+", prompt)
+          )
+          paste("LLM proposal ->", m)
+        }
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_prompt_chat()
+    })
+    ch
+  }
+
+  ckpt_dir <- local_private_storage_dir()
+  ckpt_path <- file.path(ckpt_dir, "mipro_prop.rds")
+
+  task_chat <- make_task_chat()
+  prompt_chat <- make_prompt_chat()
+  registry <- list(task_chat = task_chat, prompt_chat = prompt_chat)
+
+  tp <- MIPROv2(
+    metric = metric,
+    auto = NULL,
+    num_candidates = 5L,
+    max_bootstrapped_demos = 0L,
+    max_labeled_demos = 1L,
+    prompt_model = prompt_chat,
+    propose_instructions = TRUE,
+    seed = 77L
+  )
+
+  # Uninterrupted reference (5 instruction candidates = base + 4 LLM proposals)
+  seen_prompts <- character()
+  mod_full <- compile(
+    module(sig),
+    tp,
+    trainset,
+    .llm = task_chat
+  )
+  full_meta <- mipro_test_metadata(mod_full)
+  full_sources <- vapply(
+    full_meta$instruction_candidates,
+    `[[`,
+    character(1),
+    "source"
+  )
+  expect_identical(full_sources, c("base", "llm", "llm", "llm", "llm"))
+  expect_length(seen_prompts, 5L)
+
+  # Cap at 2 provider calls so dataset summary (1) + proposal 1 (1) finish,
+  # stopping BEFORE proposals 2..4 (no static tips substituted!).
+  seen_prompts <- character()
+  mod_partial <- compile(
+    module(sig),
+    tp,
+    trainset,
+    .llm = task_chat,
+    control = optimizer_control(
+      max_provider_calls = 2L,
+      checkpoint_path = ckpt_path,
+      checkpoint_registry = registry
+    )
+  )
+  expect_identical(length(seen_prompts), 2L)
+  expect_match(seen_prompts[[1L]], "Summarize the following task dataset")
+  expect_match(seen_prompts[[2L]], "Guidance tip for candidate 1:")
+
+  ckpt_saved <- readRDS(ckpt_path)$progress
+  expect_identical(ckpt_saved$phase, "instruction_candidates")
+  expect_length(ckpt_saved$search_state$instruction_candidates, 0L)
+  expect_true(isTRUE(
+    ckpt_saved$search_state$instruction_generation$summary_done
+  ))
+  expect_identical(
+    ckpt_saved$search_state$instruction_generation$next_proposal,
+    2L
+  )
+
+  # Resume with larger budget: must NOT re-run summary or proposal 1,
+  # must run proposals 2..4 and match the uninterrupted instruction candidate space.
+  mod_resumed <- compile(
+    module(sig),
+    tp,
+    trainset,
+    .llm = task_chat,
+    control = optimizer_control(
+      max_provider_calls = 100L,
+      checkpoint_path = ckpt_path,
+      checkpoint_registry = registry,
+      resume = TRUE
+    )
+  )
+  expect_identical(length(seen_prompts), 5L)
+  expect_match(seen_prompts[[3L]], "Guidance tip for candidate 2:")
+  expect_match(seen_prompts[[5L]], "Guidance tip for candidate 4:")
+
+  resumed_meta <- mipro_test_metadata(mod_resumed)
+  expect_identical(
+    resumed_meta$instruction_candidates,
+    full_meta$instruction_candidates
+  )
+})

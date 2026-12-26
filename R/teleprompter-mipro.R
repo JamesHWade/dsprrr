@@ -463,6 +463,7 @@ compile_mipro <- function(
       initial_state = list(
         kind = "mipro_v1",
         demo_generation = NULL,
+        instruction_generation = NULL,
         instruction_candidates = list(),
         bo = NULL
       ),
@@ -478,21 +479,34 @@ compile_mipro <- function(
     list(
       kind = "mipro_v1",
       demo_generation = NULL,
+      instruction_generation = NULL,
       instruction_candidates = list(),
       bo = NULL
     )
-  if (
-    !is.list(state) ||
-      !setequal(
+  valid_mipro_state_names <- is.list(state) &&
+    identical(state$kind, "mipro_v1") &&
+    (setequal(
+      names(state),
+      c("kind", "demo_generation", "instruction_candidates", "bo")
+    ) ||
+      setequal(
         names(state),
-        c("kind", "demo_generation", "instruction_candidates", "bo")
-      ) ||
-      !identical(state$kind, "mipro_v1")
-  ) {
+        c(
+          "kind",
+          "demo_generation",
+          "instruction_generation",
+          "instruction_candidates",
+          "bo"
+        )
+      ))
+  if (!valid_mipro_state_names) {
     cli::cli_abort(
       "MIPRO checkpoint search state is malformed",
       class = "dsprrr_optimizer_checkpoint_malformed"
     )
+  }
+  if (!"instruction_generation" %in% names(state)) {
+    state$instruction_generation <- NULL
   }
 
   if (!is.null(checkpoint_context) && isTRUE(checkpoint_context$resumed)) {
@@ -580,14 +594,20 @@ compile_mipro <- function(
 
   instruction_candidates <- state$instruction_candidates
   if (length(instruction_candidates) == 0L) {
-    instruction_candidates <- if (component_mode) {
+    inst_raw <- if (component_mode) {
       generate_mipro_component_instruction_candidates(
         program = program,
         trainset = trainset,
         teleprompter = teleprompter,
         max_candidates = settings$instruction_candidates,
         .llm = .llm,
-        budget = budget
+        budget = budget,
+        resume_state = state$instruction_generation,
+        on_progress = function(inst_state) {
+          state$instruction_generation <<- inst_state
+          write_checkpoint("instruction_candidates", best_partial)
+        },
+        return_state = TRUE
       )
     } else {
       generate_mipro_instruction_candidates(
@@ -597,9 +617,51 @@ compile_mipro <- function(
         teleprompter = teleprompter,
         max_candidates = settings$instruction_candidates,
         .llm = .llm,
-        budget = budget
+        budget = budget,
+        resume_state = state$instruction_generation,
+        on_progress = function(inst_state) {
+          state$instruction_generation <<- inst_state
+          write_checkpoint("instruction_candidates", best_partial)
+        },
+        return_state = TRUE
       )
     }
+    inst_result <- if (
+      is.list(inst_raw) && all(c("candidates", "complete") %in% names(inst_raw))
+    ) {
+      inst_raw
+    } else {
+      list(candidates = inst_raw, state = NULL, complete = TRUE)
+    }
+    state$instruction_generation <- inst_result$state
+
+    if (!isTRUE(inst_result$complete) || optimizer_budget_stopped(budget)) {
+      summary <- optimizer_budget_summary(budget)
+      partial_result <- list(
+        best_candidate = NULL,
+        trial_history = tibble::tibble(),
+        budget_summary = summary
+      )
+      partial <- mipro_finalize_program(
+        best_partial,
+        settings,
+        minibatch_size,
+        demo_candidates,
+        inst_result$candidates,
+        partial_result,
+        partial = TRUE,
+        component_mode = component_mode
+      )
+      if (isTRUE(inst_result$complete)) {
+        state$instruction_candidates <- inst_result$candidates
+        write_checkpoint("discrete_bo", partial)
+      } else {
+        write_checkpoint("instruction_candidates", partial)
+      }
+      return(partial)
+    }
+
+    instruction_candidates <- inst_result$candidates
     state$instruction_candidates <- instruction_candidates
     write_checkpoint("discrete_bo", best_partial)
   }
@@ -1035,7 +1097,7 @@ mipro_prompt_chat_call <- function(
   unit_id = NULL
 ) {
   if (!is.null(budget) && optimizer_budget_stopped(budget)) {
-    return(NULL)
+    return(list(status = "stopped", value = NULL))
   }
   cloned <- mipro_clone_prompt_chat(chat, temperature = temperature)
   invoke <- function() {
@@ -1056,7 +1118,7 @@ mipro_prompt_chat_call <- function(
     )
   }
 
-  response <- if (!is.null(budget)) {
+  if (!is.null(budget)) {
     req <- optimizer_budgeted_provider_call(
       budget = budget,
       model = cloned,
@@ -1071,19 +1133,26 @@ mipro_prompt_chat_call <- function(
           nzchar(trimws(value))
       }
     )
-    req$value
+    if (!isTRUE(req$started)) {
+      return(list(status = "stopped", value = NULL))
+    }
+    response <- req$value
   } else {
-    invoke()
+    response <- invoke()
   }
 
   if (!is.character(response) || length(response) != 1L || is.na(response)) {
-    return(NULL)
+    return(list(status = "failed", value = NULL))
   }
   cleaned <- trimws(response)
   cleaned <- gsub("^```(?:text|markdown)?\\s*\\n?", "", cleaned)
   cleaned <- gsub("\\n?```$", "", cleaned)
   cleaned <- trimws(cleaned)
-  if (nzchar(cleaned)) cleaned else NULL
+  if (nzchar(cleaned)) {
+    list(status = "ok", value = cleaned)
+  } else {
+    list(status = "failed", value = NULL)
+  }
 }
 
 mipro_format_sample_rows <- function(trainset, signature, max_rows = 4L) {
@@ -1169,7 +1238,10 @@ generate_mipro_instruction_candidates <- function(
   teleprompter,
   max_candidates,
   .llm = NULL,
-  budget = NULL
+  budget = NULL,
+  resume_state = NULL,
+  on_progress = NULL,
+  return_state = FALSE
 ) {
   prompt_chat <- if (mipro_use_llm_proposer(teleprompter)) {
     teleprompter@prompt_model %||% .llm
@@ -1185,7 +1257,10 @@ generate_mipro_instruction_candidates <- function(
     demo_candidates = demo_candidates,
     prompt_chat = prompt_chat,
     init_temperature = teleprompter@init_temperature,
-    budget = budget
+    budget = budget,
+    resume_state = resume_state,
+    on_progress = on_progress,
+    return_state = return_state
   )
 }
 
@@ -1199,7 +1274,10 @@ generate_mipro_instruction_candidates_for_signature <- function(
   prompt_chat = NULL,
   init_temperature = 1.0,
   budget = NULL,
-  component_path = "$"
+  component_path = "$",
+  resume_state = NULL,
+  on_progress = NULL,
+  return_state = FALSE
 ) {
   base <- signature@instructions
   if (!nzchar(base)) {
@@ -1215,7 +1293,7 @@ generate_mipro_instruction_candidates_for_signature <- function(
     "Return only the final output field."
   )
 
-  candidates <- list(
+  base_candidates <- list(
     list(
       id = "base",
       instructions = base,
@@ -1223,56 +1301,128 @@ generate_mipro_instruction_candidates_for_signature <- function(
     )
   )
 
+  wrap_return <- function(candidates, state = NULL, complete = TRUE) {
+    if (isTRUE(return_state)) {
+      list(candidates = candidates, state = state, complete = isTRUE(complete))
+    } else {
+      candidates
+    }
+  }
+
   target_proposals <- max(0L, as.integer(max_candidates) - 1L)
   if (target_proposals == 0L) {
-    return(candidates)
+    return(wrap_return(base_candidates, state = NULL, complete = TRUE))
   }
 
   # Grounded LLM instruction proposer (DSPy GroundedProposer-style)
   if (!is.null(prompt_chat)) {
+    state <- resume_state %||%
+      list(
+        kind = "mipro_instruction_gen_v1",
+        summary_done = FALSE,
+        grounded_summary = NULL,
+        tip_order = NULL,
+        candidates = base_candidates,
+        next_proposal = 1L,
+        complete = FALSE
+      )
+    required <- c(
+      "kind",
+      "summary_done",
+      "grounded_summary",
+      "tip_order",
+      "candidates",
+      "next_proposal",
+      "complete"
+    )
+    if (
+      !is.list(state) ||
+        !setequal(names(state), required) ||
+        !identical(state$kind, "mipro_instruction_gen_v1")
+    ) {
+      cli::cli_abort(
+        "MIPRO instruction-generation resume state is malformed",
+        class = "dsprrr_optimizer_checkpoint_malformed"
+      )
+    }
+
+    report_progress <- function() {
+      if (is.function(on_progress)) {
+        on_progress(state)
+      }
+      invisible(NULL)
+    }
+
+    if (isTRUE(state$complete)) {
+      return(wrap_return(state$candidates, state = state, complete = TRUE))
+    }
+
     sample_rows <- mipro_format_sample_rows(trainset, summary_signature)
     demos_excerpt <- mipro_sample_demos_excerpt(demo_candidates, signature)
 
-    summary_prompt <- paste(
-      "Summarize the following task dataset in 2-3 concise sentences.",
-      "Describe the domain, input patterns, and output conventions.",
-      "",
-      static_summary,
-      "",
-      "Sample rows:",
-      sample_rows,
-      sep = "\n"
-    )
-    llm_summary <- mipro_prompt_chat_call(
-      chat = prompt_chat,
-      prompt = summary_prompt,
-      temperature = init_temperature,
-      budget = budget,
-      unit_id = paste0("mipro:dataset_summary:", component_path)
-    )
-    grounded_summary <- llm_summary %||% static_summary
+    if (!isTRUE(state$summary_done)) {
+      summary_prompt <- paste(
+        "Summarize the following task dataset in 2-3 concise sentences.",
+        "Describe the domain, input patterns, and output conventions.",
+        "",
+        static_summary,
+        "",
+        "Sample rows:",
+        sample_rows,
+        sep = "\n"
+      )
+      summary_res <- mipro_prompt_chat_call(
+        chat = prompt_chat,
+        prompt = summary_prompt,
+        temperature = init_temperature,
+        budget = budget,
+        unit_id = paste0("mipro:dataset_summary:", component_path)
+      )
+      if (identical(summary_res$status, "stopped")) {
+        report_progress()
+        return(wrap_return(state$candidates, state = state, complete = FALSE))
+      }
+      state$grounded_summary <- summary_res$value %||% static_summary
+      state$summary_done <- TRUE
+      report_progress()
+    }
+    grounded_summary <- state$grounded_summary %||% static_summary
 
-    all_tips <- mipro_proposal_tips()
-    tip_order <- if (!is.null(seed)) {
-      withr::with_seed(
-        as.integer(seed),
+    if (is.null(state$tip_order)) {
+      all_tips <- mipro_proposal_tips()
+      state$tip_order <- if (!is.null(seed)) {
+        withr::with_seed(
+          as.integer(seed),
+          sample(
+            all_tips,
+            size = target_proposals,
+            replace = target_proposals > length(all_tips)
+          )
+        )
+      } else {
         sample(
           all_tips,
           size = target_proposals,
           replace = target_proposals > length(all_tips)
         )
-      )
-    } else {
-      sample(
-        all_tips,
-        size = target_proposals,
-        replace = target_proposals > length(all_tips)
-      )
+      }
+      report_progress()
     }
+    tip_order <- state$tip_order
 
-    seen_instructions <- base
-    for (i in seq_len(target_proposals)) {
-      tip <- tip_order[[i]]
+    seen_instructions <- vapply(
+      state$candidates,
+      function(cand) cand$instructions %||% "",
+      character(1)
+    )
+    next_idx <- as.integer(state$next_proposal %||% 1L)
+    while (next_idx <= target_proposals) {
+      if (!is.null(budget) && optimizer_budget_stopped(budget)) {
+        state$next_proposal <- next_idx
+        report_progress()
+        return(wrap_return(state$candidates, state = state, complete = FALSE))
+      }
+      tip <- tip_order[[next_idx]]
       proposal_prompt <- paste(
         c(
           "You are an expert prompt engineer optimizing instructions for an LLM module.",
@@ -1298,7 +1448,7 @@ generate_mipro_instruction_candidates_for_signature <- function(
             c("", "Sample demonstrations:", demos_excerpt)
           },
           "",
-          paste0("Guidance tip for candidate ", i, ": ", tip),
+          paste0("Guidance tip for candidate ", next_idx, ": ", tip),
           "",
           "Write one improved, self-contained system instruction for this module.",
           "Return ONLY the instruction text."
@@ -1306,28 +1456,36 @@ generate_mipro_instruction_candidates_for_signature <- function(
         collapse = "\n"
       )
 
-      proposed <- mipro_prompt_chat_call(
+      prop_res <- mipro_prompt_chat_call(
         chat = prompt_chat,
         prompt = proposal_prompt,
         temperature = init_temperature,
         budget = budget,
-        unit_id = paste0("mipro:propose:", component_path, ":", i)
+        unit_id = paste0("mipro:propose:", component_path, ":", next_idx)
       )
+      if (identical(prop_res$status, "stopped")) {
+        state$next_proposal <- next_idx
+        report_progress()
+        return(wrap_return(state$candidates, state = state, complete = FALSE))
+      }
 
+      proposed <- prop_res$value
       if (!is.null(proposed) && !proposed %in% seen_instructions) {
         seen_instructions <- c(seen_instructions, proposed)
-        candidates[[length(candidates) + 1L]] <- list(
-          id = sprintf("proposed_%02d", i),
+        state$candidates[[length(state$candidates) + 1L]] <- list(
+          id = sprintf("proposed_%02d", next_idx),
           instructions = proposed,
           params = list(
-            id = sprintf("proposed_%02d", i),
+            id = sprintf("proposed_%02d", next_idx),
             tip = tip,
             source = "llm",
             dataset_summary = grounded_summary
           )
         )
       } else {
-        fallback_tip <- static_tips[[((i - 1L) %% length(static_tips)) + 1L]]
+        fallback_tip <- static_tips[[
+          ((next_idx - 1L) %% length(static_tips)) + 1L
+        ]]
         fallback_instr <- paste(
           base,
           static_summary,
@@ -1336,7 +1494,7 @@ generate_mipro_instruction_candidates_for_signature <- function(
         )
         if (!fallback_instr %in% seen_instructions) {
           seen_instructions <- c(seen_instructions, fallback_instr)
-          candidates[[length(candidates) + 1L]] <- list(
+          state$candidates[[length(state$candidates) + 1L]] <- list(
             id = paste0(
               "tip_",
               gsub("[^a-z]+", "_", tolower(fallback_tip))
@@ -1350,12 +1508,19 @@ generate_mipro_instruction_candidates_for_signature <- function(
           )
         }
       }
+
+      next_idx <- next_idx + 1L
+      state$next_proposal <- next_idx
+      report_progress()
     }
 
-    return(candidates)
+    state$complete <- TRUE
+    report_progress()
+    return(wrap_return(state$candidates, state = state, complete = TRUE))
   }
 
   # Deterministic static tip candidates when LLM proposer is disabled/unavailable
+  candidates <- base_candidates
   sampled_tips <- if (!is.null(seed)) {
     withr::with_seed(
       as.integer(seed),
@@ -1373,7 +1538,7 @@ generate_mipro_instruction_candidates_for_signature <- function(
     )
   }
 
-  candidates
+  wrap_return(candidates, state = NULL, complete = TRUE)
 }
 
 generate_mipro_component_instruction_candidates <- function(
@@ -1382,7 +1547,10 @@ generate_mipro_component_instruction_candidates <- function(
   teleprompter,
   max_candidates,
   .llm = NULL,
-  budget = NULL
+  budget = NULL,
+  resume_state = NULL,
+  on_progress = NULL,
+  return_state = FALSE
 ) {
   predictors <- mipro_named_predictors(program)
   if (length(predictors) == 0L) {
@@ -1398,42 +1566,88 @@ generate_mipro_component_instruction_candidates <- function(
     NULL
   }
 
-  by_path <- Map(
-    function(predictor, path, index) {
-      seed <- if (is.null(teleprompter@seed)) {
-        NULL
-      } else {
-        as.integer(teleprompter@seed + index - 1L)
-      }
-      generate_mipro_instruction_candidates_for_signature(
-        signature = predictor$signature,
-        summary_signature = program$signature,
-        trainset = trainset,
-        max_candidates = max_candidates,
-        seed = seed,
-        prompt_chat = prompt_chat,
-        init_temperature = teleprompter@init_temperature,
-        budget = budget,
-        component_path = path
-      )
-    },
-    predictor = unname(predictors),
-    path = names(predictors),
-    index = seq_along(predictors)
-  )
-  names(by_path) <- names(predictors)
+  paths <- names(predictors)
+  state <- resume_state %||%
+    list(
+      kind = "mipro_component_instruction_gen_v1",
+      by_path_states = stats::setNames(vector("list", length(paths)), paths),
+      by_path_candidates = stats::setNames(vector("list", length(paths)), paths)
+    )
+  if (
+    !is.list(state) ||
+      !setequal(
+        names(state),
+        c("kind", "by_path_states", "by_path_candidates")
+      ) ||
+      !identical(state$kind, "mipro_component_instruction_gen_v1")
+  ) {
+    cli::cli_abort(
+      "MIPRO component instruction-generation resume state is malformed",
+      class = "dsprrr_optimizer_checkpoint_malformed"
+    )
+  }
 
-  list(list(
+  complete_all <- TRUE
+  for (index in seq_along(paths)) {
+    path <- paths[[index]]
+    if (
+      !is.null(state$by_path_candidates[[path]]) &&
+        (is.null(state$by_path_states[[path]]) ||
+          isTRUE(state$by_path_states[[path]]$complete))
+    ) {
+      next
+    }
+    seed <- if (is.null(teleprompter@seed)) {
+      NULL
+    } else {
+      as.integer(teleprompter@seed + index - 1L)
+    }
+    res <- generate_mipro_instruction_candidates_for_signature(
+      signature = predictors[[path]]$signature,
+      summary_signature = program$signature,
+      trainset = trainset,
+      max_candidates = max_candidates,
+      seed = seed,
+      prompt_chat = prompt_chat,
+      init_temperature = teleprompter@init_temperature,
+      budget = budget,
+      component_path = path,
+      resume_state = state$by_path_states[[path]],
+      on_progress = function(path_state) {
+        state$by_path_states[[path]] <<- path_state
+        state$by_path_candidates[[path]] <<- path_state$candidates
+        if (is.function(on_progress)) {
+          on_progress(state)
+        }
+      },
+      return_state = TRUE
+    )
+    state$by_path_states[[path]] <- res$state
+    state$by_path_candidates[[path]] <- res$candidates
+    if (!isTRUE(res$complete)) {
+      complete_all <- FALSE
+      break
+    }
+  }
+
+  by_path <- state$by_path_candidates[paths]
+  candidates <- list(list(
     id = "component_instruction_candidates",
     by_path = by_path,
     params = list(
       id = "component_instruction_candidates",
       type = "predictor_components",
-      paths = lapply(by_path, function(candidates) {
-        lapply(candidates, function(candidate) candidate$params)
+      paths = lapply(by_path, function(cands) {
+        lapply(cands %||% list(), function(candidate) candidate$params)
       })
     )
   ))
+
+  if (isTRUE(return_state)) {
+    list(candidates = candidates, state = state, complete = complete_all)
+  } else {
+    candidates
+  }
 }
 
 summarize_mipro_dataset <- function(trainset, signature) {
