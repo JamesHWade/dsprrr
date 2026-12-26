@@ -168,3 +168,54 @@ test_that("Embedder integrates with as_vectorizer(), KNNFewShot(), and lifecycle
   expect_identical(out, list(answer = "Lima"))
   expect_length(compiled$state$demo_selections, 1L)
 })
+
+test_that("wrapping an existing Embedder rebuilds its callable with updated args and dimensions", {
+  scaled_fn <- function(texts, scale = 1) {
+    cbind(a = nchar(texts) * scale, b = rep(scale, length(texts)))
+  }
+
+  base_emb <- embedder(scaled_fn, scale = 2)
+  wrapped <- embedder(base_emb, scale = 5)
+  expect_identical(
+    embed(base_emb, c("ab")),
+    matrix(c(4, 2), nrow = 1L, dimnames = list(NULL, c("a", "b")))
+  )
+  expect_identical(
+    embed(wrapped, c("ab")),
+    matrix(c(10, 5), nrow = 1L, dimnames = list(NULL, c("a", "b")))
+  )
+
+  # Provider Embedder wrapper rebuilds its closure with updated dimensions and args
+  oai_base <- embedder("openai/text-embedding-3-small", dimensions = 256L)
+  oai_wrapped <- embedder(oai_base, dimensions = 512L, api_key = "k2")
+  expect_identical(oai_wrapped@dimensions, 512L)
+  expect_identical(
+    environment(oai_wrapped@fn)$dimensions,
+    512L
+  )
+  expect_identical(
+    environment(oai_wrapped@fn)$args$api_key,
+    "k2"
+  )
+})
+
+test_that("embed() rejects mismatched widths between cached and newly computed rows", {
+  call_n <- 0L
+  drifting_backend <- function(texts) {
+    call_n <<- call_n + 1L
+    if (call_n == 1L) {
+      matrix(1, nrow = length(texts), ncol = 2L)
+    } else {
+      matrix(2, nrow = length(texts), ncol = 4L)
+    }
+  }
+
+  emb <- embedder(drifting_backend, caching = TRUE)
+  first <- embed(emb, "cached_text")
+  expect_identical(dim(first), c(1L, 2L))
+
+  expect_error(
+    embed(emb, c("cached_text", "fresh_text")),
+    class = "dsprrr_embedder_output_error"
+  )
+})

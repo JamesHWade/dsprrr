@@ -70,7 +70,7 @@ build_ragnar_embedder_fn <- function(spec, dimensions = NULL, args = list()) {
   force(spec)
   force(dimensions)
   force(args)
-  function(texts) {
+  wrapper <- function(texts) {
     rlang::check_installed(
       "ragnar",
       reason = paste0("for '", spec$provider, "' embeddings")
@@ -88,6 +88,22 @@ build_ragnar_embedder_fn <- function(spec, dimensions = NULL, args = list()) {
     }
     do.call(fn, call_args)
   }
+  attr(wrapper, "dsprrr_embedder_spec") <- spec
+  wrapper
+}
+
+#' Wrap a custom embedding function with extra arguments while keeping the base callable
+#' @noRd
+build_custom_embedder_fn <- function(base_fn, args = list()) {
+  force(base_fn)
+  force(args)
+  wrapper <- if (length(args) > 0L) {
+    function(texts) do.call(base_fn, c(list(texts), args))
+  } else {
+    base_fn
+  }
+  attr(wrapper, "dsprrr_embedder_base_fn") <- base_fn
+  wrapper
 }
 
 #' Unified text embedding abstraction
@@ -229,6 +245,7 @@ embedder <- function(
     }
   }
 
+  dimensions_missing <- missing(dimensions)
   if (!is.null(dimensions)) {
     valid_dim <- is.numeric(dimensions) &&
       length(dimensions) == 1L &&
@@ -261,17 +278,42 @@ embedder <- function(
   batch_size <- as.integer(batch_size)
 
   if (S7::S7_inherits(model, Embedder)) {
-    fn <- model@fn
+    if (dimensions_missing) {
+      dimensions <- model@dimensions
+    }
     provider_label <- model@provider
     model_label <- model@model
     extra_args <- utils::modifyList(model@args, extra_args)
-  } else if (is.function(model)) {
-    fn <- if (length(extra_args) > 0L) {
-      base_fn <- model
-      function(texts) do.call(base_fn, c(list(texts), extra_args))
+    spec <- attr(model@fn, "dsprrr_embedder_spec", exact = TRUE)
+    base_fn <- attr(model@fn, "dsprrr_embedder_base_fn", exact = TRUE)
+    fn <- if (!is.null(spec)) {
+      build_ragnar_embedder_fn(
+        spec,
+        dimensions = dimensions,
+        args = extra_args
+      )
+    } else if (is.function(base_fn)) {
+      build_custom_embedder_fn(base_fn, args = extra_args)
+    } else if (provider_label %in% names(embedder_ragnar_providers())) {
+      rebuilt_spec <- list(
+        provider = provider_label,
+        ragnar_fn = embedder_ragnar_providers()[[provider_label]],
+        model = if (identical(model_label, provider_label)) {
+          NULL
+        } else {
+          model_label
+        }
+      )
+      build_ragnar_embedder_fn(
+        rebuilt_spec,
+        dimensions = dimensions,
+        args = extra_args
+      )
     } else {
-      model
+      build_custom_embedder_fn(model@fn, args = extra_args)
     }
+  } else if (is.function(model)) {
+    fn <- build_custom_embedder_fn(model, args = extra_args)
     provider_label <- "custom"
     model_label <- "custom"
   } else if (is.character(model)) {
@@ -335,7 +377,14 @@ embedder_coerce_matrix <- function(raw, expected_rows, dimensions = NULL) {
   } else if (is.numeric(raw) && expected_rows == 1L) {
     mat <- matrix(raw, nrow = 1L)
   } else if (is.list(raw) && length(raw) == expected_rows) {
-    mat <- do.call(rbind, lapply(raw, as.numeric))
+    vecs <- lapply(raw, as.numeric)
+    if (length(unique(lengths(vecs))) != 1L) {
+      cli::cli_abort(
+        "Embedding backend returned rows with inconsistent dimensions",
+        class = "dsprrr_embedder_output_error"
+      )
+    }
+    mat <- do.call(rbind, vecs)
   } else {
     cli::cli_abort(
       c(
@@ -537,6 +586,17 @@ embed <- function(x, texts, ...) {
         cache_obj$set(cache_keys[[idx]], vec)
       }
     }
+  }
+
+  row_widths <- lengths(cached_rows)
+  if (length(unique(row_widths)) != 1L) {
+    cli::cli_abort(
+      c(
+        "Embedding dimensions are inconsistent between cached and computed rows",
+        "x" = "Observed row widths: {.val {sort(unique(row_widths))}}."
+      ),
+      class = "dsprrr_embedder_output_error"
+    )
   }
 
   unique_mat <- do.call(rbind, cached_rows)
