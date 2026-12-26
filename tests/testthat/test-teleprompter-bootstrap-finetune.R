@@ -286,3 +286,116 @@ test_that("finetune_openai_backend uploads, polls, attaches fine-tuned chat, and
     class = "dsprrr_finetune_job_failed"
   )
 })
+
+test_that("BootstrapFinetune passes teacher trace events, charges failing metrics, rejects unsupported RAG targets, and preserves demos on export-only backends", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  # 1. metric_with_trace() receives actual teacher events (not empty/untraced)
+  seen_event_counts <- integer()
+  seen_trace_statuses <- character()
+  trace_metric <- metric_with_trace(function(pred, expected, trace) {
+    seen_event_counts <<- c(seen_event_counts, length(trace$events))
+    seen_trace_statuses <<- c(seen_trace_statuses, trace$status)
+    as.numeric(length(trace$events) > 0L)
+  })
+  demos <- list(list(
+    inputs = list(question = "d1"),
+    output = list(answer = "a1")
+  ))
+  mod <- module(
+    signature("question -> answer", instructions = "Answer."),
+    demos = demos
+  )
+  teacher_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) list(answer = "ok")
+  )
+  trainset <- data.frame(question = c("q1", "q2"), answer = c("ok", "ok"))
+
+  # Export-only backend (chat_factory = NULL -> as_chat() returns NULL):
+  # student demos MUST be preserved even with default strip_demos = TRUE.
+  export_dir <- withr::local_tempdir()
+  compiled_export <- compile(
+    mod,
+    BootstrapFinetune(
+      metric = trace_metric,
+      backend = finetune_jsonl_backend(dir = export_dir),
+      strip_demos = TRUE
+    ),
+    trainset,
+    .llm = teacher_chat
+  )
+  expect_identical(seen_event_counts, c(1L, 1L))
+  expect_true(all(seen_trace_statuses != "untraced"))
+  expect_identical(
+    optimization_result(
+      compiled_export
+    )$extensions$bootstrap_finetune$n_traces_kept,
+    2L
+  )
+  expect_length(compiled_export$demos, 1L)
+
+  # Same demo preservation for multitask = FALSE export-only backend
+  export_dir2 <- withr::local_tempdir()
+  compiled_export_sep <- compile(
+    mod,
+    BootstrapFinetune(
+      metric = trace_metric,
+      backend = finetune_jsonl_backend(dir = export_dir2),
+      multitask = FALSE,
+      strip_demos = TRUE
+    ),
+    trainset,
+    .llm = teacher_chat
+  )
+  expect_length(compiled_export_sep$demos, 1L)
+
+  # 2. Failing metric still charges consumed metric_calls & provider_calls to budget
+  metric_invocations <- 0L
+  failing_metric <- function(pred, expected) {
+    metric_invocations <<- metric_invocations + 1L
+    stop("metric exploded")
+  }
+  compiled_fail <- suppressWarnings(compile(
+    mod,
+    BootstrapFinetune(
+      metric = failing_metric,
+      backend = finetune_jsonl_backend(dir = withr::local_tempdir())
+    ),
+    trainset,
+    .llm = teacher_chat,
+    control = optimizer_control(max_metric_calls = 1L)
+  ))
+  expect_identical(metric_invocations, 1L)
+  expect_identical(optimization_result(compiled_fail)$budget$metric_calls, 1L)
+  expect_identical(
+    optimization_result(compiled_fail)$budget$stop_reason$code,
+    "max_metric_calls"
+  )
+
+  # 3. Standalone RAGModule (no PredictModule target) rejected before calling teacher
+  rag_mod <- rag_module(
+    signature("question, context -> answer"),
+    retriever = function(q) "doc"
+  )
+  teacher_called <- FALSE
+  guard_chat <- new_test_chat(
+    chat_structured = function(...) {
+      teacher_called <<- TRUE
+      list(answer = "should not run")
+    }
+  )
+  expect_error(
+    compile(
+      rag_mod,
+      BootstrapFinetune(
+        backend = finetune_jsonl_backend(dir = withr::local_tempdir())
+      ),
+      data.frame(question = "q1", answer = "a1"),
+      .llm = guard_chat
+    ),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+  expect_false(teacher_called)
+})

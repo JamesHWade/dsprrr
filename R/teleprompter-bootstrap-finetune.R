@@ -198,13 +198,22 @@ compile_bootstrap_finetune <- function(
     cli::cli_abort("{.arg teacher} must be a Module object or NULL")
   }
 
-  targets <- graph_demo_targets(program, boundaries = "respect")
+  targets <- Filter(
+    function(mod) inherits(mod, "PredictModule"),
+    graph_demo_targets(program, boundaries = "respect")
+  )
   if (length(targets) == 0L) {
-    targets <- graph_instruction_targets(program, boundaries = "respect")
+    targets <- Filter(
+      function(mod) inherits(mod, "PredictModule"),
+      graph_instruction_targets(program, boundaries = "respect")
+    )
   }
   if (length(targets) == 0L) {
     cli::cli_abort(
-      "BootstrapFinetune requires at least one mutable predictor in the program graph",
+      c(
+        "BootstrapFinetune requires at least one mutable PredictModule target in the program graph",
+        "i" = "Modules without prompt-template predictors (such as standalone RAGModule) are not supported."
+      ),
       class = "dsprrr_optimizer_ineligible_error"
     )
   }
@@ -252,7 +261,13 @@ compile_bootstrap_finetune <- function(
       !optimizer_budget_preflight(
         budget,
         stage = "bootstrap_finetune_trace",
-        planned = list(metric_calls = if (is.null(metric)) 0L else 1L),
+        planned = list(
+          metric_calls = if (is.null(metric)) 0L else 1L,
+          provider_calls = 1L,
+          input_tokens = 1L,
+          output_tokens = 1L,
+          total_tokens = 1L
+        ),
         unit_id = unit_id,
         work_unit = "bootstrap_finetune_row",
         max_started = 0L
@@ -264,6 +279,7 @@ compile_bootstrap_finetune <- function(
     row_df <- trainset[row_idx, , drop = FALSE]
     example_inputs <- as.list(row_df[intersect(input_names, names(row_df))])
     collector <- new_predictor_trace_collector(teacher_targets)
+    trace_count_before <- length(teacher_prog$state$traces %||% list())
 
     run_out <- tryCatch(
       {
@@ -293,6 +309,10 @@ compile_bootstrap_finetune <- function(
     n_collected <- n_collected + 1L
     captured <- collect_predictor_traces(collector, target_paths)
     prediction <- optimizer_forward_output(run_out)
+    trace_events <- new_evaluation_trace_events(
+      teacher_prog,
+      trace_count_before
+    )
     row_meta <- if (
       is.data.frame(run_out) &&
         "metadata" %in% names(run_out) &&
@@ -302,6 +322,12 @@ compile_bootstrap_finetune <- function(
     } else {
       list()
     }
+    row_meta <- utils::modifyList(
+      program_trace_event_metadata(trace_events),
+      row_meta
+    )
+    row_usage <- optimizer_forward_usage(teacher_prog, run_out)
+    row_usage$metric_calls <- if (is.null(metric)) 0L else 1L
 
     # Evaluate metric if supplied
     keep <- TRUE
@@ -310,7 +336,7 @@ compile_bootstrap_finetune <- function(
       metric_res <- tryCatch(
         {
           prog_trace <- new_program_trace(
-            events = list(),
+            events = trace_events,
             metadata = row_meta,
             row_id = row_idx,
             epoch = 1L
@@ -322,12 +348,21 @@ compile_bootstrap_finetune <- function(
         error = function(e) e
       )
       if (inherits(metric_res, "condition")) {
+        record_optimizer_usage(
+          budget,
+          row_usage,
+          stage = "bootstrap_finetune_trace",
+          unit_id = unit_id,
+          work_unit = "bootstrap_finetune_row",
+          max_started = 1L
+        )
         record_optimizer_outcome(
           budget,
           success = FALSE,
           stage = "bootstrap_finetune_trace",
           condition = metric_res
         )
+        optimizer_budget_complete_unit(budget, unit_id)
         next
       }
       score_val <- metric_res$score
@@ -342,14 +377,7 @@ compile_bootstrap_finetune <- function(
 
     record_optimizer_usage(
       budget,
-      list(
-        metric_calls = if (is.null(metric)) 0L else 1L,
-        provider_calls = as.integer(row_meta$provider_calls %||% 1L),
-        input_tokens = as.integer(row_meta$input_tokens %||% 0L),
-        output_tokens = as.integer(row_meta$output_tokens %||% 0L),
-        total_tokens = as.integer(row_meta$total_tokens %||% 0L),
-        known_cost = as.numeric(row_meta$cost %||% 0)
-      ),
+      row_usage,
       stage = "bootstrap_finetune_trace",
       unit_id = unit_id,
       work_unit = "bootstrap_finetune_row",
@@ -488,10 +516,10 @@ compile_bootstrap_finetune <- function(
     ft_chat <- backend$as_chat(job, template_chat = template_chat)
     for (path in target_paths) {
       target_mod <- graph_target_module(student, path)
-      if (isTRUE(teleprompter@strip_demos)) {
-        target_mod$demos <- list()
-      }
       if (!is.null(ft_chat)) {
+        if (isTRUE(teleprompter@strip_demos)) {
+          target_mod$demos <- list()
+        }
         target_mod$chat <- ft_chat
       }
     }
@@ -508,10 +536,10 @@ compile_bootstrap_finetune <- function(
       }
       ft_chat <- backend$as_chat(job, template_chat = template_chat)
       target_mod <- graph_target_module(student, path)
-      if (isTRUE(teleprompter@strip_demos)) {
-        target_mod$demos <- list()
-      }
       if (!is.null(ft_chat)) {
+        if (isTRUE(teleprompter@strip_demos)) {
+          target_mod$demos <- list()
+        }
         target_mod$chat <- ft_chat
       }
     }
