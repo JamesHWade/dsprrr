@@ -99,6 +99,7 @@ Other program constructors:
 \code{\link[=rag_module]{rag_module()}},
 \code{\link[=react]{react()}},
 \code{\link[=rlm]{rlm()}},
-\code{\link[=rlm_module]{rlm_module()}}
+\code{\link[=rlm_module]{rlm_module()}},
+\code{\link[=system_one_module]{system_one_module()}}
 }
 \concept{program constructors}
