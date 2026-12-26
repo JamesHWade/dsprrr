@@ -685,18 +685,7 @@ select_simba_hard_examples <- function(minibatch, variability, max_examples) {
   minibatch[variability$row_id[ordered], , drop = FALSE]
 }
 
-generate_simba_rule <- function(
-  prompt_model,
-  hard_examples,
-  input_names,
-  output_col,
-  budget = NULL,
-  unit_id = "simba:rule"
-) {
-  if (nrow(hard_examples) == 0) {
-    return(NULL)
-  }
-
+simba_build_rule_prompt <- function(hard_examples, input_names, output_col) {
   example_lines <- vector("character", nrow(hard_examples))
   for (i in seq_len(nrow(hard_examples))) {
     row <- hard_examples[i, , drop = FALSE]
@@ -727,6 +716,24 @@ generate_simba_rule <- function(
     paste(example_lines, collapse = "\n"),
     sep = "\n\n"
   )
+  list(prompt = prompt, example_lines = example_lines)
+}
+
+generate_simba_rule <- function(
+  prompt_model,
+  hard_examples,
+  input_names,
+  output_col,
+  budget = NULL,
+  unit_id = "simba:rule"
+) {
+  if (nrow(hard_examples) == 0) {
+    return(NULL)
+  }
+
+  built <- simba_build_rule_prompt(hard_examples, input_names, output_col)
+  prompt <- built$prompt
+  example_lines <- built$example_lines
 
   rule <- NULL
 
@@ -963,6 +970,7 @@ simba_checkpoint_initial_state <- function(
     hard_row_indices = integer(),
     rule_text = NULL,
     rule_generated = FALSE,
+    rule_history = list(),
     path_index = 1L,
     active_eval_rows = list(),
     step_best_path = NULL,
@@ -1001,6 +1009,7 @@ simba_validate_checkpoint_state <- function(
     "hard_row_indices",
     "rule_text",
     "rule_generated",
+    "rule_history",
     "path_index",
     "active_eval_rows",
     "step_best_path",
@@ -1117,6 +1126,18 @@ compile_simba_checkpointed <- function(
     demo_paths
   )
 
+  eval_options <- list(...)
+  if (length(eval_options) > 0L) {
+    opt_names <- names(eval_options)
+    if (is.null(opt_names) || !all(nzchar(opt_names))) {
+      cli::cli_abort(
+        "All extra evaluation options passed through {.arg ...} to checkpointed SIMBA must be named",
+        class = "dsprrr_optimizer_checkpoint_unsupported"
+      )
+    }
+    eval_options <- eval_options[order(opt_names)]
+  }
+
   config <- list(
     schema_version = 1L,
     bsize = as.integer(teleprompter@bsize),
@@ -1128,7 +1149,8 @@ compile_simba_checkpointed <- function(
     seed = teleprompter@seed,
     target_paths = target_paths,
     task_runtime = task_runtime,
-    prompt_runtime = prompt_runtime
+    prompt_runtime = prompt_runtime,
+    eval_options = eval_options
   )
 
   initial_state <- simba_checkpoint_initial_state(
@@ -1175,7 +1197,60 @@ compile_simba_checkpointed <- function(
   }
   eval_dataset <- valset %||% trainset
 
-  current_best_program <- function() {
+  effective_best <- function() {
+    instr_map <- state$best_instructions_by_path
+    demos_map <- state$best_demos_by_path
+    best_score <- state$best_score
+    best_complete <- isTRUE(state$best_complete)
+    rules <- state$rules
+    added_demos <- state$added_demos
+
+    if (
+      identical(state$phase, "search") &&
+        identical(state$step_stage, "evaluate") &&
+        isTRUE(state$step_best_complete) &&
+        !is.na(state$step_best_score) &&
+        (!best_complete ||
+          is.na(best_score) ||
+          state$step_best_score > best_score)
+    ) {
+      win_path <- state$step_best_path
+      if (!is.null(win_path) && !is.null(state$step_best_instructions)) {
+        instr_map[[win_path]] <- state$step_best_instructions
+      }
+      if (!is.null(win_path) && !is.null(state$step_best_demos_full)) {
+        demos_map[[win_path]] <- state$step_best_demos_full
+      }
+      best_score <- state$step_best_score
+      best_complete <- TRUE
+      if (!is.null(state$rule_text) && nzchar(state$rule_text)) {
+        rules <- c(rules, state$rule_text)
+      }
+      if (length(state$step_best_new_demos) > 0L) {
+        added_demos <- c(added_demos, state$step_best_new_demos)
+      }
+    }
+
+    list(
+      instructions_by_path = instr_map,
+      demos_by_path = demos_map,
+      score = best_score,
+      complete = best_complete,
+      rules = rules,
+      added_demos = added_demos
+    )
+  }
+
+  current_best_program <- function(include_active_step = FALSE) {
+    if (isTRUE(include_active_step)) {
+      eff <- effective_best()
+      return(simba_apply_state_to_program(
+        program,
+        eff$instructions_by_path,
+        eff$demos_by_path,
+        is_single_root
+      ))
+    }
     simba_apply_state_to_program(
       program,
       state$best_instructions_by_path,
@@ -1184,7 +1259,9 @@ compile_simba_checkpointed <- function(
     )
   }
 
-  save_checkpoint <- function(best_prog = current_best_program()) {
+  save_checkpoint <- function(
+    best_prog = current_best_program(include_active_step = TRUE)
+  ) {
     optimizer_checkpoint_write(
       checkpoint_context,
       phase = state$phase,
@@ -1433,8 +1510,42 @@ compile_simba_checkpointed <- function(
         break
       }
       rule_unit_id <- paste0("simba:step:", step, ":rule")
+      rule_built <- simba_build_rule_prompt(
+        hard_examples,
+        input_names = input_names,
+        output_col = output_col
+      )
+      rule_prompt <- rule_built$prompt
+      fallback_rule <- paste("SIMBA rule:", rule_built$example_lines[1L])
+      rule_chat <- NULL
+      if (!is.null(teleprompter@prompt_model)) {
+        rule_chat <- clone_ellmer_chat(
+          teleprompter@prompt_model,
+          arg = "prompt_model",
+          reset_turns = FALSE
+        )
+        if (
+          length(state$rule_history) > 0L && is.function(rule_chat$set_turns)
+        ) {
+          base_turns <- if (is.function(rule_chat$get_turns)) {
+            tryCatch(rule_chat$get_turns(), error = function(e) list())
+          } else {
+            list()
+          }
+          replayed <- unlist(
+            lapply(state$rule_history, function(entry) {
+              list(
+                ellmer::UserTurn(entry$prompt),
+                ellmer::AssistantTurn(entry$response)
+              )
+            }),
+            recursive = FALSE
+          )
+          rule_chat$set_turns(c(base_turns, replayed))
+        }
+      }
       rule_text <- generate_simba_rule(
-        teleprompter@prompt_model,
+        rule_chat,
         hard_examples,
         input_names = input_names,
         output_col = output_col,
@@ -1448,6 +1559,17 @@ compile_simba_checkpointed <- function(
       ) {
         save_checkpoint()
         break
+      }
+      if (
+        !is.null(teleprompter@prompt_model) &&
+          !is.null(rule_text) &&
+          nzchar(rule_text) &&
+          !identical(rule_text, fallback_rule)
+      ) {
+        state$rule_history <- append(
+          state$rule_history,
+          list(list(prompt = rule_prompt, response = as.character(rule_text)))
+        )
       }
       state["rule_text"] <- list(rule_text)
       state$rule_generated <- TRUE
@@ -1605,8 +1727,7 @@ compile_simba_checkpointed <- function(
 
       if (
         isTRUE(step_stopped_incomplete) ||
-          state$path_index <= length(target_paths) ||
-          optimizer_budget_stopped(budget)
+          state$path_index <= length(target_paths)
       ) {
         break
       }
@@ -1692,7 +1813,13 @@ compile_simba_checkpointed <- function(
     state$phase <- "complete"
   }
 
-  best_program <- current_best_program()
+  eff_best <- effective_best()
+  best_program <- simba_apply_state_to_program(
+    program,
+    eff_best$instructions_by_path,
+    eff_best$demos_by_path,
+    is_single_root
+  )
   budget_summary <- optimizer_budget_summary(budget)
   trials <- simba_trial_records_tibble(state$trial_records)
   best_trial <- if (nrow(trials) > 0L) {
@@ -1705,11 +1832,11 @@ compile_simba_checkpointed <- function(
     optimizer = "SIMBA",
     status = if (identical(state$phase, "complete")) "completed" else "partial",
     baseline_score = state$baseline$score,
-    best_score = state$best_score,
+    best_score = eff_best$score,
     best_trial = best_trial,
     best_params = list(
-      rules_added = length(state$rules),
-      demos_added = length(state$added_demos)
+      rules_added = length(eff_best$rules),
+      demos_added = length(eff_best$added_demos)
     ),
     trials = trials,
     lineage = list(steps_completed = as.integer(state$steps_completed)),
@@ -1719,10 +1846,10 @@ compile_simba_checkpointed <- function(
       steps = teleprompter@max_steps,
       patience = teleprompter@patience,
       target_paths = target_paths,
-      best_complete = state$best_complete,
+      best_complete = eff_best$complete,
       resume_supported = TRUE,
-      rules = state$rules,
-      demos = state$added_demos
+      rules = eff_best$rules,
+      demos = eff_best$added_demos
     )
   )
   if (!is.null(trial_log)) {

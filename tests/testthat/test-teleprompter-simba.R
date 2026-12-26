@@ -758,3 +758,117 @@ test_that("SIMBA checkpoint resumes across baseline, variability, rule, and cand
     class = "dsprrr_optimizer_checkpoint_incompatible"
   )
 })
+
+test_that("checkpointed SIMBA promotes completed step improvement at budget boundary and restores rule history on resume", {
+  dir <- local_private_storage_dir()
+  path <- file.path(dir, "simba-boundary-history.rds")
+
+  dataset <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("yes", "yes", "yes"),
+    stringsAsFactors = FALSE
+  )
+  program <- module(signature("question -> answer", instructions = "Baseline"))
+
+  make_task_chat <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(prompt, ...) {
+        has_r2 <- grepl("Rule two", prompt, fixed = TRUE)
+        has_r1 <- grepl("Rule one", prompt, fixed = TRUE)
+        if (has_r2) {
+          list(answer = "yes")
+        } else if (has_r1) {
+          if (grepl("q1|q2", prompt)) {
+            list(answer = "yes")
+          } else {
+            list(answer = "no")
+          }
+        } else {
+          list(answer = "no")
+        }
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_task_chat()
+    })
+    ch
+  }
+
+  seen_turn_counts <- integer()
+  make_prompt_chat <- function() {
+    ch <- new_test_chat()
+    override_test_chat_method(ch, "chat", function(prompt, ...) {
+      prior_n <- length(ch$get_turns())
+      seen_turn_counts <<- c(seen_turn_counts, prior_n)
+      if (prior_n == 0L) "Rule one" else "Rule two"
+    })
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_prompt_chat()
+    })
+    ch
+  }
+
+  # Process 1: baseline (3) + variability (2*2 = 4) + candidate (3) = 10 metric calls.
+  # Budget stops right after step 1 candidate finishes!
+  task1 <- make_task_chat()
+  prompt1 <- make_prompt_chat()
+  metric <- metric_exact_match(field = "answer")
+  reg1 <- list(task = task1, prompt = prompt1, metric = metric)
+  tp1 <- SIMBA(
+    metric = metric,
+    bsize = 2L,
+    num_candidates = 2L,
+    max_steps = 2L,
+    max_demos = 0L,
+    prompt_model = prompt1,
+    seed = 23L
+  )
+
+  p1 <- compile(
+    program,
+    tp1,
+    dataset,
+    .llm = task1,
+    control = optimizer_control(
+      max_metric_calls = 10L,
+      checkpoint_path = path,
+      checkpoint_registry = reg1
+    )
+  )
+  # Completed step 1 improvement MUST be returned immediately (not withheld!)
+  expect_identical(optimization_result(p1)$status, "partial")
+  expect_true(grepl("Rule one", p1$signature@instructions, fixed = TRUE))
+  expect_equal(optimization_result(p1)$best_score, 2 / 3, tolerance = 1e-12)
+  expect_identical(seen_turn_counts, 0L)
+
+  # Process 2 (fresh prompt_model with 0 turns): must restore step 1's rule turns
+  # so step 2 sees prior_n == 2L and generates "Rule two".
+  task2 <- make_task_chat()
+  prompt2 <- make_prompt_chat()
+  reg2 <- list(task = task2, prompt = prompt2, metric = metric)
+  tp2 <- SIMBA(
+    metric = metric,
+    bsize = 2L,
+    num_candidates = 2L,
+    max_steps = 2L,
+    max_demos = 0L,
+    prompt_model = prompt2,
+    seed = 23L
+  )
+  resumed <- compile(
+    program,
+    tp2,
+    dataset,
+    .llm = task2,
+    control = optimizer_control(
+      max_metric_calls = 100L,
+      checkpoint_path = path,
+      checkpoint_registry = reg2,
+      resume = TRUE
+    )
+  )
+  expect_identical(optimization_result(resumed)$status, "completed")
+  expect_identical(seen_turn_counts, c(0L, 2L))
+  expect_true(grepl("Rule two", resumed$signature@instructions, fixed = TRUE))
+  expect_equal(optimization_result(resumed)$best_score, 1)
+})
