@@ -1316,6 +1316,18 @@ compile_copro_checkpointed <- function(
     target_paths
   )
 
+  eval_options <- list(...)
+  if (length(eval_options) > 0L) {
+    opt_names <- names(eval_options)
+    if (is.null(opt_names) || !all(nzchar(opt_names))) {
+      cli::cli_abort(
+        "All extra evaluation options passed through {.arg ...} to checkpointed COPRO must be named",
+        class = "dsprrr_optimizer_checkpoint_unsupported"
+      )
+    }
+    eval_options <- eval_options[order(opt_names)]
+  }
+
   config <- list(
     schema_version = 1L,
     breadth = as.integer(teleprompter@breadth),
@@ -1325,7 +1337,8 @@ compile_copro_checkpointed <- function(
     seed = teleprompter@seed,
     target_paths = target_paths,
     task_runtime = task_runtime,
-    prompt_runtime = prompt_runtime
+    prompt_runtime = prompt_runtime,
+    eval_options = eval_options
   )
 
   initial_state <- copro_checkpoint_initial_state(best_instructions_init)
@@ -1358,15 +1371,48 @@ compile_copro_checkpointed <- function(
   input_names <- get_input_names(program$signature)
   output_col <- find_output_column(trainset, input_names)
 
-  current_best_program <- function() {
+  effective_best <- function() {
+    best_map <- state$best_instructions_by_path
+    best_score <- state$best_score
+    best_complete <- isTRUE(state$best_complete)
+    if (
+      identical(state$phase, "search") &&
+        isTRUE(state$gen_cursor$complete) &&
+        state$path_index <= length(target_paths) &&
+        isTRUE(state$path_best_complete) &&
+        !is.na(state$path_best_score) &&
+        (!best_complete ||
+          is.na(best_score) ||
+          state$path_best_score > best_score)
+    ) {
+      active_path <- target_paths[[state$path_index]]
+      best_map[[active_path]] <- state$path_best_instructions
+      best_score <- state$path_best_score
+      best_complete <- TRUE
+    }
+    list(
+      instructions_by_path = best_map,
+      score = best_score,
+      complete = best_complete
+    )
+  }
+
+  current_best_program <- function(include_active_path = FALSE) {
+    best_map <- if (isTRUE(include_active_path)) {
+      effective_best()$instructions_by_path
+    } else {
+      state$best_instructions_by_path
+    }
     copro_apply_instructions(
       program,
-      state$best_instructions_by_path,
+      best_map,
       is_single_root
     )
   }
 
-  save_checkpoint <- function(best_prog = current_best_program()) {
+  save_checkpoint <- function(
+    best_prog = current_best_program(include_active_path = TRUE)
+  ) {
     optimizer_checkpoint_write(
       checkpoint_context,
       phase = state$phase,
@@ -1787,10 +1833,7 @@ compile_copro_checkpointed <- function(
         save_checkpoint()
       }
 
-      if (
-        state$candidate_index <= length(state$candidates) ||
-          optimizer_budget_stopped(budget)
-      ) {
+      if (state$candidate_index <= length(state$candidates)) {
         break
       }
 
@@ -1880,13 +1923,18 @@ compile_copro_checkpointed <- function(
     state$phase <- "complete"
   }
 
+  best_summary <- effective_best()
   final_program <- copro_finalize_result(
-    best_program = current_best_program(),
+    best_program = copro_apply_instructions(
+      program,
+      best_summary$instructions_by_path,
+      is_single_root
+    ),
     teleprompter = teleprompter,
     target_paths = target_paths,
     baseline_score = state$baseline$score,
-    best_score = state$best_score,
-    best_complete = state$best_complete,
+    best_score = best_summary$score,
+    best_complete = best_summary$complete,
     iterations_completed = state$iterations_completed,
     instruction_history = state$instruction_history,
     budget = budget,

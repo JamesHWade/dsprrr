@@ -985,4 +985,119 @@ test_that("COPRO checkpoint resumes across failure scan, generation, and candida
     ),
     class = "dsprrr_optimizer_checkpoint_incompatible"
   )
+
+  # Evaluation options forwarded via `...` (e.g., epochs) are part of the fingerprint
+  expect_error(
+    compile(
+      program,
+      tp_res,
+      dataset,
+      .llm = res_chats$task_chat,
+      control = optimizer_control(
+        checkpoint_path = res_path,
+        checkpoint_registry = res_registry,
+        resume = TRUE
+      ),
+      epochs = 2L
+    ),
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+})
+
+test_that("checkpointed COPRO returns best completed improvement when budget stops mid-path", {
+  dir <- local_private_storage_dir()
+  path <- file.path(dir, "copro-mid-path-best.rds")
+
+  dataset <- data.frame(
+    question = c("q1", "q2"),
+    answer = c("a1", "a2"),
+    stringsAsFactors = FALSE
+  )
+  program <- module(signature("question -> answer", instructions = "Baseline"))
+
+  make_chats <- function() {
+    gen_n <- 0L
+    make_task <- function() {
+      ch <- new_test_chat(
+        chat_structured = function(prompt, ...) {
+          is_winner <- grepl("Better candidate", prompt, fixed = TRUE)
+          if (is_winner) {
+            if (grepl("q1", prompt, fixed = TRUE)) {
+              list(answer = "a1")
+            } else {
+              list(answer = "a2")
+            }
+          } else {
+            list(answer = "wrong")
+          }
+        }
+      )
+      override_test_chat_method(ch, "clone", function(deep = TRUE) make_task())
+      ch
+    }
+
+    make_prompt <- function() {
+      ch <- new_test_chat(
+        chat = function(...) {
+          gen_n <<- gen_n + 1L
+          if (gen_n == 1L) "Better candidate" else "Worse candidate"
+        }
+      )
+      override_test_chat_method(ch, "clone", function(deep = TRUE) {
+        make_prompt()
+      })
+      ch
+    }
+    list(task = make_task(), prompt = make_prompt())
+  }
+
+  chats <- make_chats()
+  metric <- metric_exact_match(field = "answer")
+  registry <- list(task = chats$task, prompt = chats$prompt, metric = metric)
+  tp <- COPRO(
+    metric = metric,
+    prompt_model = chats$prompt,
+    breadth = 2L,
+    depth = 1L,
+    seed = 12L,
+    init_temperature = NULL
+  )
+
+  # failure_scan (2 metric calls) + baseline (2) + candidate 1 (2) = 6 metric calls.
+  # Budget stops right after candidate 1 ("Better candidate", score = 1.0) finishes,
+  # BEFORE candidate 2 ("Worse candidate") is evaluated.
+  partial <- compile(
+    program,
+    tp,
+    dataset,
+    .llm = chats$task,
+    control = optimizer_control(
+      max_metric_calls = 6L,
+      checkpoint_path = path,
+      checkpoint_registry = registry
+    )
+  )
+  expect_identical(optimization_result(partial)$status, "partial")
+  expect_identical(partial$signature@instructions, "Better candidate")
+  expect_equal(optimization_result(partial)$best_score, 1)
+
+  # Cursor is preserved at candidate 2 so resuming finishes candidate 2 cleanly
+  saved <- optimizer_checkpoint_read(path)$progress$search_state
+  expect_identical(saved$candidate_index, 2L)
+
+  resumed <- compile(
+    program,
+    tp,
+    dataset,
+    .llm = chats$task,
+    control = optimizer_control(
+      max_metric_calls = 100L,
+      checkpoint_path = path,
+      checkpoint_registry = registry,
+      resume = TRUE
+    )
+  )
+  expect_identical(optimization_result(resumed)$status, "completed")
+  expect_identical(resumed$signature@instructions, "Better candidate")
+  expect_equal(optimization_result(resumed)$best_score, 1)
 })
