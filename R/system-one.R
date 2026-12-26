@@ -319,9 +319,35 @@ system_one_decode_field <- function(
 
     # Unordered choice
     weights <- if (is.list(dec_spec)) dec_spec$weights else NULL
-    if (!is.null(probs) && !is.null(weights)) {
+    if (!is.null(weights)) {
+      if (is.null(probs) || length(probs) == 0L) {
+        decision_evidence_abort(
+          "System One response for {.field {field}} omitted probabilities needed to apply choice weights"
+        )
+      }
       if (is.null(names(probs)) && length(probs) == length(levels)) {
         names(probs) <- levels
+      }
+      if (is.null(names(probs))) {
+        decision_evidence_abort(
+          "System One response for {.field {field}} returned unnamed probabilities of length {length(probs)} (expected {length(levels)})"
+        )
+      }
+      extra_levels <- setdiff(names(probs), levels)
+      if (length(extra_levels) > 0L) {
+        cli::cli_abort(
+          c(
+            "System One returned unknown probability levels for {.field {field}}",
+            "x" = "Unexpected: {.val {extra_levels}}",
+            "i" = "Expected levels: {.val {levels}}"
+          ),
+          class = "dsprrr_system_one_response_error"
+        )
+      }
+      if (any(is.na(probs) | !is.finite(probs) | probs < 0)) {
+        decision_evidence_abort(
+          "System One response for {.field {field}} returned invalid probabilities"
+        )
       }
       w <- rep(1, length(probs))
       names(w) <- names(probs)

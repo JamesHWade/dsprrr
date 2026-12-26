@@ -278,6 +278,23 @@ test_that("system_one_module() rejects choices with zero remaining weighted prob
     run(mod, text = "test"),
     class = "dsprrr_decision_evidence_error"
   )
+
+  # Choice weights also require probability evidence to be present
+  mod_no_probs <- system_one_module(
+    sig,
+    provider = "ollama",
+    decisions = list(kind = decision_choice(weights = c(blocked = 0))),
+    .transport = function(body, url, headers) {
+      list(
+        answers = list(kind = list(choice = "blocked")),
+        usage = list(prompt_tokens = 10L, completion_tokens = 0L)
+      )
+    }
+  )
+  expect_error(
+    run(mod_no_probs, text = "test"),
+    class = "dsprrr_decision_evidence_error"
+  )
 })
 
 test_that("system_one_module() preserves all enum options when partial named choice criteria are given", {
