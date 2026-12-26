@@ -1118,8 +1118,13 @@ react_run_async <- function(
         )),
         error = function(e) NULL
       )
-      if (is.function(tryCatch(llm$cancel, error = function(e) NULL))) {
-        tryCatch(llm$cancel(reason), error = function(e) NULL)
+      cancel_fn <- tryCatch(llm$cancel, error = function(e) NULL)
+      cancel_confirmed <- FALSE
+      if (is.function(cancel_fn)) {
+        cancel_res <- tryCatch(cancel_fn(reason), error = function(e) e)
+        if (!inherits(cancel_res, "condition") && !isFALSE(cancel_res)) {
+          cancel_confirmed <- TRUE
+        }
       }
       abort_err <- rlang::error_cnd(
         class = c("dsprrr_react_async_aborted", "dsprrr_react_async_cancelled"),
@@ -1133,7 +1138,9 @@ react_run_async <- function(
         hard = TRUE
       )
       tryCatch(record_failure(abort_err, "cancelled"), error = function(e) NULL)
-      tryCatch(cleanup(), error = function(e) NULL)
+      if (isTRUE(cancel_confirmed)) {
+        tryCatch(cleanup(), error = function(e) NULL)
+      }
       settle_reject(abort_err)
     })
 
@@ -1141,6 +1148,7 @@ react_run_async <- function(
       provider_flow,
       onFulfilled = function(value) {
         if (isTRUE(settled$done)) {
+          tryCatch(cleanup(), error = function(e) NULL)
           return(invisible(NULL))
         }
         cleanup_error <- tryCatch(cleanup(), error = identity)
@@ -1153,6 +1161,7 @@ react_run_async <- function(
       },
       onRejected = function(error) {
         if (isTRUE(settled$done)) {
+          tryCatch(cleanup(), error = function(e) NULL)
           return(invisible(NULL))
         }
         with_context(function() {

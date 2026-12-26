@@ -108,6 +108,7 @@ run_async <- function(
     reject_explicit_history_entrypoint(.history, "run_async()")
     cli::cli_abort("{.arg module} must be a dsprrr Module object")
   }
+  .return_format <- match.arg(.return_format)
   if (!inherits(module, "ReactModule")) {
     reject_explicit_history_entrypoint(.history, "run_async()")
   } else if (!is.null(.history)) {
@@ -116,8 +117,8 @@ run_async <- function(
       .history,
       entrypoint = "run_async()"
     )
+    assert_explicit_history_structured(.history, .return_format)
   }
-  .return_format <- match.arg(.return_format)
   trace_context_supplied <- !missing(.trace_context)
   invocation_trace_fields <- capture_async_trace_context(
     module,

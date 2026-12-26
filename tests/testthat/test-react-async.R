@@ -1365,6 +1365,17 @@ test_that("run_async supports explicit .history continuation for scalar ReAct mo
     length(history_turns(outcome2$value$metadata$conversation_history)),
     length(history_turns(updated_history))
   )
+
+  # Default "simple" return format with explicit .history is rejected before provider work
+  expect_error(
+    run_async(
+      mod,
+      question = "Should reject simple format",
+      .llm = chat,
+      .history = prior_history
+    ),
+    class = "dsprrr_history_result_format_error"
+  )
 })
 
 test_that("react_async_control(tool_mode = 'concurrent') runs async tools in parallel", {
@@ -1503,13 +1514,66 @@ test_that("hard abort immediately rejects pending async ReAct and runs on_abort 
   expect_false(late_settled$done)
   expect_true(control$is_aborted())
   expect_identical(teardown_reasons, "user clicked stop")
-  expect_no_error(assert_async_chat_available(chat))
+  # Chat remains reserved until underlying uncancelled provider work actually settles
+  expect_error(assert_async_chat_available(chat), class = "dsprrr_chat_busy")
   expect_length(mod$state$traces, 1L)
   expect_identical(mod$state$traces[[1L]]$metadata$error_stage, "cancelled")
 
-  # Let the detached late promise fire and verify zero unhandled errors or duplicate traces
-  later::run_now(0.35)
+  # Let the detached late promise settle: Chat is released cleanly with no duplicate traces
+  deadline <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline) {
+    later::run_now(0.05)
+  }
+  expect_true(late_settled$done)
+  expect_no_error(assert_async_chat_available(chat))
   expect_length(mod$state$traces, 1L)
+
+  # When the Chat implements a confirming $cancel(), reservation is released immediately
+  cancelled_with <- NULL
+  chat_cancel <- new_test_chat()
+  tools_box <- list()
+  chat_cancel$get_tools <- function() tools_box
+  chat_cancel$set_tools <- function(tools) {
+    tools_box <<- tools
+    invisible(chat_cancel)
+  }
+  chat_cancel$register_tool <- function(tool) {
+    tools_box <<- c(tools_box, list(tool))
+    invisible(chat_cancel)
+  }
+  chat_cancel$on_request_start <- function(cb) function() invisible(NULL)
+  chat_cancel$on_request_end <- function(cb) function() invisible(NULL)
+  chat_cancel$on_tool_request <- function(cb) function() invisible(NULL)
+  chat_cancel$on_tool_result <- function(cb) function() invisible(NULL)
+  chat_cancel$chat_structured_async <- function(...) {
+    promises::promise_resolve(list(answer = "unused"))
+  }
+  chat_cancel$cancel <- function(reason = NULL) {
+    cancelled_with <<- reason
+    TRUE
+  }
+  chat_cancel$chat_async <- function(..., tool_mode = "sequential") {
+    promises::promise(function(resolve, reject) {
+      later::later(function() resolve("ignored"), delay = 0.25)
+    })
+  }
+  control2 <- react_async_control(abort_mode = "hard")
+  p2 <- run_async(
+    mod,
+    question = "Cancellable provider call",
+    .llm = chat_cancel,
+    .control = control2,
+    .return_format = "structured"
+  )
+  later::later(function() control2$cancel("confirmed stop"), delay = 0.02)
+  outcome2 <- react_async_test_settle(p2)
+  expect_s3_class(outcome2$error, "dsprrr_react_async_aborted")
+  expect_identical(cancelled_with, "confirmed stop")
+  expect_no_error(assert_async_chat_available(chat_cancel))
+  deadline2 <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline2) {
+    later::run_now(0.05)
+  }
 })
 
 test_that("ReAct trajectory-level optimization preserves tool traces in BootstrapFewShot and GEPA", {
