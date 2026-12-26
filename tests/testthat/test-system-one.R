@@ -183,3 +183,72 @@ test_that("system_one_module() validates unsupported output types and missing an
   expect_identical(res$output, list(ok = TRUE))
   expect_equal(res$metadata$cost, 0.00001)
 })
+
+test_that("system_one_module() excludes .llm/.cache controls and aligns ordered-enum probabilities", {
+  seen_inputs <- NULL
+  seen_state <- NULL
+  transport <- function(body, url, headers) {
+    seen_state <<- body$state
+    list(
+      answers = list(
+        severity = list(
+          # Deliberately reversed JSON member order relative to low/medium/high
+          probabilities = list(high = 0.9, medium = 0.1, low = 0)
+        )
+      ),
+      usage = list(prompt_tokens = 20L, completion_tokens = 0L, cost = 0.00001)
+    )
+  }
+
+  sig <- signature(
+    "issue -> severity: enum('low', 'medium', 'high')",
+    instructions = "Rate issue severity."
+  )
+  mod_default <- system_one_module(
+    sig,
+    provider = "ollama",
+    decisions = list(severity = decision_score()),
+    .transport = transport
+  )
+
+  # Passing .llm, scoped LM, and .cache must not leak into formatted state
+  dummy_chat <- new_test_chat()
+  res <- with_lm(
+    dummy_chat,
+    run(
+      mod_default,
+      issue = "Production outage",
+      .llm = dummy_chat,
+      .cache = FALSE,
+      .return_format = "structured"
+    )
+  )
+  expect_identical(res$output$severity, "high")
+  expect_equal(res$metadata$decisions$severity$score, 1.9, tolerance = 1e-12)
+  expect_identical(
+    names(res$metadata$decisions$severity$probabilities),
+    c("low", "medium", "high")
+  )
+  expect_match(seen_state, "issue: Production outage")
+  expect_false(grepl("\\.llm|\\.cache", seen_state))
+
+  # Custom state_fn also receives only signature inputs
+  mod_custom_state <- system_one_module(
+    sig,
+    provider = "ollama",
+    decisions = list(severity = decision_score()),
+    state_fn = function(inputs) {
+      seen_inputs <<- inputs
+      paste("STATE:", inputs$issue)
+    },
+    .transport = transport
+  )
+  res2 <- run(
+    mod_custom_state,
+    issue = "Minor typo",
+    .llm = dummy_chat,
+    .cache = FALSE
+  )
+  expect_identical(names(seen_inputs), "issue")
+  expect_identical(res2$severity, "high")
+})

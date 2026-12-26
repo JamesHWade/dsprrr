@@ -228,6 +228,22 @@ system_one_decode_field <- function(
     }
 
     if (is_score) {
+      if (!is.null(probs) && !is.null(names(probs))) {
+        extra_levels <- setdiff(names(probs), levels)
+        if (length(extra_levels) > 0L) {
+          cli::cli_abort(
+            c(
+              "System One returned unknown probability levels for {.field {field}}",
+              "x" = "Unexpected: {.val {extra_levels}}",
+              "i" = "Expected levels: {.val {levels}}"
+            ),
+            class = "dsprrr_system_one_response_error"
+          )
+        }
+        aligned <- stats::setNames(rep(0, length(levels)), levels)
+        aligned[names(probs)] <- as.numeric(probs)
+        probs <- aligned
+      }
       cont_score <- if (is.numeric(raw_answer) && length(raw_answer) == 1L) {
         as.numeric(raw_answer)
       } else if (is.list(raw_answer)) {
@@ -236,8 +252,20 @@ system_one_decode_field <- function(
         NA_real_
       }
       if (is.na(cont_score) && !is.null(probs)) {
-        idx_vals <- seq(0, length(probs) - 1)
+        if (length(probs) != length(levels)) {
+          cli::cli_abort(
+            "System One returned {length(probs)} probabilities for {length(levels)} levels in {.field {field}}",
+            class = "dsprrr_system_one_response_error"
+          )
+        }
+        idx_vals <- seq(0, length(levels) - 1L)
         cont_score <- sum(idx_vals * probs)
+      }
+      if (is.na(cont_score) || !is.finite(cont_score)) {
+        cli::cli_abort(
+          "System One returned neither a valid score nor probabilities for {.field {field}}",
+          class = "dsprrr_system_one_response_error"
+        )
       }
       cuts <- if (is.list(dec_spec) && !is.null(dec_spec$cuts)) {
         dec_spec$cuts
@@ -551,8 +579,21 @@ system_one_module <- function(
       system_one_http_post(body, url, headers = headers, timeout = timeout)
     }
 
-  forward_fn <- function(...) {
-    inputs <- list(...)
+  input_names <- vapply(signature@inputs, function(x) x$name, character(1))
+
+  forward_fn <- function(..., .llm = NULL, .cache = NULL) {
+    raw_inputs <- list(...)
+    inputs <- if (length(input_names) > 0L) {
+      raw_inputs[intersect(names(raw_inputs), input_names)]
+    } else {
+      nms <- names(raw_inputs)
+      keep <- if (is.null(nms)) {
+        rep(TRUE, length(raw_inputs))
+      } else {
+        !startsWith(nms, ".")
+      }
+      raw_inputs[keep]
+    }
     state_text <- if (!is.null(state_fn)) {
       as.character(state_fn(inputs))[[1L]]
     } else {
@@ -666,8 +707,8 @@ system_one_module <- function(
   # For scalar non-object outputs, unwrap output inside normalize_fn_module_output
   if (!is_object_output) {
     base_forward <- forward_fn
-    forward_fn <- function(...) {
-      res <- base_forward(...)
+    forward_fn <- function(..., .llm = NULL, .cache = NULL) {
+      res <- base_forward(..., .llm = .llm, .cache = .cache)
       structure(
         res$output,
         dsprrr_fn_metadata = res$.metadata
