@@ -1288,7 +1288,9 @@ gepa_validate_active_proposal <- function(
     "selector_context",
     "mutation",
     "merge_invocation_delta",
-    "lineage_merge_delta"
+    "lineage_merge_delta",
+    "staged_candidate",
+    "next_component_index"
   )
   valid <- gepa_is_named_record(proposal, expected_proposal) &&
     gepa_is_scalar_string(
@@ -1317,9 +1319,22 @@ gepa_validate_active_proposal <- function(
       proposal$lineage_merge_delta,
       min = 0L,
       max = proposal$merge_invocation_delta
-    )
+    ) &&
+    gepa_is_scalar_int(
+      proposal$next_component_index,
+      min = 1L,
+      max = max(1L, length(proposal$component_id)) + 1L
+    ) &&
+    (is.null(proposal$staged_candidate) || proposal$next_component_index > 1L)
   if (!valid) {
     gepa_checkpoint_malformed("GEPA checkpoint active proposal is malformed")
+  }
+  if (!is.null(proposal$staged_candidate)) {
+    gepa_checkpoint_decode_candidate(
+      proposal$staged_candidate,
+      program,
+      component_specs
+    )
   }
   candidate <- gepa_checkpoint_decode_candidate(
     proposal$candidate,

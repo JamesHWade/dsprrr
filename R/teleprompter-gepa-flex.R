@@ -1969,11 +1969,23 @@ compile_gepa_components <- function(
       # records (or accepted merge-gate records) when promoted so zero LLM
       # calls are wasted.
       screened_out <- FALSE
-      promoted_mb_records <- attr(
+      merge_sub_attr <- attr(
         candidate,
         "gepa_merge_subsample_records",
         exact = TRUE
       )
+      promoted_mb_records <- if (
+        is.list(merge_sub_attr) &&
+          identical(
+            merge_sub_attr$candidate_id,
+            gepa_component_candidate_id(candidate)
+          ) &&
+          length(merge_sub_attr$records) > 0L
+      ) {
+        merge_sub_attr$records
+      } else {
+        NULL
+      }
       if (
         is.null(promoted_mb_records) &&
           !is.null(minibatch_size) &&

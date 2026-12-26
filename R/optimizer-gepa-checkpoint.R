@@ -340,7 +340,9 @@ gepa_checkpoint_proposal_plan <- function(
   selector_context = list(),
   mutation = !is.null(component_id),
   merge_invocation_delta = 0L,
-  lineage_merge_delta = 0L
+  lineage_merge_delta = 0L,
+  staged_candidate = NULL,
+  next_component_index = 1L
 ) {
   list(
     kind = kind,
@@ -353,7 +355,9 @@ gepa_checkpoint_proposal_plan <- function(
     selector_context = selector_context,
     mutation = isTRUE(mutation),
     merge_invocation_delta = as.integer(merge_invocation_delta),
-    lineage_merge_delta = as.integer(lineage_merge_delta)
+    lineage_merge_delta = as.integer(lineage_merge_delta),
+    staged_candidate = staged_candidate,
+    next_component_index = as.integer(next_component_index)
   )
 }
 
@@ -1868,50 +1872,93 @@ compile_gepa_checkpointed <- function(
             )
             parent$failed_examples
           }
-          proposed <- gepa_mutate_component_candidate(
-            candidate,
-            program = program,
-            failed_examples = failed_examples,
-            .llm = .reflection_llm,
-            verbose = teleprompter@verbose,
-            budget = budget,
-            unit_id = plan$unit_id,
-            component_id = plan$component_id,
-            component_selector = component_selector,
-            selector_context = plan$selector_context,
-            failure_score = failure_score
-          )
-          expected_proposal_units <- if (length(plan$component_id) == 1L) {
-            plan$unit_id
+          working <- if (!is.null(plan$staged_candidate)) {
+            gepa_checkpoint_decode_candidate(
+              plan$staged_candidate,
+              program,
+              component_specs
+            )
           } else {
-            paste0(plan$unit_id, ":component:", seq_along(plan$component_id))
+            candidate
           }
-          all_proposal_units_done <- all(vapply(
-            expected_proposal_units,
-            function(u) optimizer_budget_unit_completed(budget, u),
-            logical(1)
-          ))
-          any_proposal_unit_done <- any(vapply(
-            expected_proposal_units,
-            function(u) optimizer_budget_unit_completed(budget, u),
-            logical(1)
-          ))
-          if (!all_proposal_units_done && optimizer_budget_stopped(budget)) {
+          parent_id <- gepa_component_candidate_id(candidate)
+          parent_lineage <- gepa_component_candidate_lineage(candidate)
+          comp_ids <- plan$component_id
+          next_comp_idx <- as.integer(plan$next_component_index %||% 1L)
+          mutation_stopped <- FALSE
+
+          while (next_comp_idx <= length(comp_ids)) {
+            comp_id <- comp_ids[[next_comp_idx]]
+            comp_unit_id <- if (length(comp_ids) == 1L) {
+              plan$unit_id
+            } else {
+              paste0(plan$unit_id, ":component:", next_comp_idx)
+            }
+            step_proposed <- gepa_mutate_component_candidate(
+              working,
+              program = program,
+              failed_examples = failed_examples,
+              .llm = .reflection_llm,
+              verbose = teleprompter@verbose,
+              budget = budget,
+              unit_id = comp_unit_id,
+              component_id = comp_id,
+              component_selector = component_selector,
+              selector_context = plan$selector_context,
+              failure_score = failure_score
+            )
+            unit_done <- optimizer_budget_unit_completed(budget, comp_unit_id)
+            if (!unit_done && optimizer_budget_stopped(budget)) {
+              mutation_stopped <- TRUE
+              break
+            }
+            if (!unit_done && isTRUE(step_proposed$valid)) {
+              cli::cli_abort(
+                "GEPA reflection proposal returned without a completed budget unit",
+                class = "dsprrr_optimizer_invariant_error"
+              )
+            }
+            if (!unit_done && !isTRUE(step_proposed$valid)) {
+              cli::cli_abort(
+                "GEPA reflection proposal returned invalid without recording any budget unit",
+                class = "dsprrr_optimizer_invariant_error"
+              )
+            }
+            if (!isTRUE(step_proposed$valid)) {
+              working <- gepa_atomic_invalid_candidate(
+                candidate,
+                step_proposed,
+                step_proposed$failure
+              )
+              break
+            }
+            working <- step_proposed
+            if (!identical(gepa_component_candidate_id(working), parent_id)) {
+              working <- gepa_set_component_candidate_lineage(
+                working,
+                parents = parent_id,
+                ancestors = c(parent_lineage$parents, parent_lineage$ancestors),
+                tag = "reflective_mutation"
+              )
+            }
+            next_comp_idx <- as.integer(next_comp_idx + 1L)
+            plan$staged_candidate <- gepa_checkpoint_encode_candidate(working)
+            plan$next_component_index <- next_comp_idx
+            state$active_proposal <- plan
+            save_checkpoint()
+            if (
+              next_comp_idx <= length(comp_ids) &&
+                optimizer_budget_stopped(budget)
+            ) {
+              mutation_stopped <- TRUE
+              break
+            }
+          }
+          if (isTRUE(mutation_stopped)) {
             save_checkpoint()
             break
           }
-          if (!all_proposal_units_done && isTRUE(proposed$valid)) {
-            cli::cli_abort(
-              "GEPA reflection proposal returned without a completed budget unit",
-              class = "dsprrr_optimizer_invariant_error"
-            )
-          }
-          if (!any_proposal_unit_done && !isTRUE(proposed$valid)) {
-            cli::cli_abort(
-              "GEPA reflection proposal returned invalid without recording any budget unit",
-              class = "dsprrr_optimizer_invariant_error"
-            )
-          }
+          proposed <- working
         } else {
           proposed <- candidate
         }

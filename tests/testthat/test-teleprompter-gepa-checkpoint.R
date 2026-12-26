@@ -2636,3 +2636,136 @@ test_that("checkpointed GEPA supports num_threads > 1 and deterministic resume",
     seq_full$signature@instructions
   )
 })
+
+test_that("checkpointed GEPA stages multi-component mutations across provider budget stops", {
+  skip_on_cran()
+  dir <- local_private_storage_dir()
+  path <- file.path(dir, "gepa-multi-comp-stage.rds")
+
+  s1 <- module(signature("x -> mid", instructions = "Step 1 baseline"))
+  s2 <- module(signature("mid -> y", instructions = "Step 2 baseline"))
+  pipe <- pipeline(s1, s2)
+  dataset <- data.frame(x = "a", y = "a", stringsAsFactors = FALSE)
+
+  proposal_log <- character()
+  testthat::local_mocked_bindings(
+    eval_program = function(program, dataset, metric, .llm = NULL, ...) {
+      EvalResult(
+        examples = data.frame(
+          score = 1,
+          error = NA_character_,
+          predicted = "a",
+          feedback = NA_character_
+        ),
+        mean_score = 1,
+        n_evaluated = 1L,
+        n_errors = 0L,
+        provider_calls = 0L,
+        metric_calls = 1L,
+        provider_usage_unknown = FALSE,
+        token_usage_unknown = FALSE
+      )
+    },
+    gepa_propose_component_instructions = function(
+      instruction,
+      failed_examples,
+      .llm,
+      verbose,
+      budget,
+      unit_id
+    ) {
+      proposal_chat <- gepa_clone_reflection_chat(.llm)
+      req <- optimizer_budgeted_provider_call(
+        budget = budget,
+        model = proposal_chat,
+        stage = "gepa_reflection",
+        unit_id = unit_id,
+        call = function() {
+          proposal_log <<- c(proposal_log, paste0(unit_id, "::", instruction))
+          paste0("MUTATED(", instruction, ")")
+        },
+        success = function(value, condition) {
+          is.null(condition) && is.character(value)
+        }
+      )
+      if (isTRUE(req$started)) req$value else instruction
+    },
+    .package = "dsprrr"
+  )
+
+  task_chat <- gepa_resume_test_chat("task-model")
+  refl_chat <- gepa_resume_test_chat("refl-model")
+  metric <- function(pred, expected) 1
+  registry <- list(task = task_chat, refl = refl_chat, metric = metric)
+
+  tp <- GEPA(
+    metric = metric,
+    population_size = 2L,
+    generations = 1L,
+    component_selector = "all",
+    seed = 11L,
+    verbose = FALSE
+  )
+
+  # First run: cap at 1 provider call -> finishes component 1, stops before component 2
+  partial1 <- compile(
+    pipe,
+    tp,
+    dataset,
+    .llm = task_chat,
+    .reflection_llm = refl_chat,
+    control = optimizer_control(
+      max_provider_calls = 1L,
+      checkpoint_path = path,
+      checkpoint_registry = registry
+    )
+  )
+  expect_true(gepa_test_metadata(partial1)$partial)
+  expect_length(proposal_log, 1L)
+  st1 <- optimizer_checkpoint_read(path)$progress$search_state
+  expect_identical(st1$active_proposal$next_component_index, 2L)
+  expect_false(is.null(st1$active_proposal$staged_candidate))
+
+  # Resume with +1 provider call (total 2): must ONLY run component 2, never repeat component 1!
+  resumed2 <- compile(
+    pipe,
+    tp,
+    dataset,
+    .llm = task_chat,
+    .reflection_llm = refl_chat,
+    control = optimizer_control(
+      max_provider_calls = 2L,
+      checkpoint_path = path,
+      checkpoint_registry = registry,
+      resume = TRUE
+    )
+  )
+  expect_length(proposal_log, 2L)
+  expect_match(proposal_log[[1L]], ":component:1::Step 1 baseline")
+  expect_match(proposal_log[[2L]], ":component:2::Step 2 baseline")
+
+  # Both mutated components were preserved in population[[2]] and phase advanced to evaluating
+  st_mid <- optimizer_checkpoint_read(path)$progress$search_state
+  expect_identical(st_mid$phase, "evaluating")
+  expect_null(st_mid$active_proposal)
+  child_comps <- st_mid$population[[2L]]$components
+  expect_identical(child_comps[[1L]]$value, "MUTATED(Step 1 baseline)")
+  expect_identical(child_comps[[2L]]$value, "MUTATED(Step 2 baseline)")
+
+  # Final resume finishes evaluation cleanly without any extra proposal calls
+  resumed_done <- compile(
+    pipe,
+    tp,
+    dataset,
+    .llm = task_chat,
+    .reflection_llm = refl_chat,
+    control = optimizer_control(
+      max_provider_calls = 10L,
+      checkpoint_path = path,
+      checkpoint_registry = registry,
+      resume = TRUE
+    )
+  )
+  expect_false(gepa_test_metadata(resumed_done)$partial)
+  expect_length(proposal_log, 2L)
+})

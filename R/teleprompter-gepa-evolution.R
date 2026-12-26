@@ -260,6 +260,7 @@ gepa_mutate_component_candidate <- function(
 
   child_id <- gepa_component_candidate_id(candidate)
   if (!identical(child_id, parent_id)) {
+    attr(candidate, "gepa_merge_subsample_records") <- NULL
     candidate <- gepa_set_component_candidate_lineage(
       candidate,
       parents = parent_id,
@@ -280,6 +281,7 @@ gepa_crossover_component_candidates <- function(parent1, parent2) {
     )
   }
   child <- parent1
+  attr(child, "gepa_merge_subsample_records") <- NULL
   for (id in names(child$components)) {
     left <- parent1$components[[id]]
     right <- parent2$components[[id]]
@@ -431,6 +433,7 @@ gepa_merge_component_candidates <- function(
   }
 
   child <- ancestor
+  attr(child, "gepa_merge_subsample_records") <- NULL
   for (id in names(child$components)) {
     ancestor_value <- ancestor_values[[id]]
     left <- left_values[[id]]
@@ -712,7 +715,10 @@ gepa_gate_merged_candidate <- function(
     accepted <- is.na(threshold) ||
       (!is.na(merge_score) && merge_score >= threshold)
     if (isTRUE(accepted) && !is.null(cached_entry$records)) {
-      attr(merged, "gepa_merge_subsample_records") <- cached_entry$records
+      attr(merged, "gepa_merge_subsample_records") <- list(
+        candidate_id = cand_id,
+        records = cached_entry$records
+      )
     }
     return(list(
       accepted = accepted,
@@ -771,7 +777,10 @@ gepa_gate_merged_candidate <- function(
   accepted <- is.na(threshold) ||
     (!is.na(merge_score) && merge_score >= threshold)
   if (isTRUE(accepted) && length(sub_records) > 0L) {
-    attr(merged, "gepa_merge_subsample_records") <- sub_records
+    attr(merged, "gepa_merge_subsample_records") <- list(
+      candidate_id = cand_id,
+      records = sub_records
+    )
   }
   list(
     accepted = accepted,
@@ -838,7 +847,8 @@ gepa_next_component_generation <- function(
     }
     parent1 <- gepa_component_select_parent(records, ranks, crowding)
     parent2 <- gepa_component_select_parent(records, ranks, crowding)
-    child <- parent1$candidate
+    child <- parent1
+    attr(child, "gepa_merge_subsample_records") <- NULL$candidate
     if (stats::runif(1L) < crossover_rate) {
       merged <- NULL
       if (isTRUE(use_merge) && merge_invocations < max_merges) {

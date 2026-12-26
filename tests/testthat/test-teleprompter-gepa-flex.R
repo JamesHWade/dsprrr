@@ -2012,3 +2012,45 @@ test_that("GEPA minibatch promotion preserves live predictions and traces for se
   meta <- gepa_test_metadata(optimized)
   expect_equal(meta$best_scores[["secondary"]], 1)
 })
+
+test_that("gepa_merge_subsample_records is tied to candidate_id and cleared on mutation/crossover", {
+  p1 <- module(signature("x -> y", instructions = "step1"))
+  p2 <- module(signature("y -> z", instructions = "step2"))
+  pipe <- pipeline(p1, p2)
+
+  base_cand <- dsprrr:::gepa_component_candidate(pipe)
+  cand_id <- dsprrr:::gepa_component_candidate_id(base_cand)
+  attr(base_cand, "gepa_merge_subsample_records") <- list(
+    candidate_id = cand_id,
+    records = list(list(row_index = 1L, score = 1))
+  )
+
+  # Crossover drops the merge-gate subsample attribute
+  other_cand <- base_cand
+  other_cand$components[[1L]]$value <- "other1"
+  crossed <- dsprrr:::gepa_crossover_component_candidates(base_cand, other_cand)
+  expect_null(attr(crossed, "gepa_merge_subsample_records", exact = TRUE))
+
+  # Mutation drops the merge-gate subsample attribute when components change
+  make_refl <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(...) {
+        list(instructions = "mutated_step1", rationale = "r")
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) make_refl())
+    ch
+  }
+  mutated <- dsprrr:::gepa_mutate_component_candidate(
+    base_cand,
+    program = pipe,
+    failed_examples = list(),
+    .llm = make_refl(),
+    component_id = names(base_cand$components)[[1L]]
+  )
+  expect_false(identical(
+    dsprrr:::gepa_component_candidate_id(mutated),
+    cand_id
+  ))
+  expect_null(attr(mutated, "gepa_merge_subsample_records", exact = TRUE))
+})
