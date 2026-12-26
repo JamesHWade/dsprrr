@@ -219,3 +219,15 @@ test_that("embed() rejects mismatched widths between cached and newly computed r
     class = "dsprrr_embedder_output_error"
   )
 })
+
+test_that("embed() rejects list batches with unequal vector widths before binding", {
+  ragged_backend <- function(texts) {
+    list(c(1, 2), c(3, 4, 5, 6))
+  }
+
+  emb <- embedder(ragged_backend, dimensions = 4L, caching = FALSE)
+  expect_error(
+    embed(emb, c("first", "second")),
+    class = "dsprrr_embedder_output_error"
+  )
+})

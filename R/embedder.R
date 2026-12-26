@@ -377,10 +377,20 @@ embedder_coerce_matrix <- function(raw, expected_rows, dimensions = NULL) {
   } else if (is.numeric(raw) && expected_rows == 1L) {
     mat <- matrix(raw, nrow = 1L)
   } else if (is.list(raw) && length(raw) == expected_rows) {
-    vecs <- lapply(raw, as.numeric)
-    if (length(unique(lengths(vecs))) != 1L) {
+    if (!all(vapply(raw, is.numeric, logical(1)))) {
       cli::cli_abort(
-        "Embedding backend returned rows with inconsistent dimensions",
+        "Embedding backend must return numeric values",
+        class = "dsprrr_embedder_output_error"
+      )
+    }
+    vecs <- lapply(raw, as.double)
+    widths <- lengths(vecs)
+    if (
+      length(widths) > 0L &&
+        (length(unique(widths)) != 1L || widths[[1L]] == 0L)
+    ) {
+      cli::cli_abort(
+        "Embedding backend returned rows with inconsistent or empty dimensions",
         class = "dsprrr_embedder_output_error"
       )
     }
