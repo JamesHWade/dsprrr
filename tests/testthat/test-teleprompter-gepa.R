@@ -413,7 +413,7 @@ test_that("GEPA accounts every metric-row outcome in execution order", {
   )
   budget <- gepa_test_metadata(result)$budget_summary
 
-  expect_equal(eval_calls, 4L)
+  expect_equal(eval_calls, 2L)
   expect_equal(budget$attempts, 8L)
   expect_equal(budget$successes, 4L)
   expect_equal(budget$total_errors, 4L)
@@ -445,9 +445,6 @@ test_that("GEPA preserves a complete partial generation at max_errors zero", {
       if (eval_calls == 1L) {
         return(make_result(0.6))
       }
-      if (eval_calls == 2L) {
-        return(make_result(0.7))
-      }
       make_result(NA_real_, "secondary candidate failed")
     },
     gepa_propose_component_instructions = function(...) "Mutated instructions",
@@ -457,7 +454,7 @@ test_that("GEPA preserves a complete partial generation at max_errors zero", {
   teleprompter <- GEPA(
     metrics = list(
       quality = function(...) 1,
-      safety = function(...) 1
+      safety = function(...) 0.7
     ),
     population_size = 2L,
     generations = 1L,
@@ -478,7 +475,7 @@ test_that("GEPA preserves a complete partial generation at max_errors zero", {
   )
   optimizer <- gepa_test_metadata(result)
 
-  expect_equal(eval_calls, 3L)
+  expect_equal(eval_calls, 2L)
   expect_equal(optimizer$budget_summary$attempts, 3L)
   expect_equal(optimizer$budget_summary$successes, 2L)
   expect_equal(optimizer$error_count, 1L)
@@ -541,14 +538,14 @@ test_that("GEPA keeps the scalar best across regressing generations", {
 
 test_that("GEPA Pareto selection survives an interrupted worse generation", {
   eval_calls <- 0L
-  mean_scores <- c(0.9, 0.9, 0.8, 0.8, 0.2, 0.2, NA_real_)
+  mean_scores <- c(0.9, 0.8, 0.2, NA_real_)
   make_result <- function(score) {
     failed <- is.na(score)
     dsprrr:::EvalResult(
       examples = data.frame(
         score = score,
         error = if (failed) "evaluation failed" else NA_character_,
-        predicted = if (failed) NA_character_ else "answer",
+        predicted = if (failed) NA_character_ else as.character(score),
         feedback = NA_character_
       ),
       mean_score = score,
@@ -569,7 +566,7 @@ test_that("GEPA Pareto selection survives an interrupted worse generation", {
   teleprompter <- GEPA(
     metrics = list(
       quality = function(...) 1,
-      safety = function(...) 1
+      safety = function(prediction, ...) as.numeric(prediction)
     ),
     population_size = 2L,
     generations = 2L,
@@ -587,7 +584,7 @@ test_that("GEPA Pareto selection survives an interrupted worse generation", {
   )
   optimizer <- gepa_test_metadata(result)
 
-  expect_equal(eval_calls, 7L)
+  expect_equal(eval_calls, 4L)
   expect_equal(optimizer$best_scores, c(quality = 0.9, safety = 0.9))
   expect_identical(result$signature@instructions, "Global Pareto best")
   expect_true(optimizer$budget_summary$stopped)
@@ -617,7 +614,7 @@ test_that("GEPA never selects or logs a biased partial metric evaluation", {
         examples = data.frame(
           score = score,
           error = NA_character_,
-          predicted = "answer",
+          predicted = as.character(score),
           feedback = NA_character_
         ),
         mean_score = score,
@@ -636,7 +633,7 @@ test_that("GEPA never selects or logs a biased partial metric evaluation", {
     GEPA(
       metrics = list(
         quality = function(...) 1,
-        safety = function(...) 1
+        safety = function(prediction, ...) as.numeric(prediction)
       ),
       population_size = 2L,
       generations = 1L,
@@ -658,7 +655,7 @@ test_that("GEPA never selects or logs a biased partial metric evaluation", {
   )
   optimizer <- gepa_test_metadata(result)
 
-  expect_equal(eval_calls, 7L)
+  expect_equal(eval_calls, 4L)
   expect_identical(result$signature@instructions, "Baseline")
   expect_equal(optimizer$best_scores, c(quality = 0.5, safety = 0.5))
   expect_true(optimizer$partial)
@@ -929,4 +926,210 @@ test_that("GEPA reflection accepts plan-only RLM action traces", {
     chat$optimizer_state$reflection_prompts,
     fixed = TRUE
   )))
+})
+
+test_that("GEPA scores multiple metrics in a single LLM inference pass without caching", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  task_calls <- 0L
+  task_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      task_calls <<- task_calls + 1L
+      is_tuned <- grepl("Tuned instructions", prompt, fixed = TRUE)
+      list(answer = if (is_tuned) "yes" else "maybe")
+    }
+  )
+  reflection_chat <- gepa_test_reflection_chat("Tuned instructions")
+
+  trace_seen <- 0L
+  metrics <- list(
+    accuracy = metric_exact_match(field = "answer"),
+    concise = function(prediction, expected) {
+      val <- if (is.list(prediction)) prediction$answer else prediction
+      as.numeric(nchar(as.character(val)) <= 3L)
+    },
+    has_trace = metric_with_trace(
+      function(prediction, expected, program_trace) {
+        if (!is.null(program_trace)) {
+          trace_seen <<- trace_seen + 1L
+        }
+        1
+      },
+      field = "answer"
+    )
+  )
+
+  trainset <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("yes", "yes", "yes")
+  )
+  program <- module(signature(
+    "question -> answer",
+    instructions = "Baseline instructions"
+  ))
+
+  compiled <- compile(
+    program,
+    GEPA(
+      metrics = metrics,
+      population_size = 2L,
+      generations = 1L,
+      selection = "pareto",
+      seed = 11L,
+      verbose = FALSE
+    ),
+    trainset,
+    .llm = task_chat,
+    .reflection_llm = reflection_chat
+  )
+
+  # 2 candidates x 3 rows = 6 task LLM calls total across all 3 metrics
+  expect_identical(task_calls, 6L)
+  expect_identical(trace_seen, 6L)
+  res <- optimization_result(compiled)
+  expect_identical(res$budget$metric_calls, 18L)
+  expect_equal(
+    res$extensions$gepa$best_scores,
+    c(accuracy = 1, concise = 1, has_trace = 1)
+  )
+  expect_identical(compiled$signature@instructions, "Tuned instructions")
+})
+
+test_that("GEPA minibatch_size screens out worse children and promotes winners without duplicate calls", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  valset <- data.frame(
+    question = paste0("q", 1:6),
+    answer = rep("good", 6)
+  )
+
+  # Case 1: Mutated child performs worse on minibatch -> rejected after 2 rows
+  calls_reject <- 0L
+  chat_reject <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      calls_reject <<- calls_reject + 1L
+      if (grepl("Worse child", prompt, fixed = TRUE)) {
+        list(answer = "bad")
+      } else {
+        list(answer = "good")
+      }
+    }
+  )
+
+  compiled_reject <- compile(
+    module(signature("question -> answer", instructions = "Good baseline")),
+    GEPA(
+      metric = metric_exact_match(field = "answer"),
+      population_size = 2L,
+      generations = 1L,
+      minibatch_size = 2L,
+      seed = 19L,
+      verbose = FALSE
+    ),
+    valset,
+    .llm = chat_reject,
+    .reflection_llm = gepa_test_reflection_chat("Worse child")
+  )
+
+  # 6 rows (baseline) + 2 rows (minibatch screening of rejected child) = 8 calls
+  expect_identical(calls_reject, 8L)
+  ext_reject <- optimization_result(compiled_reject)$extensions$gepa
+  expect_identical(ext_reject$minibatch_size, 2L)
+  expect_identical(ext_reject$minibatch_rejections, 1L)
+  expect_identical(compiled_reject$signature@instructions, "Good baseline")
+
+  # Case 2: Mutated child improves on minibatch -> promoted with zero duplicate calls
+  calls_promote <- 0L
+  chat_promote <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      calls_promote <<- calls_promote + 1L
+      if (grepl("Better child", prompt, fixed = TRUE)) {
+        list(answer = "good")
+      } else {
+        list(answer = "bad")
+      }
+    }
+  )
+
+  compiled_promote <- compile(
+    module(signature("question -> answer", instructions = "Weak baseline")),
+    GEPA(
+      metric = metric_exact_match(field = "answer"),
+      population_size = 2L,
+      generations = 1L,
+      minibatch_size = 2L,
+      seed = 19L,
+      verbose = FALSE
+    ),
+    valset,
+    .llm = chat_promote,
+    .reflection_llm = gepa_test_reflection_chat("Better child")
+  )
+
+  # 6 rows (baseline) + 2 screened + 4 remaining (promoted child) = 12 calls
+  expect_identical(calls_promote, 12L)
+  ext_promote <- optimization_result(compiled_promote)$extensions$gepa
+  expect_identical(ext_promote$minibatch_size, 2L)
+  expect_identical(ext_promote$minibatch_rejections, 0L)
+  expect_identical(compiled_promote$signature@instructions, "Better child")
+})
+
+test_that("GEPA minibatch_size subsamples separate discovery trainset with accurate row mapping", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  task_calls <- 0L
+  task_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      task_calls <<- task_calls + 1L
+      list(answer = "wrong")
+    }
+  )
+  seen_reflection_prompts <- character()
+  reflection_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      seen_reflection_prompts <<- c(seen_reflection_prompts, prompt)
+      list(instructions = paste0("Proposal ", length(seen_reflection_prompts)))
+    }
+  )
+
+  trainset <- data.frame(
+    question = paste0("train_q", 1:6),
+    answer = paste0("train_a", 1:6)
+  )
+  valset <- data.frame(
+    question = c("val_q1", "val_q2"),
+    answer = c("val_a1", "val_a2")
+  )
+
+  compiled <- compile(
+    module(signature("question -> answer", instructions = "Base")),
+    GEPA(
+      metric = metric_exact_match(field = "answer"),
+      population_size = 2L,
+      generations = 2L,
+      mutation_rate = 1,
+      crossover_rate = 0,
+      minibatch_size = 2L,
+      seed = 7L,
+      verbose = FALSE
+    ),
+    trainset = trainset,
+    valset = valset,
+    .llm = task_chat,
+    .reflection_llm = reflection_chat
+  )
+
+  # 4 candidates across 2 gens x (2 valset + 2 discovery minibatch) = 16 calls
+  # (vs 4 x (2 + 6) = 32 without minibatch_size)
+  expect_identical(task_calls, 16L)
+  ext <- optimization_result(compiled)$extensions$gepa
+  expect_true(all(ext$discovery_eval_counts == 2L))
+  # Generation 2 reflection receives exact trainset failure row inputs
+  expect_true(any(grepl("train_q", seen_reflection_prompts, fixed = TRUE)))
 })

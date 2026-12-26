@@ -748,7 +748,10 @@ test_that("checkpointed GEPA resumes a partial second metric", {
     valset = valset
   )
   expect_true(gepa_test_metadata(partial)$partial)
-  expect_identical(mocks$eval_calls$n, 3L)
+  # Single-pass multi-metric scoring: metric 1 ran 2 LLM calls, metric 2 scored
+  # row 1 over cached predictions (0 extra LLM calls) before hitting max_metric_calls = 3
+  expect_identical(mocks$eval_calls$n, 2L)
+  expect_identical(optimization_result(partial)$budget$metric_calls, 3L)
   checkpoint <- optimizer_checkpoint_read(path)
   state <- checkpoint$progress$search_state
   expect_identical(state$active_evaluation$role, "metric")
@@ -768,7 +771,10 @@ test_that("checkpointed GEPA resumes a partial second metric", {
     valset = valset,
     resume = TRUE
   )
-  expect_identical(mocks$eval_calls$n, 12L)
+  # 2 candidates x (2 valset rows [metric 1 only] + 2 discovery rows) = 8 LLM calls;
+  # secondary metric reused primary predictions with 0 extra LLM calls.
+  expect_identical(mocks$eval_calls$n, 8L)
+  expect_identical(optimization_result(resumed)$budget$metric_calls, 12L)
   expect_identical(mocks$proposal_calls$n, 1L)
   resumed_checkpoint <- optimizer_checkpoint_read(path)
 
@@ -860,6 +866,7 @@ test_that("checkpointed GEPA resumes partial discovery rows", {
   )
   expect_true(gepa_test_metadata(partial)$partial)
   expect_identical(mocks$eval_calls$n, 3L)
+  expect_identical(optimization_result(partial)$budget$metric_calls, 3L)
   state <- optimizer_checkpoint_read(path)$progress$search_state
   expect_identical(state$active_candidate$completed_metrics, 1L)
   expect_identical(state$active_evaluation$role, "discovery")
@@ -1872,4 +1879,76 @@ test_that("checkpointed GEPA rejects infinite metric rows before persistence", {
     expect_identical(write_calls$n, writes_before)
     expect_identical(optimizer_checkpoint_read(path), checkpoint_before)
   }
+})
+
+test_that("checkpointed GEPA resumes minibatch discovery rows identically", {
+  skip_on_cran()
+  mocks <- gepa_resume_test_mocks()
+  testthat::local_mocked_bindings(
+    eval_program = mocks$eval_program,
+    gepa_propose_component_instructions = mocks$propose,
+    .package = "dsprrr"
+  )
+  path <- withr::local_tempfile(fileext = ".rds")
+  full_path <- withr::local_tempfile(fileext = ".rds")
+  unlink(c(path, full_path))
+
+  trainset <- data.frame(
+    question = paste0("train", 1:6),
+    answer = paste0("a", 1:6)
+  )
+  valset <- data.frame(
+    question = c("valid1", "valid2"),
+    answer = c("a1", "a2")
+  )
+  teleprompter <- GEPA(
+    metric = function(prediction, expected) {
+      as.numeric(identical(prediction$answer, expected$answer[[1L]]))
+    },
+    population_size = 2L,
+    generations = 1L,
+    minibatch_size = 2L,
+    seed = 51L,
+    verbose = FALSE
+  )
+
+  partial <- gepa_resume_test_compile(
+    path,
+    control_args = list(max_metric_calls = 3L),
+    teleprompter = teleprompter,
+    trainset = trainset,
+    valset = valset
+  )
+  expect_true(gepa_test_metadata(partial)$partial)
+  expect_identical(mocks$eval_calls$n, 3L)
+  state <- optimizer_checkpoint_read(path)$progress$search_state
+  expect_identical(state$active_evaluation$role, "discovery")
+  expect_length(state$active_evaluation$rows, 1L)
+
+  resumed <- gepa_resume_test_compile(
+    path,
+    control_args = list(max_metric_calls = 100L),
+    teleprompter = teleprompter,
+    trainset = trainset,
+    valset = valset,
+    resume = TRUE
+  )
+  expect_false(gepa_test_metadata(resumed)$partial)
+  # 2 candidates x (2 valset + 2 discovery minibatch) = 8 calls (vs 16 full)
+  expect_identical(mocks$eval_calls$n, 8L)
+  expect_identical(
+    optimization_result(resumed)$extensions$gepa$minibatch_size,
+    2L
+  )
+
+  full <- gepa_resume_test_compile(
+    full_path,
+    teleprompter = teleprompter,
+    trainset = trainset,
+    valset = valset
+  )
+  expect_identical(
+    optimizer_checkpoint_read(path)$progress$search_state$all_records,
+    optimizer_checkpoint_read(full_path)$progress$search_state$all_records
+  )
 })

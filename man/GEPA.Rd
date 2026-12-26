@@ -22,7 +22,8 @@ GEPA(
   verbose = TRUE,
   track_stats = TRUE,
   track_best_outputs = FALSE,
-  reflection_temperature = NULL
+  reflection_temperature = NULL,
+  minibatch_size = NULL
 )
 }
 \arguments{
@@ -85,6 +86,11 @@ highest-scoring output. Requires \code{track_stats = TRUE}.}
 \item{reflection_temperature}{Optional temperature for the initial rewrites
 and subsequent reflection calls. The default \code{NULL} keeps the reflection
 chat's settings. Task evaluation keeps its own settings.}
+
+\item{minibatch_size}{Optional positive integer minibatch size for discovery
+failure mining and screening newly mutated/merged children before full
+validation evaluation. \code{NULL} (the default) evaluates every candidate on
+the full dataset.}
 }
 \value{
 A \code{GEPA} object to pass to \code{\link[=compile]{compile()}}.

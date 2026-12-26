@@ -890,6 +890,8 @@ optimizer_eval_program <- function(
   on_progress = NULL,
   checkpoint_projection = NULL,
   clone_program_per_row = FALSE,
+  row_indices = NULL,
+  complete_unit = TRUE,
   ...
 ) {
   if (is.null(control)) {
@@ -953,7 +955,8 @@ optimizer_eval_program <- function(
     on_progress,
     checkpoint_projection,
     clone_program_per_row,
-    evaluate_row
+    evaluate_row,
+    row_indices = row_indices
   )
   optimizer_eval_finish(
     records,
@@ -962,7 +965,9 @@ optimizer_eval_program <- function(
     stage,
     unit_id,
     on_progress,
-    checkpoint_projection
+    checkpoint_projection,
+    row_indices = row_indices,
+    complete_unit = complete_unit
   )
 }
 
@@ -978,12 +983,18 @@ optimizer_eval_rows <- function(
   on_progress,
   checkpoint_projection,
   clone_program_per_row,
-  evaluate_row
+  evaluate_row,
+  row_indices = NULL
 ) {
   completed_rows <- if (length(records) == 0L) {
     integer()
   } else {
     vapply(records, `[[`, integer(1), "row_index")
+  }
+  target_rows <- if (is.null(row_indices)) {
+    seq_len(nrow(dataset))
+  } else {
+    as.integer(row_indices)
   }
 
   min_provider_calls <- optimizer_min_provider_calls(program)
@@ -995,7 +1006,7 @@ optimizer_eval_rows <- function(
     planned$total_tokens <- 1L
   }
 
-  for (row_index in seq_len(nrow(dataset))) {
+  for (row_index in target_rows) {
     if (row_index %in% completed_rows) {
       next
     }
@@ -1093,13 +1104,29 @@ optimizer_eval_finish <- function(
   stage,
   unit_id,
   on_progress,
-  checkpoint_projection
+  checkpoint_projection,
+  row_indices = NULL,
+  complete_unit = TRUE
 ) {
   result <- optimizer_combine_eval_records(records, dataset)
   if (length(records) > 0L) {
     optimizer_budget_count_trial(budget, stage, unit_id)
   }
-  if (length(records) == nrow(dataset) && nrow(dataset) > 0L) {
+  target_rows <- if (is.null(row_indices)) {
+    seq_len(nrow(dataset))
+  } else {
+    as.integer(row_indices)
+  }
+  record_rows <- if (length(records) == 0L) {
+    integer()
+  } else {
+    vapply(records, `[[`, integer(1), "row_index")
+  }
+  if (
+    isTRUE(complete_unit) &&
+      length(target_rows) > 0L &&
+      all(target_rows %in% record_rows)
+  ) {
     optimizer_budget_complete_unit(budget, unit_id)
   }
   optimizer_eval_publish_progress(

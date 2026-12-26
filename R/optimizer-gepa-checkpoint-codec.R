@@ -781,7 +781,11 @@ gepa_validate_committed_records <- function(
           record$metric_rows[[1L]]
         )
       } else {
-        if (length(record$discovery_rows) != nrow(discovery_dataset)) {
+        expected_discovery_rows <- gepa_discovery_target_rows(
+          discovery_dataset,
+          teleprompter
+        )
+        if (length(record$discovery_rows) != expected_discovery_rows) {
           gepa_checkpoint_malformed(
             "GEPA checkpoint discovery rows are incomplete.",
             record_key = key
@@ -981,6 +985,7 @@ gepa_validate_active_candidate <- function(
   metric_names,
   validation_dataset,
   discovery_dataset,
+  teleprompter,
   budget
 ) {
   active <- state$active_candidate
@@ -1107,9 +1112,13 @@ gepa_validate_active_candidate <- function(
         )
       }
     } else if (isTRUE(active$candidate_valid)) {
+      expected_discovery_rows <- gepa_discovery_target_rows(
+        discovery_dataset,
+        teleprompter
+      )
       if (
         active$completed_metrics != length(metric_names) ||
-          length(active$discovery_rows) != nrow(discovery_dataset) ||
+          length(active$discovery_rows) != expected_discovery_rows ||
           !gepa_checkpoint_same_number(
             active$discovery_metric_calls,
             gepa_checkpoint_sum_metric_calls(active$discovery_rows)
@@ -1440,6 +1449,7 @@ gepa_checkpoint_state_validate <- function(
     metric_names = metric_names,
     validation_dataset = validation_dataset,
     discovery_dataset = discovery_dataset,
+    teleprompter = teleprompter,
     budget = budget
   )
   gepa_validate_active_evaluation(
