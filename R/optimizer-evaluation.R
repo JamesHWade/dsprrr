@@ -987,6 +987,68 @@ optimizer_eval_program <- function(
   )
 }
 
+optimizer_eval_split_integer <- function(total, n) {
+  if (is.na(total) || n <= 0L) {
+    return(rep(NA_integer_, n))
+  }
+  total <- as.integer(total)
+  base <- total %/% n
+  rem <- total %% n
+  out <- rep(as.integer(base), n)
+  if (rem > 0L) {
+    out[seq_len(rem)] <- out[seq_len(rem)] + 1L
+  }
+  out
+}
+
+optimizer_eval_split_double <- function(total, n) {
+  if (is.na(total) || n <= 0L) {
+    return(rep(NA_real_, n))
+  }
+  rep(as.numeric(total) / n, n)
+}
+
+optimizer_eval_chunk_records <- function(eval_result, row_indices) {
+  n <- length(row_indices)
+  examples <- eval_result@examples
+  in_tok <- optimizer_eval_split_integer(eval_result@input_tokens, n)
+  out_tok <- optimizer_eval_split_integer(eval_result@output_tokens, n)
+  tot_tok <- optimizer_eval_split_integer(eval_result@total_tokens, n)
+  tot_cost <- optimizer_eval_split_double(eval_result@total_cost, n)
+  prov_calls <- optimizer_eval_split_integer(eval_result@provider_calls, n)
+  met_calls <- optimizer_eval_split_integer(eval_result@metric_calls, n)
+  lat_ms <- optimizer_eval_split_double(eval_result@total_latency_ms, n)
+  has_pred <- "predicted" %in% names(examples)
+  has_trace <- "program_trace" %in% names(examples)
+  has_err_class <- "error_class" %in% names(examples)
+
+  lapply(seq_len(n), function(pos) {
+    record <- list(
+      row_index = as.integer(row_indices[[pos]]),
+      score = as.numeric(examples$score[[pos]] %||% NA_real_),
+      error = as.character(examples$error[[pos]] %||% NA_character_),
+      predicted = if (has_pred) examples$predicted[[pos]] else NA,
+      feedback = as.character(examples$feedback[[pos]] %||% NA_character_),
+      program_trace = if (has_trace) examples$program_trace[[pos]] else NULL,
+      input_tokens = in_tok[[pos]],
+      output_tokens = out_tok[[pos]],
+      total_tokens = tot_tok[[pos]],
+      total_cost = tot_cost[[pos]],
+      provider_calls = prov_calls[[pos]],
+      metric_calls = met_calls[[pos]],
+      provider_usage_unknown = eval_result@provider_usage_unknown,
+      tokens_unknown = eval_result@token_usage_unknown,
+      latency_ms = lat_ms[[pos]]
+    )
+    if (has_err_class) {
+      record$error_class <- as.character(
+        examples$error_class[[pos]] %||% NA_character_
+      )
+    }
+    record
+  })
+}
+
 optimizer_eval_rows <- function(
   program,
   dataset,
@@ -1022,10 +1084,116 @@ optimizer_eval_rows <- function(
     planned$total_tokens <- 1L
   }
 
-  for (row_index in target_rows) {
-    if (row_index %in% completed_rows) {
-      next
+  pending_rows <- setdiff(target_rows, completed_rows)
+  threads <- as.integer(control@num_threads %||% 1L)
+  pos <- 1L
+
+  while (pos <= length(pending_rows)) {
+    remaining <- pending_rows[pos:length(pending_rows)]
+    chunk_size <- if (threads > 1L && length(remaining) > 1L) {
+      sz <- min(threads, length(remaining))
+      if (!is.null(budget$limits$max_metric_calls)) {
+        room <- as.integer(budget$limits$max_metric_calls - budget$metric_calls)
+        sz <- min(sz, max(1L, room))
+      }
+      if (
+        min_provider_calls > 0L && !is.null(budget$limits$max_provider_calls)
+      ) {
+        room <- as.integer(
+          (budget$limits$max_provider_calls - budget$provider_calls) %/%
+            min_provider_calls
+        )
+        sz <- min(sz, max(1L, room))
+      }
+      sz
+    } else {
+      1L
     }
+
+    if (chunk_size > 1L) {
+      chunk_indices <- remaining[seq_len(chunk_size)]
+      first_unit_id <- paste0(unit_id, ":row:", chunk_indices[[1L]])
+      if (
+        !optimizer_budget_preflight(
+          budget,
+          stage,
+          planned = planned,
+          unit_id = first_unit_id,
+          work_unit = "evaluation_row",
+          max_started = 0L
+        )
+      ) {
+        break
+      }
+      chunk_program <- if (isTRUE(clone_program_per_row)) {
+        copy_module(program)
+      } else {
+        program
+      }
+      if (isTRUE(clone_program_per_row) && is.null(.llm)) {
+        chunk_program <- optimizer_clone_program_leaf_chats(chunk_program)
+      }
+      chunk_llm <- if (isTRUE(clone_program_per_row) && !is.null(.llm)) {
+        clone_ellmer_chat(.llm, arg = ".llm", reset_turns = TRUE)
+      } else {
+        .llm
+      }
+      chunk_control <- optimizer_control(
+        seed = control@seed,
+        max_errors = control@max_errors,
+        num_threads = chunk_size,
+        progress = FALSE,
+        log_dir = control@log_dir
+      )
+      chunk_result <- evaluate_row(
+        chunk_program,
+        dataset[chunk_indices, , drop = FALSE],
+        chunk_llm,
+        chunk_control,
+        chunk_indices
+      )
+      if (nrow(chunk_result@examples) == length(chunk_indices)) {
+        chunk_records <- optimizer_eval_chunk_records(
+          chunk_result,
+          chunk_indices
+        )
+        record_optimizer_usage(
+          budget,
+          optimizer_eval_usage(chunk_result),
+          stage,
+          unit_id = paste0(
+            unit_id,
+            ":chunk:",
+            paste(chunk_indices, collapse = ",")
+          ),
+          work_unit = "evaluation_row",
+          max_started = length(chunk_indices)
+        )
+        record_eval_result_outcomes(budget, chunk_result, stage)
+        for (idx_pos in seq_along(chunk_indices)) {
+          records[[length(records) + 1L]] <- chunk_records[[idx_pos]]
+          optimizer_budget_complete_unit(
+            budget,
+            paste0(unit_id, ":row:", chunk_indices[[idx_pos]])
+          )
+        }
+        optimizer_eval_publish_progress(
+          on_progress,
+          records,
+          chunk_indices[[length(chunk_indices)]],
+          budget,
+          checkpoint_projection
+        )
+        pos <- pos + chunk_size
+        if (optimizer_budget_stopped(budget)) {
+          break
+        }
+        next
+      }
+      # Mocked eval_program returned single-row result: fall through to 1-by-1
+    }
+
+    row_index <- remaining[[1L]]
     row_unit_id <- paste0(unit_id, ":row:", row_index)
     if (
       !optimizer_budget_preflight(
@@ -1069,6 +1237,7 @@ optimizer_eval_rows <- function(
       budget,
       checkpoint_projection
     )
+    pos <- pos + 1L
     if (optimizer_budget_stopped(budget)) {
       break
     }

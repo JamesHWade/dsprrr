@@ -1185,30 +1185,123 @@ test_that("checkpointed GEPA preserves NULL predictions across resume", {
   )))
 })
 
-test_that("checkpointed GEPA rejects unsupported selectors before calls", {
+test_that("checkpointed GEPA supports component_selector = 'all' and custom selectors with resume", {
+  skip_on_cran()
   mocks <- gepa_resume_test_mocks()
   testthat::local_mocked_bindings(
     eval_program = mocks$eval_program,
     gepa_propose_component_instructions = mocks$propose,
     .package = "dsprrr"
   )
-  path <- withr::local_tempfile(fileext = ".rds")
-  unlink(path)
-  teleprompter <- GEPA(
+  step1 <- module(signature("question -> draft", instructions = "Step 1 base"))
+  step2 <- module(signature("draft -> answer", instructions = "Step 2 base"))
+  program <- pipeline(step1, step2)
+  dataset <- data.frame(
+    question = c("q1", "q2"),
+    answer = c("a1", "a2")
+  )
+
+  # 1. component_selector = "all"
+  path_all <- withr::local_tempfile(fileext = ".rds")
+  full_all <- withr::local_tempfile(fileext = ".rds")
+  unlink(c(path_all, full_all))
+  tp_all <- GEPA(
     metrics = gepa_resume_test_metrics(),
     population_size = 2L,
     generations = 1L,
     component_selector = "all",
+    seed = 61L,
     verbose = FALSE
   )
-
-  expect_error(
-    gepa_resume_test_compile(path, teleprompter = teleprompter),
-    class = "dsprrr_optimizer_checkpoint_unsupported_optimizer"
+  partial_all <- gepa_resume_test_compile(
+    path_all,
+    control_args = list(max_metric_calls = 1L),
+    program = program,
+    trainset = dataset,
+    teleprompter = tp_all
   )
-  expect_identical(mocks$eval_calls$n, 0L)
-  expect_identical(mocks$proposal_calls$n, 0L)
-  expect_false(file.exists(path))
+  expect_true(gepa_test_metadata(partial_all)$partial)
+  resumed_all <- gepa_resume_test_compile(
+    path_all,
+    control_args = list(max_metric_calls = 100L),
+    program = program,
+    trainset = dataset,
+    teleprompter = tp_all,
+    resume = TRUE
+  )
+  expect_false(gepa_test_metadata(resumed_all)$partial)
+  # Both pipeline steps were mutated atomically
+  expect_identical(mocks$proposal_calls$n, 2L)
+  expect_identical(
+    gepa_test_metadata(resumed_all)$component_selector,
+    "all"
+  )
+  full_run <- gepa_resume_test_compile(
+    full_all,
+    program = program,
+    trainset = dataset,
+    teleprompter = tp_all
+  )
+  expect_identical(
+    optimizer_checkpoint_read(path_all)$progress$search_state$all_records,
+    optimizer_checkpoint_read(full_all)$progress$search_state$all_records
+  )
+
+  # 2. Custom selector function + fingerprint mismatch check
+  path_custom <- withr::local_tempfile(fileext = ".rds")
+  unlink(path_custom)
+  sel_last <- function(component_ids, candidate, failed_examples, context) {
+    component_ids[[length(component_ids)]]
+  }
+  sel_first <- function(component_ids, candidate, failed_examples, context) {
+    component_ids[[1L]]
+  }
+  tp_custom <- GEPA(
+    metrics = gepa_resume_test_metrics(),
+    population_size = 2L,
+    generations = 1L,
+    component_selector = sel_last,
+    seed = 62L,
+    verbose = FALSE
+  )
+  partial_custom <- gepa_resume_test_compile(
+    path_custom,
+    control_args = list(max_metric_calls = 1L),
+    program = program,
+    trainset = dataset,
+    teleprompter = tp_custom
+  )
+  expect_true(gepa_test_metadata(partial_custom)$partial)
+  # Different selector function must fail compatibility check on resume
+  tp_other <- GEPA(
+    metrics = gepa_resume_test_metrics(),
+    population_size = 2L,
+    generations = 1L,
+    component_selector = sel_first,
+    seed = 62L,
+    verbose = FALSE
+  )
+  expect_error(
+    gepa_resume_test_compile(
+      path_custom,
+      control_args = list(max_metric_calls = 100L),
+      program = program,
+      trainset = dataset,
+      teleprompter = tp_other,
+      resume = TRUE
+    ),
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+  # Matching selector function resumes cleanly
+  resumed_custom <- gepa_resume_test_compile(
+    path_custom,
+    control_args = list(max_metric_calls = 100L),
+    program = program,
+    trainset = dataset,
+    teleprompter = tp_custom,
+    resume = TRUE
+  )
+  expect_false(gepa_test_metadata(resumed_custom)$partial)
 })
 
 test_that("checkpointed GEPA validates identity and closed state before work", {
@@ -2367,4 +2460,179 @@ test_that("checkpointed GEPA defers max_trials exhaustion until minibatch promot
   expect_identical(eval_calls$n, 8L)
   expect_match(compiled$signature@instructions, "Mutated", fixed = TRUE)
   expect_identical(optimization_result(compiled)$budget$trials, 2L)
+})
+
+test_that("checkpointed GEPA resumes FlexModule searches cleanly", {
+  skip_on_cran()
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  program <- suppressWarnings(flex("question -> answer"))
+  improved_src <- jsonlite::toJSON(
+    list(
+      schema_version = 1L,
+      steps = list(list(
+        name = "solve",
+        primitive = "predict",
+        signature = "$outer",
+        instructions = "Answer directly and accurately.",
+        inputs = list(question = "$input.question")
+      )),
+      outputs = list(answer = "$step.solve.answer")
+    ),
+    auto_unbox = TRUE
+  )
+
+  task_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      if (grepl("Answer directly", prompt, fixed = TRUE)) {
+        list(answer = "a1")
+      } else {
+        list(answer = "wrong")
+      }
+    }
+  )
+  reflection_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      list(module_src = as.character(improved_src))
+    }
+  )
+  registry <- list(task_chat = task_chat, reflection_chat = reflection_chat)
+
+  path <- withr::local_tempfile(fileext = ".rds")
+  unlink(path)
+  dataset <- data.frame(
+    question = c("q1", "q2"),
+    answer = c("a1", "a1")
+  )
+  tp <- GEPA(
+    metric = metric_exact_match(field = "answer"),
+    population_size = 2L,
+    generations = 1L,
+    seed = 73L,
+    verbose = FALSE
+  )
+
+  partial <- compile(
+    program,
+    tp,
+    dataset,
+    .llm = task_chat,
+    .reflection_llm = reflection_chat,
+    control = optimizer_control(
+      checkpoint_path = path,
+      checkpoint_registry = registry,
+      max_metric_calls = 1L
+    )
+  )
+  expect_true(gepa_test_metadata(partial)$partial)
+
+  resumed <- compile(
+    program,
+    tp,
+    dataset,
+    .llm = task_chat,
+    .reflection_llm = reflection_chat,
+    control = optimizer_control(
+      checkpoint_path = path,
+      checkpoint_registry = registry,
+      resume = TRUE,
+      max_metric_calls = 100L
+    )
+  )
+  expect_false(gepa_test_metadata(resumed)$partial)
+  expect_identical(gepa_test_metadata(resumed)$mutable_flex_paths, "$")
+  expect_true(grepl("Answer directly", resumed$module_src, fixed = TRUE))
+})
+
+test_that("checkpointed GEPA supports num_threads > 1 and deterministic resume", {
+  skip_on_cran()
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  task_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      if (grepl("Improved", prompt, fixed = TRUE)) {
+        list(answer = "yes")
+      } else {
+        list(answer = "no")
+      }
+    }
+  )
+  reflection_chat <- gepa_test_reflection_chat("Improved")
+  registry <- list(task_chat = task_chat, reflection_chat = reflection_chat)
+
+  path <- withr::local_tempfile(fileext = ".rds")
+  seq_path <- withr::local_tempfile(fileext = ".rds")
+  unlink(c(path, seq_path))
+
+  dataset <- data.frame(
+    question = paste0("q", 1:4),
+    answer = rep("yes", 4)
+  )
+  program <- module(signature("question -> answer", instructions = "Base"))
+  tp <- GEPA(
+    metric = metric_exact_match(field = "answer"),
+    population_size = 2L,
+    generations = 1L,
+    seed = 81L,
+    verbose = FALSE
+  )
+
+  partial <- compile(
+    program,
+    tp,
+    dataset,
+    .llm = task_chat,
+    .reflection_llm = reflection_chat,
+    control = optimizer_control(
+      checkpoint_path = path,
+      checkpoint_registry = registry,
+      num_threads = 2L,
+      max_metric_calls = 2L
+    )
+  )
+  expect_true(gepa_test_metadata(partial)$partial)
+  expect_identical(optimization_result(partial)$budget$metric_calls, 2L)
+
+  resumed <- compile(
+    program,
+    tp,
+    dataset,
+    .llm = task_chat,
+    .reflection_llm = reflection_chat,
+    control = optimizer_control(
+      checkpoint_path = path,
+      checkpoint_registry = registry,
+      num_threads = 2L,
+      resume = TRUE,
+      max_metric_calls = 100L
+    )
+  )
+  expect_false(gepa_test_metadata(resumed)$partial)
+  expect_identical(resumed$signature@instructions, "Improved")
+
+  seq_full <- compile(
+    program,
+    tp,
+    dataset,
+    .llm = task_chat,
+    .reflection_llm = reflection_chat,
+    control = optimizer_control(
+      checkpoint_path = seq_path,
+      checkpoint_registry = registry,
+      num_threads = 1L,
+      max_metric_calls = 100L
+    )
+  )
+  expect_identical(
+    gepa_test_metadata(resumed)$best_scores,
+    gepa_test_metadata(seq_full)$best_scores
+  )
+  expect_identical(
+    resumed$signature@instructions,
+    seq_full$signature@instructions
+  )
 })

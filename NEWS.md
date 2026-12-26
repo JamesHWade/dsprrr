@@ -1,5 +1,10 @@
 # dsprrr (development version)
 
+* Upgraded `GEPA()` with budget-driven search presets (`auto = c("light", "medium", "heavy")`)
+  and `max_full_evals`, a cached validation subsample acceptance gate for
+  lineage-merged candidates, and expanded deterministic checkpoint resume for
+  `FlexModule`, `"all"` and custom `component_selector`s, `num_threads > 1`, and
+  registered custom runtimes (#199).
 * Upgraded `GEPA()` with single-pass multi-metric scoring (evaluating model
   inference once per candidate across all metrics in both standard and
   checkpointed runs) and optional `minibatch_size` screening for discovery and
