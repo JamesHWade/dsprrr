@@ -1,6 +1,12 @@
 # R-devel is intentionally a qualification lane rather than a pull-request
-# feedback gate. Its dependency stack can take close to an hour to compile.
-# Windows also exercises the native file-identity API with the upcoming R release.
+# feedback gate. On Ubuntu R-devel, RSPM serves source tarballs rather than
+# binaries; duckdb (pulled in by optional Suggests: ragnar) previously took
+# ~51 minutes single-threaded (Ncpus: 1) inside a 75-minute cold dependency
+# build. We enable multi-core compilation (Ncpus: 4, MAKEFLAGS: -j4) and split
+# Ubuntu R-devel into a fast core job (ragnar ignored) plus a dedicated
+# ragnar/DuckDB qualification job so optional RAG coverage is preserved without
+# blocking the core R-devel gate. Windows R-devel installs CRAN binaries in
+# ~2 minutes and keeps full Suggests (including ragnar) in one job.
 on:
   workflow_dispatch:
   schedule:
@@ -12,18 +18,21 @@ permissions: read-all
 
 jobs:
   R-CMD-check-devel:
-    name: ${{ matrix.os }} (devel)
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    name: ${{ matrix.config.os }} (devel)
+    runs-on: ${{ matrix.config.os }}
+    timeout-minutes: ${{ matrix.config.timeout }}
 
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        config:
+          - {os: ubuntu-latest, extra: 'any::rcmdcheck, ragnar=?ignore', force_suggests: 'false', timeout: 60}
+          - {os: windows-latest, extra: 'any::rcmdcheck', force_suggests: 'true', timeout: 60}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
+      MAKEFLAGS: ${{ matrix.config.os == 'ubuntu-latest' && '-j4' || '' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -35,11 +44,48 @@ jobs:
           r-version: devel
           http-user-agent: release
           use-public-rspm: true
+          Ncpus: 4
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck
+          extra-packages: ${{ matrix.config.extra }}
           needs: check
+          cache-version: 2
+
+      - uses: r-lib/actions/check-r-package@v2
+        env:
+          _R_CHECK_FORCE_SUGGESTS_: ${{ matrix.config.force_suggests }}
+        with:
+          upload-snapshots: true
+          build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
+
+  R-CMD-check-devel-ragnar:
+    name: ubuntu-latest (devel, ragnar)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      R_KEEP_PKG_SOURCE: yes
+      MAKEFLAGS: -j4
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: r-lib/actions/setup-pandoc@v2
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: devel
+          http-user-agent: release
+          use-public-rspm: true
+          Ncpus: 4
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::rcmdcheck, any::ragnar
+          needs: check
+          cache-version: 2-ragnar
 
       - uses: r-lib/actions/check-r-package@v2
         with:
