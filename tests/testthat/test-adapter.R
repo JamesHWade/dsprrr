@@ -700,3 +700,148 @@ test_that("run_async() honors use_native_function_calling = FALSE on ReactModule
   expect_identical(res$metadata$iterations, 1L)
   expect_identical(res$metadata$trajectory[[1L]]$observation, "5")
 })
+
+test_that("text-based ReAct attaches multimodal content on initial step and emits async progress events", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  img <- ellmer::ContentImageRemote("https://example.com/chart.png", "auto")
+  add_tool <- ellmer::tool(
+    function(x) as.character(x),
+    name = "echo_tool",
+    description = "Echo value",
+    arguments = list(x = ellmer::type_string())
+  )
+  mod <- react(
+    signature("image -> answer: string"),
+    tools = list(add_tool),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+
+  # Sync: first chat() turn receives the multimodal ContentImageRemote attachment
+  sync_first_args <- NULL
+  sync_idx <- 0L
+  sync_chat <- new_test_chat()
+  override_test_chat_method(sync_chat, "chat", function(...) {
+    sync_idx <<- sync_idx + 1L
+    if (sync_idx == 1L) {
+      sync_first_args <<- list(...)
+      "Thought: Saw image\nAction: finish\nAction Input: {}"
+    } else {
+      "[[ ## answer ## ]]\nchart\n[[ ## completed ## ]]"
+    }
+  })
+  expect_identical(
+    run(mod, image = img, .llm = sync_chat),
+    list(answer = "chart")
+  )
+  expect_true(any(vapply(
+    sync_first_args,
+    inherits,
+    logical(1),
+    "ellmer::ContentImageRemote"
+  )))
+
+  # Async: first chat_async() turn receives multimodal attachment AND emits progress events
+  async_first_args <- NULL
+  async_idx <- 0L
+  async_chat <- new_test_chat()
+  async_chat$chat_async <- function(...) {
+    async_idx <<- async_idx + 1L
+    if (async_idx == 1L) {
+      async_first_args <<- list(...)
+      'Thought: Use tool\nAction: echo_tool\nAction Input: {"x": "hi"}'
+    } else if (async_idx == 2L) {
+      "Thought: Done\nAction: finish\nAction Input: {}"
+    } else {
+      "[[ ## answer ## ]]\nchart-async\n[[ ## completed ## ]]"
+    }
+  }
+
+  events <- character()
+  ctrl <- react_async_control(on_progress = function(ev) {
+    events <<- c(events, ev$type)
+  })
+  out <- NULL
+  promises::then(
+    run_async(mod, image = img, .llm = async_chat, .control = ctrl),
+    function(val) {
+      out <<- val
+    }
+  )
+  while (!later::loop_empty()) {
+    later::run_now()
+  }
+
+  expect_identical(out, list(answer = "chart-async"))
+  expect_true(any(vapply(
+    async_first_args,
+    inherits,
+    logical(1),
+    "ellmer::ContentImageRemote"
+  )))
+  expect_true(all(
+    c(
+      "run_start",
+      "provider_request_start",
+      "provider_request_end",
+      "tool_start",
+      "tool_end",
+      "finalization_start",
+      "complete"
+    ) %in%
+      events
+  ))
+})
+
+test_that("ChatAdapter fallback hitting JSONAdapter cache still counts the initial provider call", {
+  clear_cache()
+  on.exit(clear_cache(), add = TRUE)
+  configure_cache(enable_memory = TRUE, enable_disk = FALSE)
+
+  testthat::local_mocked_bindings(
+    ellmer_chat_cache_methods_supported = function(chat, async = FALSE) TRUE,
+    cache_request_fingerprint = function(
+      llm,
+      payload,
+      output_type,
+      rollout_id = NULL
+    ) {
+      list(payload = payload, rollout_id = rollout_id)
+    },
+    cache_turn_snapshot = function(llm) list(),
+    cache_turn_delta = function(llm, before) list(turns = list()),
+    cache_replay_turn_delta = function(llm, turn_delta) TRUE,
+    .package = "dsprrr"
+  )
+
+  sig <- signature("q -> answer: string")
+  mod <- module(sig, config = list(adapter = ChatAdapter(fallback = TRUE)))
+
+  chat_calls <- 0L
+  struct_calls <- 0L
+  make_fb_chat <- function() {
+    ch <- new_test_chat(
+      chat = function(...) {
+        chat_calls <<- chat_calls + 1L
+        "unstructured reply without markers"
+      },
+      chat_structured = function(...) {
+        struct_calls <<- struct_calls + 1L
+        list(answer = "from-fallback")
+      }
+    )
+    ch
+  }
+
+  res1 <- mod$forward(list(q = "same"), .llm = make_fb_chat(), .cache = TRUE)
+  res2 <- mod$forward(list(q = "same"), .llm = make_fb_chat(), .cache = TRUE)
+
+  expect_identical(chat_calls, 2L)
+  expect_identical(struct_calls, 1L)
+  expect_identical(res1$output[[1L]], list(answer = "from-fallback"))
+  expect_identical(res2$output[[1L]], list(answer = "from-fallback"))
+  # Second call still made a real ChatAdapter text request -> must NOT be marked cache == "hit" (0 provider calls)
+  expect_false(identical(res2$metadata[[1L]]$cache, "hit"))
+  expect_false(identical(res2$metadata[[1L]]$provider_calls, 0L))
+})

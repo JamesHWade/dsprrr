@@ -1071,6 +1071,11 @@ adapter_call_llm <- function(
     }
 
     fb <- adapter@fallback_adapter %||% JSONAdapter()
+    # The initial ChatAdapter text request already incurred a provider call, so
+    # a cached fallback must not mark the whole invocation as a provider-free hit.
+    if (is.function(.observer)) {
+      .observer("bypass")
+    }
     fb_res <- adapter_call_llm(
       adapter = fb,
       module = module,
@@ -1080,7 +1085,7 @@ adapter_call_llm <- function(
       output_type = output_type,
       .cache = .cache,
       rollout_id = rollout_id,
-      .observer = .observer,
+      .observer = NULL,
       use_template = use_template
     )
     fb_res$adapter <- paste0("ChatAdapter->", fb_res$adapter)
@@ -1229,6 +1234,8 @@ adapter_call_llm_async <- function(
           function(fb_res) {
             fb_res$adapter <- paste0("ChatAdapter->", fb_res$adapter)
             fb_res$fallback <- TRUE
+            # Initial ChatAdapter call already hit the provider; do not report a cache hit.
+            fb_res$lookup <- list(status = "bypass")
             fb_res
           }
         )
@@ -1456,7 +1463,7 @@ react_forward_text_tools <- function(
   )
 
   trajectory <- list()
-  current_prompt <- tool_instructions
+  current_prompt <- adapter_build_payload(tool_instructions, inputs)
   iterations <- 0L
 
   for (step in seq_len(module$max_iterations + 1L)) {
@@ -1673,8 +1680,28 @@ react_run_async_text_tools <- function(
   state <- new.env(parent = emptyenv())
   state$trajectory <- list()
   state$iterations <- 0L
+  state$request_index <- 0L
 
-  call_chat_async <- function(prompt) {
+  emit <- function(type, fields = list(), cancel_stage = NULL) {
+    if (is.null(control)) {
+      return(invisible(NULL))
+    }
+    event <- c(
+      list(
+        type = type,
+        trace_context = trace_fields$trace_context,
+        program_artifact_id = trace_fields$program_artifact_id
+      ),
+      fields
+    )
+    control$.emit(event)
+    if (!is.null(cancel_stage)) {
+      react_async_check_cancelled(control, cancel_stage, trace_fields)
+    }
+    invisible(NULL)
+  }
+
+  call_chat_async <- function(payload) {
     fn <- tryCatch(llm[["chat_async"]], error = function(e) NULL)
     if (!is.function(fn)) {
       cli::cli_abort(
@@ -1682,7 +1709,7 @@ react_run_async_text_tools <- function(
         class = "dsprrr_async_chat_method_unsupported"
       )
     }
-    res <- fn(prompt)
+    res <- do.call(fn, prompt_parts(payload))
     if (inherits(res, "promise")) res else promises::promise_resolve(res)
   }
 
@@ -1690,6 +1717,14 @@ react_run_async_text_tools <- function(
     if (!is.null(control)) {
       react_async_check_cancelled(control, "finalization", trace_fields)
     }
+    emit("finalization_start", list(finalization = "adapter"), "finalization")
+    state$request_index <- state$request_index + 1L
+    req_idx <- state$request_index
+    emit(
+      "provider_request_start",
+      list(request_index = req_idx, phase = "finalization"),
+      "finalization"
+    )
     final_request <- build_prompt_request(
       prompt = "Based on the trajectory above, provide the final structured answer.",
       instructions = module$signature@instructions %||% "",
@@ -1707,6 +1742,15 @@ react_run_async_text_tools <- function(
         use_template = FALSE
       ),
       function(final_res) {
+        emit(
+          "provider_request_end",
+          list(
+            request_index = req_idx,
+            phase = "finalization",
+            tool_request_count = 0L
+          ),
+          "completion"
+        )
         end_time <- Sys.time()
         latency_ms <- as.numeric(difftime(
           end_time,
@@ -1760,6 +1804,8 @@ react_run_async_text_tools <- function(
         module$state$traces <- append(module$state$traces, list(trace_entry))
         add_to_global_history(trace_entry, source = "ReactModule")
 
+        emit("complete", list(termination_reason = "adapter"), "completion")
+
         if (identical(return_format, "structured")) {
           structure(
             list(output = final_res$output, chat = llm, metadata = metadata),
@@ -1776,17 +1822,32 @@ react_run_async_text_tools <- function(
     if (!is.null(control)) {
       react_async_check_cancelled(control, "provider request", trace_fields)
     }
+    state$request_index <- state$request_index + 1L
+    req_idx <- state$request_index
+    emit(
+      "provider_request_start",
+      list(request_index = req_idx, phase = "tool_loop"),
+      "provider request"
+    )
     promises::then(
       call_chat_async(current_prompt),
       function(reply) {
         parsed <- adapter_parse_react_action(reply)
         action_name <- trimws(parsed$action %||% "finish")
+        is_finish <- identical(tolower(action_name), "finish") ||
+          !nzchar(action_name) ||
+          length(tool_map) == 0L
+        emit(
+          "provider_request_end",
+          list(
+            request_index = req_idx,
+            phase = "tool_loop",
+            tool_request_count = if (is_finish) 0L else 1L
+          ),
+          "provider response"
+        )
 
-        if (
-          identical(tolower(action_name), "finish") ||
-            !nzchar(action_name) ||
-            length(tool_map) == 0L
-        ) {
+        if (is_finish) {
           state$trajectory <- append(
             state$trajectory,
             list(list(
@@ -1810,11 +1871,22 @@ react_run_async_text_tools <- function(
         if (!is.null(control)) {
           react_async_check_cancelled(control, "tool execution", trace_fields)
         }
+        emit(
+          "tool_start",
+          list(iteration = state$iterations, tool_name = action_name),
+          "tool execution"
+        )
 
         observation <- adapter_execute_react_text_tool(
           tool_map,
           action_name,
           parsed$action_input
+        )
+
+        emit(
+          "tool_end",
+          list(iteration = state$iterations, tool_name = action_name),
+          "tool result"
         )
 
         state$trajectory <- append(
@@ -1842,8 +1914,15 @@ react_run_async_text_tools <- function(
     )
   }
 
+  initial_payload <- adapter_build_payload(tool_instructions, inputs)
   flow <- tryCatch(
-    run_step(1L, tool_instructions),
+    {
+      if (!is.null(control)) {
+        react_async_check_cancelled(control, "provider request", trace_fields)
+      }
+      emit("run_start", list(module = "ReactModule"), "provider request")
+      run_step(1L, initial_payload)
+    },
     error = function(e) promises::promise_reject(e)
   )
   result <- promises::then(
