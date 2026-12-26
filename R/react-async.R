@@ -1,9 +1,21 @@
-#' Create cooperative control for asynchronous ReAct execution
+#' Create control for asynchronous ReAct execution
 #'
 #' @description
-#' The control can report ordered progress events and request cooperative
-#' cancellation. Cancellation is checked between provider requests and tool
-#' calls; it does not interrupt a request or tool that is already running.
+#' Controls progress reporting, tool execution concurrency (`"sequential"` or
+#' `"concurrent"`), and cancellation (`"cooperative"` or `"hard"`) for
+#' asynchronous [react()] execution via [run_async()].
+#'
+#' In `"cooperative"` mode (the default), `$cancel()` is checked between
+#' provider requests and tool calls; it waits for any in-flight request or tool
+#' to finish before settling. Calling `$abort()` (or `$cancel()` when
+#' `abort_mode = "hard"`) performs an immediate hard abort: it invokes
+#' registered `$on_abort()` teardown handlers, cleans up Chat hooks and tools,
+#' records the partial trace, and immediately rejects the pending [run_async()]
+#' promise without waiting for a stalled async provider or tool promise to
+#' settle. Note that R cannot preempt a blocking synchronous C/R computation on
+#' the main thread; register teardown callbacks via `$on_abort()` to terminate
+#' background processes or async handles.
+#'
 #' Progress callback errors reject the async call after cleanup. A failed or
 #' cancelled call can leave partial native history; requested tool calls and
 #' actual tool results are recorded separately, without replaying tools.
@@ -11,43 +23,109 @@
 #' @param on_progress Optional function called with progress event lists.
 #'   Events include a sequence number and trace correlation fields, but never
 #'   include prompts, tool arguments, or reasoning content.
-#' @return A one-invocation control object. Call `$cancel(reason)` to request
-#'   cancellation while a `run_async()` promise is pending. Repeated cancel
-#'   requests after the first are ignored.
+#' @param tool_mode How ellmer executes multiple tool calls requested in a
+#'   single assistant turn: `"sequential"` (the default) or `"concurrent"`.
+#' @param abort_mode Default cancellation semantics for `$cancel()`:
+#'   `"cooperative"` (the default, checks between requests/tools) or `"hard"`
+#'   (immediately rejects pending async promises and invokes `$on_abort()`
+#'   teardown handlers). Calling `$abort()` always performs a hard abort.
+#' @return A one-invocation control object with methods `$cancel(reason)`,
+#'   `$abort(reason)`, `$on_abort(handler)`, `$is_cancelled()`,
+#'   `$is_aborted()`, `$cancel_reason()`, `$tool_mode()`, and `$abort_mode()`.
 #' @examples
-#' control <- react_async_control()
+#' control <- react_async_control(tool_mode = "concurrent")
 #' control$is_cancelled()
 #' control$cancel("User requested a stop")
 #' control$is_cancelled()
 #' control$cancel_reason()
 #' @export
-react_async_control <- function(on_progress = NULL) {
+react_async_control <- function(
+  on_progress = NULL,
+  tool_mode = c("sequential", "concurrent"),
+  abort_mode = c("cooperative", "hard")
+) {
   if (!is.null(on_progress) && !is.function(on_progress)) {
     cli::cli_abort(
       "{.arg on_progress} must be a function or NULL",
       class = "dsprrr_react_async_control_error"
     )
   }
+  tool_mode <- rlang::arg_match(tool_mode)
+  abort_mode <- rlang::arg_match(abort_mode)
 
   state <- new.env(parent = emptyenv())
   state$cancelled <- FALSE
+  state$aborted <- FALSE
   state$reason <- NULL
   state$claimed <- FALSE
   state$settled <- FALSE
   state$sequence <- 0L
+  state$abort_handlers <- list()
+  state$next_handler_id <- 0L
+  state$hard_abort_trigger <- NULL
+
+  validate_reason <- function(reason) {
+    if (
+      !is.character(reason) ||
+        length(reason) != 1L ||
+        is.na(reason) ||
+        !nzchar(trimws(reason))
+    ) {
+      cli::cli_abort(
+        "{.arg reason} must be one non-empty string",
+        class = "dsprrr_react_async_control_error"
+      )
+    }
+    reason
+  }
+
+  run_abort_handlers <- function(reason) {
+    ids <- rev(names(state$abort_handlers))
+    for (id in ids) {
+      handler <- state$abort_handlers[[id]]
+      if (is.function(handler)) {
+        tryCatch(handler(reason), error = function(e) NULL)
+      }
+    }
+    state$abort_handlers <- list()
+    invisible(NULL)
+  }
+
+  do_abort <- function(reason) {
+    validate_reason(reason)
+    if (state$settled || state$aborted) {
+      return(invisible(FALSE))
+    }
+    state$cancelled <- TRUE
+    state$aborted <- TRUE
+    if (is.null(state$reason)) {
+      state$reason <- reason
+    }
+    run_abort_handlers(state$reason)
+    if (is.function(state$hard_abort_trigger)) {
+      trigger <- state$hard_abort_trigger
+      state$hard_abort_trigger <- NULL
+      trigger(state$reason)
+    }
+    invisible(TRUE)
+  }
 
   control <- list(
-    cancel = function(reason = "requested") {
-      if (
-        !is.character(reason) ||
-          length(reason) != 1L ||
-          is.na(reason) ||
-          !nzchar(trimws(reason))
-      ) {
-        cli::cli_abort(
-          "{.arg reason} must be one non-empty string",
-          class = "dsprrr_react_async_control_error"
-        )
+    cancel = function(reason = "requested", hard = NULL) {
+      validate_reason(reason)
+      use_hard <- if (is.null(hard)) {
+        identical(abort_mode, "hard")
+      } else {
+        if (!rlang::is_bool(hard)) {
+          cli::cli_abort(
+            "{.arg hard} must be TRUE, FALSE, or NULL",
+            class = "dsprrr_react_async_control_error"
+          )
+        }
+        hard
+      }
+      if (isTRUE(use_hard)) {
+        return(do_abort(reason))
       }
       if (state$settled || state$cancelled) {
         return(invisible(FALSE))
@@ -56,8 +134,36 @@ react_async_control <- function(on_progress = NULL) {
       state$reason <- reason
       invisible(TRUE)
     },
+    abort = function(reason = "aborted") {
+      do_abort(reason)
+    },
+    on_abort = function(handler) {
+      if (!is.function(handler)) {
+        cli::cli_abort(
+          "{.arg handler} must be a function",
+          class = "dsprrr_react_async_control_error"
+        )
+      }
+      if (state$aborted) {
+        tryCatch(handler(state$reason %||% "aborted"), error = function(e) NULL)
+        return(invisible(function() invisible(NULL)))
+      }
+      if (state$settled) {
+        return(invisible(function() invisible(NULL)))
+      }
+      state$next_handler_id <- state$next_handler_id + 1L
+      id <- as.character(state$next_handler_id)
+      state$abort_handlers[[id]] <- handler
+      invisible(function() {
+        state$abort_handlers[[id]] <- NULL
+        invisible(NULL)
+      })
+    },
     is_cancelled = function() isTRUE(state$cancelled),
+    is_aborted = function() isTRUE(state$aborted),
     cancel_reason = function() state$reason,
+    tool_mode = function() tool_mode,
+    abort_mode = function() abort_mode,
     .claim = function() {
       if (state$claimed) {
         cli::cli_abort(
@@ -66,6 +172,14 @@ react_async_control <- function(on_progress = NULL) {
         )
       }
       state$claimed <- TRUE
+      invisible(NULL)
+    },
+    .set_hard_abort_trigger = function(fn) {
+      state$hard_abort_trigger <- fn
+      if (isTRUE(state$aborted) && is.function(fn)) {
+        state$hard_abort_trigger <- NULL
+        fn(state$reason %||% "aborted")
+      }
       invisible(NULL)
     },
     .emit = function(event) {
@@ -85,6 +199,8 @@ react_async_control <- function(on_progress = NULL) {
     },
     .settle = function() {
       state$settled <- TRUE
+      state$hard_abort_trigger <- NULL
+      state$abort_handlers <- list()
       invisible(NULL)
     }
   )
@@ -131,7 +247,8 @@ react_run_async <- function(
   llm = NULL,
   return_format = c("simple", "structured"),
   trace_fields,
-  control = NULL
+  control = NULL,
+  history = NULL
 ) {
   if (!inherits(module, "ReactModule")) {
     cli::cli_abort("{.arg module} must be a ReactModule")
@@ -145,6 +262,9 @@ react_run_async <- function(
       "{.arg control} must be made with {.fn react_async_control}",
       class = "dsprrr_react_async_control_error"
     )
+  }
+  if (!is.null(history)) {
+    history <- react_history_validate(history)
   }
   control$.claim()
   rlang::check_installed("promises", reason = "for asynchronous execution")
@@ -161,16 +281,21 @@ react_run_async <- function(
       adapter = active_adapter,
       return_format = return_format,
       trace_fields = trace_fields,
-      control = control
+      control = control,
+      history = history
     ))
   }
 
+  tool_mode <- control$tool_mode()
   request <- build_module_request(module, inputs)
   reserved_llm <- resolve_module_llm(module, .llm = llm)
   react_async_assert_chat(
     reserved_llm,
     require_structured = is.null(active_adapter)
   )
+  if (!is.null(history)) {
+    reserved_llm <- react_history_prepare(reserved_llm, history)
+  }
   reservation <- reserve_async_chat(
     reserved_llm,
     operation = "run_async (ReAct)"
@@ -420,8 +545,10 @@ react_run_async <- function(
     turns <- current_run_turns()
     metadata$history <- turns
     metadata$iterations <- max(1L, runtime$iterations)
+    metadata$tool_mode <- tool_mode
     metadata$tool_calls <- runtime$tool_calls
     metadata$observed_tool_results <- runtime$observed_tool_results
+    metadata$trajectory <- react_extract_trajectory(turns, runtime$tool_calls)
     result_calls <- Filter(
       function(call) identical(call$status, "result"),
       metadata$tool_calls
@@ -502,6 +629,9 @@ react_run_async <- function(
     react_async_check_cancelled(control, "completion", trace_fields)
     metadata <- with_context(function() build_metadata(Sys.time()))
     metadata$termination_reason <- termination
+    if (!is.null(history)) {
+      metadata$conversation_history <- react_history_finish(llm, history)
+    }
     completed_chat <- completed_batch_chat(
       request$payload,
       output,
@@ -803,11 +933,15 @@ react_run_async <- function(
   initial_result <- tryCatch(
     with_dsprrr_context(invocation_context, {
       react_async_check_cancelled(control, "provider request", trace_fields)
-      emit("run_start", list(module = "ReactModule"), "provider request")
+      emit(
+        "run_start",
+        list(module = "ReactModule", tool_mode = tool_mode),
+        "provider request"
+      )
       runtime$phase <- "tool_loop"
       args <- c(
         prompt_parts(request$payload),
-        list(tool_mode = "sequential")
+        list(tool_mode = tool_mode)
       )
       run_context <- chat_run_context(llm, "chat_async")
       if (!is.null(run_context)) {
@@ -949,39 +1083,94 @@ react_run_async <- function(
       rlang::cnd_signal(error)
     }
   )
-  result <- promises::then(
-    provider_flow,
-    onFulfilled = identity,
-    onRejected = function(error) {
-      with_context(function() {
-        record_failure(error, error_stage(error))
-        rlang::cnd_signal(error)
-      })
-    }
-  )
-  result <- promises::then(
-    result,
-    onFulfilled = function(value) {
-      cleanup_error <- tryCatch(cleanup(), error = identity)
-      if (inherits(cleanup_error, "condition")) {
-        record_failure(cleanup_error, "cleanup")
-        rlang::cnd_signal(cleanup_error)
+  settled <- new.env(parent = emptyenv())
+  settled$done <- FALSE
+
+  result <- promises::promise(function(resolve, reject) {
+    settle_resolve <- function(value) {
+      if (isTRUE(settled$done)) {
+        return(invisible(NULL))
       }
-      value
-    },
-    onRejected = function(error) {
-      cleanup_error <- tryCatch(cleanup(), error = identity)
-      if (inherits(cleanup_error, "condition")) {
-        tryCatch(
-          cli::cli_warn(
-            "ReAct async cleanup also failed: {conditionMessage(cleanup_error)}"
-          ),
-          error = function(error) NULL
-        )
-      }
-      rlang::cnd_signal(error)
+      settled$done <- TRUE
+      resolve(value)
     }
-  )
+    settle_reject <- function(error) {
+      if (isTRUE(settled$done)) {
+        return(invisible(NULL))
+      }
+      settled$done <- TRUE
+      reject(error)
+    }
+
+    control$.set_hard_abort_trigger(function(reason) {
+      if (isTRUE(settled$done)) {
+        return(invisible(NULL))
+      }
+      abort_stage <- runtime$phase %||% "provider"
+      tryCatch(
+        control$.emit(list(
+          type = "cancelled",
+          stage = abort_stage,
+          reason = reason,
+          hard = TRUE,
+          trace_context = trace_fields$trace_context,
+          program_artifact_id = trace_fields$program_artifact_id
+        )),
+        error = function(e) NULL
+      )
+      if (is.function(tryCatch(llm$cancel, error = function(e) NULL))) {
+        tryCatch(llm$cancel(reason), error = function(e) NULL)
+      }
+      abort_err <- rlang::error_cnd(
+        class = c("dsprrr_react_async_aborted", "dsprrr_react_async_cancelled"),
+        message = sprintf(
+          "Async ReAct execution aborted during %s: %s",
+          abort_stage,
+          reason
+        ),
+        cancellation_reason = reason,
+        stage = abort_stage,
+        hard = TRUE
+      )
+      tryCatch(record_failure(abort_err, "cancelled"), error = function(e) NULL)
+      tryCatch(cleanup(), error = function(e) NULL)
+      settle_reject(abort_err)
+    })
+
+    promises::then(
+      provider_flow,
+      onFulfilled = function(value) {
+        if (isTRUE(settled$done)) {
+          return(invisible(NULL))
+        }
+        cleanup_error <- tryCatch(cleanup(), error = identity)
+        if (inherits(cleanup_error, "condition")) {
+          record_failure(cleanup_error, "cleanup")
+          settle_reject(cleanup_error)
+          return(invisible(NULL))
+        }
+        settle_resolve(value)
+      },
+      onRejected = function(error) {
+        if (isTRUE(settled$done)) {
+          return(invisible(NULL))
+        }
+        with_context(function() {
+          record_failure(error, error_stage(error))
+        })
+        cleanup_error <- tryCatch(cleanup(), error = identity)
+        if (inherits(cleanup_error, "condition")) {
+          tryCatch(
+            cli::cli_warn(
+              "ReAct async cleanup also failed: {conditionMessage(cleanup_error)}"
+            ),
+            error = function(err) NULL
+          )
+        }
+        settle_reject(error)
+      }
+    )
+  })
   attr(result, "dsprrr_trace_context") <- trace_fields
   handed_to_promise <- TRUE
   result

@@ -1002,11 +1002,11 @@ Module <- R6::R6Class(
     #' @param .llm Optional ellmer chat object
     #' @param .return_format Either "simple" or "structured"
     #' @param .trace_context A named JSON-compatible correlation context
-    #' @param .history Explicit conversation history is not supported by async
-    #'   execution.
+    #' @param .history Optional portable [conversation_history()] for scalar
+    #'   root [react()] modules. Other modules reject explicit `.history`.
     #' @param .cache Per-call response cache setting. See [run_async()].
     #' @param .control Optional ReAct control from [react_async_control()] for
-    #'   progress reporting and cooperative cancellation.
+    #'   progress reporting, tool concurrency, and cancellation/abort.
     #' @return A promise that resolves to the result
     run_async = function(
       ...,
@@ -1017,13 +1017,16 @@ Module <- R6::R6Class(
       .control = NULL,
       .cache = NULL
     ) {
-      reject_explicit_history_entrypoint(.history, "module$run_async()")
+      if (!inherits(self, "ReactModule")) {
+        reject_explicit_history_entrypoint(.history, "module$run_async()")
+      }
       if (missing(.trace_context)) {
         return(dsprrr::run_async(
           self,
           ...,
           .llm = .llm,
           .return_format = .return_format,
+          .history = .history,
           .control = .control,
           .cache = .cache
         ))
@@ -1034,6 +1037,7 @@ Module <- R6::R6Class(
         .llm = .llm,
         .return_format = .return_format,
         .trace_context = .trace_context,
+        .history = .history,
         .control = .control,
         .cache = .cache
       )

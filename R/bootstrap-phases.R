@@ -901,10 +901,17 @@ bootstrap_module_execute <- function(plan) {
         } else {
           prediction
         }
+        trajectory <- result_metadata$trajectory %||%
+          if (length(trace_events) > 0L) {
+            trace_events[[length(trace_events)]]$trajectory %||% NULL
+          } else {
+            NULL
+          }
         list(
           metric_prediction = metric_prediction,
           program_trace = program_trace,
-          prediction = prediction
+          prediction = prediction,
+          trajectory = trajectory
         )
       },
       accept = function(
@@ -924,6 +931,11 @@ bootstrap_module_execute <- function(plan) {
           score = score,
           round = round
         )
+        if (
+          is.list(extracted$trajectory) && length(extracted$trajectory) > 0L
+        ) {
+          demo$trajectory <- extracted$trajectory
+        }
         demos <- append(demos, list(demo))
         lineage[[length(lineage) + 1L]] <- list(
           child = paste0("demo:", length(demos)),
@@ -1125,6 +1137,9 @@ bootstrap_pipeline_execute <- function(plan) {
             score = score,
             round = round
           )
+          if (is.list(rec$trajectory) && length(rec$trajectory) > 0L) {
+            demo$trajectory <- rec$trajectory
+          }
           demos[[key]] <- append(demos[[key]], list(demo))
           child_prefix <- if (isTRUE(plan$flat_pipeline)) {
             paste0("step:", key)

@@ -32,10 +32,12 @@ NULL
 #' @param .cache For prediction modules, `NULL` follows [configure_cache()],
 #'   `FALSE` skips caching and `TRUE` uses the cache when globally enabled.
 #'   ReAct and interpreter workflows bypass this response cache.
-#' @param .control An optional [react_async_control()] for cooperative
-#'   cancellation and progress reporting. Supported only for [react()] modules.
-#' @param .history Explicit conversation history is not supported by async
-#'   execution; use synchronous [run()] for scalar root ReAct or RLM continuation.
+#' @param .control An optional [react_async_control()] for progress reporting,
+#'   tool execution concurrency (`"sequential"` or `"concurrent"`), and
+#'   cooperative or hard cancellation. Supported only for [react()] modules.
+#' @param .history Optional portable [conversation_history()] for explicit
+#'   scalar root [react()] continuation. Other modules reject explicit
+#'   `.history` in async execution.
 #'
 #' @details
 #' Prediction modules share the response cache with [run()]. A hit replays
@@ -60,10 +62,12 @@ NULL
 #' settles. A concurrent call using that same Chat is rejected before provider
 #' work; use separate Chats for overlapping calls.
 #'
-#' ReAct modules use ellmer's sequential async tool loop and await their
-#' structured follow-up when configured. Their optional `.control` reports
-#' progress and supports cooperative cancellation between requests and tools;
-#' it does not interrupt a request or tool already in progress.
+#' ReAct modules use ellmer's async tool loop (`tool_mode = "sequential"` by
+#' default, or `"concurrent"` via [react_async_control()]) and await their
+#' structured follow-up when configured. They support explicit `.history`
+#' continuation (returning updated `metadata$conversation_history`), progress
+#' reporting, cooperative cancellation via `$cancel()`, and immediate hard
+#' abort via `$abort()` or `abort_mode = "hard"`.
 #'
 #' @return A promise that resolves to the module's output, matching
 #'   [run()]'s default result, or to a `dsprrr_result` when
@@ -99,10 +103,19 @@ run_async <- function(
   .control = NULL,
   .cache = NULL
 ) {
-  reject_explicit_history_entrypoint(.history, "run_async()")
   validate_cache_arg(.cache)
   if (!inherits(module, "Module")) {
+    reject_explicit_history_entrypoint(.history, "run_async()")
     cli::cli_abort("{.arg module} must be a dsprrr Module object")
+  }
+  if (!inherits(module, "ReactModule")) {
+    reject_explicit_history_entrypoint(.history, "run_async()")
+  } else if (!is.null(.history)) {
+    assert_explicit_react_history(
+      module,
+      .history,
+      entrypoint = "run_async()"
+    )
   }
   .return_format <- match.arg(.return_format)
   trace_context_supplied <- !missing(.trace_context)
@@ -151,7 +164,8 @@ run_async <- function(
       llm = .llm,
       return_format = .return_format,
       trace_fields = invocation_trace_fields,
-      control = .control
+      control = .control,
+      history = .history
     ))
   }
   if (inherits(module, "ParallelModule")) {
