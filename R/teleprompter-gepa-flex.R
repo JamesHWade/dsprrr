@@ -764,6 +764,38 @@ gepa_score_row_prediction <- function(
   )
 }
 
+gepa_enrich_promoted_records <- function(records, eval_result) {
+  if (
+    !is.list(records) ||
+      length(records) == 0L ||
+      !S7::S7_inherits(eval_result, EvalResult) ||
+      nrow(eval_result@examples) == 0L
+  ) {
+    return(records)
+  }
+  ex <- eval_result@examples
+  ex_row_ids <- if ("row_id" %in% names(ex)) {
+    as.integer(ex$row_id)
+  } else {
+    seq_len(nrow(ex))
+  }
+  has_pred <- "predicted" %in% names(ex)
+  has_trace <- "program_trace" %in% names(ex)
+  lapply(records, function(rec) {
+    idx <- as.integer(rec$row_index %||% NA_integer_)
+    pos <- match(idx, ex_row_ids)
+    if (!is.na(pos)) {
+      if (has_pred) {
+        rec["predicted"] <- list(ex$predicted[[pos]])
+      }
+      if (has_trace) {
+        rec["program_trace"] <- list(ex$program_trace[[pos]])
+      }
+    }
+    rec
+  })
+}
+
 gepa_score_predictions_with_metric <- function(
   dataset,
   metric,
@@ -1976,7 +2008,10 @@ compile_gepa_components <- function(
               minibatch_rejections <- minibatch_rejections + 1L
               screened_out <- TRUE
             } else {
-              promoted_mb_records <- mb_records
+              promoted_mb_records <- gepa_enrich_promoted_records(
+                mb_records,
+                mb_eval
+              )
             }
           }
         }

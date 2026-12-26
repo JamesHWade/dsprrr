@@ -1944,3 +1944,71 @@ test_that("GEPA proposes, executes, and selects executable Flex source", {
     list(answer = "HELLO")
   )
 })
+
+test_that("GEPA minibatch promotion preserves live predictions and traces for secondary metrics", {
+  sig <- signature("q -> answer", instructions = "Baseline.")
+  mod <- module(sig)
+  dataset <- tibble::tibble(
+    q = paste0("q", 1:4),
+    answer = paste0("a", 1:4)
+  )
+
+  seen_secondary_preds <- list()
+  seen_trace_counts <- integer()
+
+  primary_metric <- function(pred, row) {
+    as.numeric(identical(pred$answer, row$answer))
+  }
+  secondary_metric <- metric_with_trace(function(pred, row, trace) {
+    seen_secondary_preds <<- append(seen_secondary_preds, list(pred))
+    seen_trace_counts <<- c(
+      seen_trace_counts,
+      if (is.null(trace)) 0L else length(trace)
+    )
+    if (
+      is.list(pred) && identical(pred$answer, row$answer) && !is.null(trace)
+    ) {
+      1
+    } else {
+      0
+    }
+  })
+
+  chat <- new_test_chat(
+    chat_structured = function(prompt, ...) {
+      m <- regmatches(prompt, regexpr("q[0-9]+", prompt))
+      idx <- sub("^q", "", m)
+      list(answer = paste0("a", idx))
+    }
+  )
+  reflection_chat <- new_test_chat(
+    chat_structured = function(prompt, ...) {
+      list(instructions = "Improved concise instruction.")
+    }
+  )
+
+  optimized <- compile(
+    mod,
+    GEPA(
+      metrics = list(primary = primary_metric, secondary = secondary_metric),
+      population_size = 2L,
+      generations = 1L,
+      minibatch_size = 2L,
+      crossover_rate = 0,
+      mutation_rate = 1,
+      seed = 42L,
+      verbose = FALSE
+    ),
+    dataset,
+    .llm = chat,
+    .reflection_llm = reflection_chat
+  )
+
+  # Every secondary metric call (including promoted minibatch rows) must receive
+  # a real prediction list (never NA) and a live non-empty program trace.
+  expect_gt(length(seen_secondary_preds), 0L)
+  expect_true(all(vapply(seen_secondary_preds, is.list, logical(1))))
+  expect_true(all(seen_trace_counts > 0L))
+  meta <- gepa_test_metadata(optimized)
+  expect_equal(meta$best_scores[["secondary"]], 1)
+})
