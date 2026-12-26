@@ -90,7 +90,8 @@ test_that("BootstrapFinetune distills filtered teacher traces to JSONL and strip
   expect_identical(ext$n_traces_kept, 2L)
   expect_identical(ext$backend, "jsonl")
 
-  # Verify exported JSONL format (valid chat SFT lines, no demos in user msg)
+  # Verify exported JSONL format matches student's canonical request layout
+  # (default prompt_cache puts instructions in user message; no demos)
   jsonl_path <- ext$jobs$multitask$dataset_path
   expect_true(file.exists(jsonl_path))
   lines <- readLines(jsonl_path)
@@ -99,10 +100,10 @@ test_that("BootstrapFinetune distills filtered teacher traces to JSONL and strip
   for (rec in parsed) {
     expect_named(rec, "messages")
     roles <- vapply(rec$messages, `[[`, character(1), "role")
-    expect_identical(roles, c("system", "user", "assistant"))
-    expect_identical(rec$messages[[1L]]$content, "Answer concisely.")
-    expect_false(grepl("demo_q", rec$messages[[2L]]$content, fixed = TRUE))
-    expect_match(rec$messages[[3L]]$content, '"answer":"good"', fixed = TRUE)
+    expect_identical(roles, c("user", "assistant"))
+    expect_match(rec$messages[[1L]]$content, "Answer concisely.", fixed = TRUE)
+    expect_false(grepl("demo_q", rec$messages[[1L]]$content, fixed = TRUE))
+    expect_match(rec$messages[[2L]]$content, '"answer":"good"', fixed = TRUE)
   }
 
   # Artifact persistence works cleanly
@@ -398,4 +399,125 @@ test_that("BootstrapFinetune passes teacher trace events, charges failing metric
     class = "dsprrr_optimizer_ineligible_error"
   )
   expect_false(teacher_called)
+})
+
+test_that("BootstrapFinetune matches prompt_cache roles, aggregates pipeline tokens, and fails closed on teacher error", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  # 1. With prompt_cache enabled, system_prompt maps to system role matching inference
+  cached_mod <- module(
+    signature("question -> answer", instructions = "System role instructions."),
+    config = list(prompt_cache = prompt_cache_control())
+  )
+  rec_cached <- dsprrr:::finetune_format_chat_record(
+    cached_mod,
+    list(question = "hi"),
+    list(answer = "hello")
+  )
+  expect_identical(
+    vapply(rec_cached$messages, `[[`, character(1), "role"),
+    c("system", "user", "assistant")
+  )
+  expect_identical(
+    rec_cached$messages[[1L]]$content,
+    "System role instructions."
+  )
+  expect_false(grepl(
+    "System role instructions.",
+    rec_cached$messages[[2L]]$content,
+    fixed = TRUE
+  ))
+
+  # 2. PipelineModule teacher aggregates per-step input/output tokens against budget
+  step1 <- module(signature("question -> draft", instructions = "Draft"))
+  step2 <- module(signature("draft -> answer", instructions = "Finalize"))
+  pipe_prog <- pipeline(step1, step2)
+
+  pipe_calls <- 0L
+  make_token_chat <- function(turns = list()) {
+    ch <- new_test_chat(turns = turns)
+    override_test_chat_method(
+      ch,
+      "chat_structured",
+      function(prompt, type, ...) {
+        pipe_calls <<- pipe_calls + 1L
+        out <- if ("draft" %in% names(type@properties)) {
+          list(draft = "d")
+        } else {
+          list(answer = "ok")
+        }
+        ch$turns <- c(
+          ch$turns,
+          list(
+            ellmer::UserTurn(list(ellmer::ContentText(prompt))),
+            ellmer::AssistantTurn(
+              list(ellmer::ContentText("ok")),
+              tokens = c(10, 5, 0)
+            )
+          )
+        )
+        out
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_token_chat(turns = ch$turns)
+    })
+    ch
+  }
+
+  trainset <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("ok", "ok", "ok")
+  )
+  # Each pipeline row consumes 2 steps * 10 = 20 input tokens -> max_input_tokens = 20 stops after row 1
+  compiled_pipe <- compile(
+    pipe_prog,
+    BootstrapFinetune(
+      backend = finetune_jsonl_backend(dir = withr::local_tempdir())
+    ),
+    trainset,
+    .llm = make_token_chat(),
+    control = optimizer_control(max_input_tokens = 20L)
+  )
+  expect_identical(pipe_calls, 2L)
+  expect_identical(optimization_result(compiled_pipe)$budget$input_tokens, 20L)
+  expect_identical(optimization_result(compiled_pipe)$budget$output_tokens, 10L)
+  expect_identical(
+    optimization_result(compiled_pipe)$budget$stop_reason$code,
+    "max_input_tokens"
+  )
+
+  # 3. Teacher pipeline failing in step 2 after step 1 calls provider fails closed on max_provider_calls
+  fail_calls <- 0L
+  fail_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      fail_calls <<- fail_calls + 1L
+      if ("draft" %in% names(type@properties)) {
+        list(draft = "ok")
+      } else {
+        stop("step 2 exploded")
+      }
+    }
+  )
+  compiled_err <- suppressWarnings(compile(
+    pipe_prog,
+    BootstrapFinetune(
+      backend = finetune_jsonl_backend(dir = withr::local_tempdir())
+    ),
+    trainset,
+    .llm = fail_chat,
+    control = optimizer_control(max_provider_calls = 1L)
+  ))
+  # Must stop after row 1 rather than looping through all 3 rows
+  expect_identical(fail_calls, 2L)
+  expect_identical(
+    optimization_result(compiled_err)$budget$unknown_usage$provider_calls,
+    1L
+  )
+  expect_identical(
+    optimization_result(compiled_err)$budget$stop_reason$code,
+    "unknown_provider"
+  )
 })

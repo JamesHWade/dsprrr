@@ -137,8 +137,9 @@ finetune_format_chat_record <- function(
   if (isTRUE(strip_demos)) {
     clean_mod$demos <- list()
   }
-  instructions <- clean_mod$signature@instructions %||% ""
-  user_content <- build_prompt(clean_mod, inputs)
+  request <- build_module_request(clean_mod, inputs)
+  system_content <- request$system_prompt %||% ""
+  user_content <- request$user_message %||% request$full_prompt %||% ""
 
   assistant_content <- if (is.character(output) && length(output) == 1L) {
     output
@@ -151,10 +152,15 @@ finetune_format_chat_record <- function(
   }
 
   messages <- list()
-  if (nzchar(trimws(instructions))) {
+  if (
+    is.character(system_content) &&
+      length(system_content) == 1L &&
+      !is.na(system_content) &&
+      nzchar(trimws(system_content))
+  ) {
     messages[[length(messages) + 1L]] <- list(
       role = "system",
-      content = instructions
+      content = system_content
     )
   }
   messages[[length(messages) + 1L]] <- list(
@@ -297,12 +303,21 @@ compile_bootstrap_finetune <- function(
     )
 
     if (inherits(run_out, "condition")) {
+      record_optimizer_usage(
+        budget,
+        optimizer_unknown_provider_usage(),
+        stage = "bootstrap_finetune_trace",
+        unit_id = unit_id,
+        work_unit = "bootstrap_finetune_row",
+        max_started = 1L
+      )
       record_optimizer_outcome(
         budget,
         success = FALSE,
         stage = "bootstrap_finetune_trace",
         condition = run_out
       )
+      optimizer_budget_complete_unit(budget, unit_id)
       next
     }
 
