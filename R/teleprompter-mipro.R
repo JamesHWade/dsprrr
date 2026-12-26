@@ -457,6 +457,17 @@ compile_mipro <- function(
           )
         } else {
           NULL
+        },
+        prompt_config = if (mipro_use_llm_proposer(teleprompter)) {
+          mipro_prompt_chat_config_identity(
+            teleprompter@prompt_model %||%
+              .llm %||%
+              program$chat %||%
+              get_default_chat(create = FALSE),
+            init_temperature = teleprompter@init_temperature
+          )
+        } else {
+          NULL
         }
       ),
       control = control,
@@ -1081,6 +1092,68 @@ mipro_use_llm_proposer <- function(teleprompter) {
   !is.null(teleprompter@prompt_model)
 }
 
+mipro_prompt_chat_config_identity <- function(chat, init_temperature = NULL) {
+  if (is.null(chat)) {
+    return(NULL)
+  }
+  canonicalize <- function(x) {
+    if (is.list(x) && !is.null(names(x)) && length(x) > 1L) {
+      x <- x[order(names(x))]
+    }
+    x
+  }
+  sys_prompt <- tryCatch(
+    {
+      fn <- chat[["get_system_prompt"]]
+      if (is.function(fn)) fn() else NULL
+    },
+    error = function(e) NULL
+  )
+  state <- tryCatch(
+    ellmer_chat_private_state(chat, "reading prompt Chat configuration"),
+    error = function(e) NULL
+  )
+  model_params <- if (!is.null(state)) {
+    tryCatch(S7::prop(state$model, "params") %||% list(), error = function(e) {
+      list()
+    })
+  } else {
+    tryCatch(
+      {
+        fn <- chat[["get_params"]]
+        if (is.function(fn)) fn() %||% list() else list()
+      },
+      error = function(e) list()
+    )
+  }
+  extra_args <- if (!is.null(state)) {
+    tryCatch(
+      S7::prop(state$model, "extra_args") %||% list(),
+      error = function(e) list()
+    )
+  } else {
+    list()
+  }
+  if (!is.null(init_temperature)) {
+    model_params$temperature <- init_temperature
+  }
+  list(
+    system_prompt_sha256 = digest::digest(
+      sys_prompt,
+      algo = "sha256",
+      serialize = TRUE
+    ),
+    params_sha256 = digest::digest(
+      list(
+        params = canonicalize(model_params),
+        extra_args = canonicalize(extra_args)
+      ),
+      algo = "sha256",
+      serialize = TRUE
+    )
+  )
+}
+
 mipro_clone_prompt_chat <- function(chat, temperature = NULL) {
   cloned <- clone_ellmer_chat(chat, arg = "prompt_model", reset_turns = TRUE)
   if (!is.null(temperature)) {
@@ -1145,9 +1218,16 @@ mipro_prompt_chat_call <- function(
     return(list(status = "failed", value = NULL))
   }
   cleaned <- trimws(response)
-  cleaned <- gsub("^```(?:text|markdown)?\\s*\\n?", "", cleaned)
-  cleaned <- gsub("\\n?```$", "", cleaned)
-  cleaned <- trimws(cleaned)
+  if (grepl("^```", cleaned) && grepl("```$", cleaned)) {
+    cleaned <- sub(
+      "^```(?:[A-Za-z0-9_-]+)?[ \\t]*\\r?\\n?",
+      "",
+      cleaned,
+      perl = TRUE
+    )
+    cleaned <- sub("\\r?\\n?```$", "", cleaned, perl = TRUE)
+    cleaned <- trimws(cleaned)
+  }
   if (nzchar(cleaned)) {
     list(status = "ok", value = cleaned)
   } else {
@@ -1602,10 +1682,19 @@ generate_mipro_component_instruction_candidates <- function(
     } else {
       as.integer(teleprompter@seed + index - 1L)
     }
+    predictor_demos <- predictors[[path]]$demos %||% list()
+    predictor_demo_candidates <- if (
+      is.list(predictor_demos) && length(predictor_demos) > 0L
+    ) {
+      list(list(demos = predictor_demos))
+    } else {
+      list()
+    }
     res <- generate_mipro_instruction_candidates_for_signature(
       signature = predictors[[path]]$signature,
       summary_signature = program$signature,
       trainset = trainset,
+      demo_candidates = predictor_demo_candidates,
       max_candidates = max_candidates,
       seed = seed,
       prompt_chat = prompt_chat,

@@ -1258,3 +1258,220 @@ test_that("MIPROv2 checkpoints and resumes unfinished LLM instruction proposals 
     full_meta$instruction_candidates
   )
 })
+
+test_that("MIPROv2 strips Markdown fences from LLM proposer responses", {
+  make_fenced_chat <- function() {
+    ch <- new_test_chat(
+      chat = function(prompt, ...) {
+        if (grepl("Summarize the following task dataset", prompt)) {
+          "```markdown\nClean dataset summary.\n```"
+        } else {
+          "```text\nAnswer with the exact digit.\n```"
+        }
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_fenced_chat()
+    })
+    ch
+  }
+  prompt_chat <- make_fenced_chat()
+
+  res <- dsprrr:::mipro_prompt_chat_call(
+    prompt_chat,
+    "Summarize the following task dataset"
+  )
+  expect_identical(res$status, "ok")
+  expect_identical(res$value, "Clean dataset summary.")
+
+  res_prop <- dsprrr:::mipro_prompt_chat_call(
+    prompt_chat,
+    "Propose instruction"
+  )
+  expect_identical(res_prop$status, "ok")
+  expect_identical(res_prop$value, "Answer with the exact digit.")
+})
+
+test_that("MIPROv2 component instruction proposals include predictor-local demonstrations", {
+  step1 <- module(
+    signature("raw -> normalized", instructions = "Normalize raw text."),
+    demos = list(list(
+      inputs = list(raw = "  Foo  "),
+      output = list(normalized = "foo")
+    ))
+  )
+  step2 <- module(
+    signature("normalized -> tag", instructions = "Tag normalized text."),
+    demos = list(list(
+      inputs = list(normalized = "foo"),
+      output = list(tag = "alpha-tag")
+    ))
+  )
+  pipe <- pipeline(step1, step2)
+  trainset <- tibble::tibble(raw = c("A", "B"), tag = c("t1", "t2"))
+
+  seen_prompts <- character()
+  make_prompt_chat <- function() {
+    ch <- new_test_chat(
+      chat = function(prompt, ...) {
+        seen_prompts <<- c(seen_prompts, prompt)
+        if (grepl("Summarize the following task dataset", prompt)) {
+          "Two-stage text normalization and tagging."
+        } else {
+          paste("Improved instruction", length(seen_prompts))
+        }
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_prompt_chat()
+    })
+    ch
+  }
+
+  tp <- MIPROv2(
+    metric = metric_exact_match(field = "tag"),
+    auto = NULL,
+    num_candidates = 2L,
+    prompt_model = make_prompt_chat(),
+    propose_instructions = TRUE,
+    seed = 11L
+  )
+
+  dsprrr:::generate_mipro_component_instruction_candidates(
+    program = pipe,
+    trainset = trainset,
+    teleprompter = tp,
+    max_candidates = 2L
+  )
+
+  proposal_prompts <- seen_prompts[grepl(
+    "Sample demonstrations:",
+    seen_prompts
+  )]
+  expect_true(any(grepl("Foo", proposal_prompts, fixed = TRUE)))
+  expect_true(any(grepl("alpha-tag", proposal_prompts, fixed = TRUE)))
+})
+
+test_that("MIPROv2 checkpoint identity detects prompt Chat system_prompt and parameter changes", {
+  sig <- signature("x -> y", instructions = "Echo x.")
+  trainset <- tibble::tibble(x = c("a", "b"), y = c("a", "b"))
+  metric <- function(pred, row) {
+    as.numeric(identical(pred$y, row$y))
+  }
+
+  make_task_chat <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(prompt, ...) list(y = "a")
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_task_chat()
+    })
+    ch
+  }
+
+  make_prompt_chat <- function(sys_prompt, temp = 0.7) {
+    ch <- new_test_chat(
+      system_prompt = sys_prompt,
+      chat = function(prompt, ...) {
+        if (grepl("Summarize the following task dataset", prompt)) {
+          paste("Summary under", sys_prompt)
+        } else {
+          paste("Instruction under", sys_prompt)
+        }
+      }
+    )
+    dsprrr:::ellmer_chat_set_runtime_params(ch, list(temperature = temp))
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_prompt_chat(sys_prompt = sys_prompt, temp = temp)
+    })
+    ch
+  }
+
+  ckpt_dir <- local_private_storage_dir()
+  ckpt_path <- file.path(ckpt_dir, "mipro_prompt_cfg.rds")
+
+  task_chat <- make_task_chat()
+  p1 <- make_prompt_chat("System A", temp = 0.2)
+  p2 <- make_prompt_chat("System B", temp = 0.2)
+  p3 <- make_prompt_chat("System A", temp = 0.9)
+
+  tp1 <- MIPROv2(
+    metric = metric,
+    auto = NULL,
+    num_candidates = 2L,
+    max_bootstrapped_demos = 0L,
+    max_labeled_demos = 1L,
+    prompt_model = p1,
+    propose_instructions = TRUE,
+    init_temperature = NULL,
+    seed = 5L
+  )
+
+  compile(
+    module(sig),
+    tp1,
+    trainset,
+    .llm = task_chat,
+    control = optimizer_control(
+      max_provider_calls = 2L,
+      checkpoint_path = ckpt_path,
+      checkpoint_registry = list(task_chat = task_chat, prompt_chat = p1)
+    )
+  )
+
+  # Same provider/model/registry ID, different prompt Chat system_prompt -> reject mismatch
+  tp2 <- MIPROv2(
+    metric = metric,
+    auto = NULL,
+    num_candidates = 2L,
+    max_bootstrapped_demos = 0L,
+    max_labeled_demos = 1L,
+    prompt_model = p2,
+    propose_instructions = TRUE,
+    init_temperature = NULL,
+    seed = 5L
+  )
+
+  expect_error(
+    compile(
+      module(sig),
+      tp2,
+      trainset,
+      .llm = task_chat,
+      control = optimizer_control(
+        checkpoint_path = ckpt_path,
+        checkpoint_registry = list(task_chat = task_chat, prompt_chat = p2),
+        resume = TRUE
+      )
+    ),
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+
+  # Same system_prompt, different temperature with init_temperature = NULL -> reject mismatch
+  tp3 <- MIPROv2(
+    metric = metric,
+    auto = NULL,
+    num_candidates = 2L,
+    max_bootstrapped_demos = 0L,
+    max_labeled_demos = 1L,
+    prompt_model = p3,
+    propose_instructions = TRUE,
+    init_temperature = NULL,
+    seed = 5L
+  )
+
+  expect_error(
+    compile(
+      module(sig),
+      tp3,
+      trainset,
+      .llm = task_chat,
+      control = optimizer_control(
+        checkpoint_path = ckpt_path,
+        checkpoint_registry = list(task_chat = task_chat, prompt_chat = p3),
+        resume = TRUE
+      )
+    ),
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+})
