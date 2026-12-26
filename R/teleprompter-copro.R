@@ -966,11 +966,17 @@ copro_apply_instructions <- function(
   is_single_root
 ) {
   out <- copy_module(program)
+  changed <- FALSE
   for (path in names(instructions_by_path)) {
     target <- graph_target_module(out, path)
-    graph_set_module_instructions(target, instructions_by_path[[path]])
+    if (
+      !identical(target$signature@instructions, instructions_by_path[[path]])
+    ) {
+      graph_set_module_instructions(target, instructions_by_path[[path]])
+      changed <- TRUE
+    }
   }
-  if (!is_single_root) {
+  if (!is_single_root && changed) {
     module_graph_refresh_all(out)
   }
   out
@@ -1305,7 +1311,7 @@ compile_copro_checkpointed <- function(
       target_paths,
       function(path) {
         instr <- targets[[path]]$signature@instructions
-        if (!nzchar(instr)) {
+        if (isTRUE(is_single_root) && !nzchar(instr)) {
           "Complete the task based on the given inputs."
         } else {
           instr
@@ -1601,8 +1607,13 @@ compile_copro_checkpointed <- function(
         } else {
           paste0("copro_generation:", iteration, ":", path)
         }
+        prompt_current_instructions <- if (nzchar(current_path_instructions)) {
+          current_path_instructions
+        } else {
+          "Complete the task based on the given inputs."
+        }
         gen_prompt <- copro_build_generation_prompt(
-          current_instructions = current_path_instructions,
+          current_instructions = prompt_current_instructions,
           failed_examples = state$failed_examples,
           input_names = input_names,
           output_col = output_col,

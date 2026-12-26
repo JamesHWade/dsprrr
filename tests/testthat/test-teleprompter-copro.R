@@ -1101,3 +1101,79 @@ test_that("checkpointed COPRO returns best completed improvement when budget sto
   expect_identical(resumed$signature@instructions, "Better candidate")
   expect_equal(optimization_result(resumed)$best_score, 1)
 })
+
+test_that("checkpointed COPRO preserves empty instructions on untouched composite components", {
+  step1 <- module(signature("x -> mid", instructions = "Extract key."))
+  step2_sig <- signature("mid -> answer")
+  step2 <- module(Signature(
+    inputs = step2_sig@inputs,
+    output_type = step2_sig@output_type,
+    instructions = ""
+  ))
+  pipe <- pipeline(step1, step2)
+  dataset <- tibble::tibble(x = c("a", "b"), answer = c("ok", "ok"))
+
+  seen_step2_prompts <- character()
+  make_task <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(prompt, type, ...) {
+        if ("mid" %in% names(type@properties)) {
+          list(mid = "m")
+        } else {
+          seen_step2_prompts <<- c(seen_step2_prompts, prompt)
+          list(answer = "ok")
+        }
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) make_task())
+    ch
+  }
+  make_prompt <- function() {
+    ch <- new_test_chat(
+      chat = function(...) "Proposed instruction"
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) make_prompt())
+    ch
+  }
+
+  task_chat <- make_task()
+  prompt_chat <- make_prompt()
+  metric <- metric_exact_match(field = "answer")
+  registry <- list(task = task_chat, prompt = prompt_chat, metric = metric)
+
+  ckpt_dir <- local_private_storage_dir()
+  ckpt_path <- file.path(ckpt_dir, "copro_composite_empty.rds")
+
+  tp <- COPRO(
+    metric = metric,
+    prompt_model = prompt_chat,
+    breadth = 1L,
+    depth = 1L,
+    seed = 7L,
+    init_temperature = NULL
+  )
+
+  # Baseline already scores 1.0, so no candidate improves over baseline.
+  compiled <- compile(
+    pipe,
+    tp,
+    dataset,
+    .llm = task_chat,
+    control = optimizer_control(
+      checkpoint_path = ckpt_path,
+      checkpoint_registry = registry
+    )
+  )
+
+  expect_identical(
+    compiled$steps[[1L]]@module$signature@instructions,
+    "Extract key."
+  )
+  expect_identical(compiled$steps[[2L]]@module$signature@instructions, "")
+  # Candidate evaluation for step 1 must NOT inject fallback text into step 2
+  expect_false(any(grepl(
+    "Complete the task based on the given inputs.",
+    seen_step2_prompts,
+    fixed = TRUE
+  )))
+})
