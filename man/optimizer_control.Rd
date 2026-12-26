@@ -103,9 +103,9 @@ Chats, Chats with tools, and Chats with existing turns. GEPA stores each
 completed proposal and evaluation row. A provider request that finishes
 after the previous checkpoint was written but before its result is committed
 can be retried after a crash; GEPA does not guarantee exactly-once provider
-effects. \code{\link[=COPRO]{COPRO()}} supports fine-grained deterministic checkpoint resume.
-\code{\link[=SIMBA]{SIMBA()}} respects budgets and returns the best partial
-program, but reject \code{resume = TRUE}.
+effects. \code{\link[=COPRO]{COPRO()}} and \code{\link[=SIMBA]{SIMBA()}} support fine-grained deterministic
+checkpoint resume. \code{\link[=BootstrapFewShotWithRandomSearch]{BootstrapFewShotWithRandomSearch()}} respects budgets and
+returns the best partial program, but rejects \code{resume = TRUE}.
 }
 \examples{
 optimizer_control()

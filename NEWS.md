@@ -1,5 +1,9 @@
 # dsprrr (development version)
 
+* Added fine-grained deterministic checkpoint resume to `SIMBA()`, persisting
+  baseline rows, step/minibatch/variability candidate cursors, partial row
+  evaluations, hard examples, generated rules and demos, patience state, best
+  program, lineage, and RNG state (#207).
 * Added fine-grained deterministic checkpoint resume to `COPRO()`, persisting
   failure-scan rows, baseline evaluation, depth/breadth generation cursors,
   deduplicated candidates, partial candidate evaluation rows, instruction

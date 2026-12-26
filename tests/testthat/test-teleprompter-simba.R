@@ -536,3 +536,225 @@ test_that("SIMBA preserves and reports a complete baseline over a biased partial
   trials_path <- file.path(log_dir, "trials.jsonl")
   expect_length(dsprrr:::read_trials_jsonl(trials_path), 0L)
 })
+
+test_that("SIMBA checkpoint resumes across baseline, variability, rule, and candidate rows with exact parity", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  make_chats <- function() {
+    task_calls <- new.env(parent = emptyenv())
+    task_calls$n <- 0L
+    rule_calls <- new.env(parent = emptyenv())
+    rule_calls$n <- 0L
+
+    task_chat <- new_test_chat(
+      chat_structured = function(prompt, type, ...) {
+        task_calls$n <- task_calls$n + 1L
+        if (grepl("Always reply yes", prompt, fixed = TRUE)) {
+          list(answer = "yes")
+        } else {
+          list(answer = "no")
+        }
+      }
+    )
+    prompt_chat <- new_test_chat(
+      chat = function(prompt, ...) {
+        rule_calls$n <- rule_calls$n + 1L
+        "Always reply yes"
+      }
+    )
+    list(
+      task_chat = task_chat,
+      prompt_chat = prompt_chat,
+      task_calls = task_calls,
+      rule_calls = rule_calls
+    )
+  }
+
+  dataset <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("yes", "yes", "yes")
+  )
+  program <- module(signature("question -> answer", instructions = "Baseline"))
+
+  # Uninterrupted checkpointed run
+  full_path <- withr::local_tempfile(fileext = ".rds")
+  unlink(full_path)
+  full_chats <- make_chats()
+  full_registry <- list(
+    task_chat = full_chats$task_chat,
+    prompt_chat = full_chats$prompt_chat
+  )
+  tp_full <- SIMBA(
+    metric = metric_exact_match(field = "answer"),
+    bsize = 2L,
+    num_candidates = 2L,
+    max_steps = 1L,
+    max_demos = 1L,
+    prompt_model = full_chats$prompt_chat,
+    seed = 17L
+  )
+  full_compiled <- compile(
+    program,
+    tp_full,
+    dataset,
+    .llm = full_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = full_path,
+      checkpoint_registry = full_registry
+    )
+  )
+  full_res <- optimization_result(full_compiled)
+  expect_identical(full_res$status, "completed")
+  expect_equal(full_res$best_score, 1)
+  expect_true(grepl(
+    "Always reply yes",
+    full_compiled$signature@instructions,
+    fixed = TRUE
+  ))
+  expect_length(full_compiled$demos, 1L)
+
+  # Multi-stage interrupted & resumed run
+  res_path <- withr::local_tempfile(fileext = ".rds")
+  unlink(res_path)
+  res_chats <- make_chats()
+  res_registry <- list(
+    task_chat = res_chats$task_chat,
+    prompt_chat = res_chats$prompt_chat
+  )
+  tp_res <- SIMBA(
+    metric = metric_exact_match(field = "answer"),
+    bsize = 2L,
+    num_candidates = 2L,
+    max_steps = 1L,
+    max_demos = 1L,
+    prompt_model = res_chats$prompt_chat,
+    seed = 17L
+  )
+
+  # Stage 1: stop mid-baseline (1 of 3 rows)
+  p1 <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      max_metric_calls = 1L
+    )
+  )
+  expect_identical(optimization_result(p1)$status, "partial")
+  expect_identical(res_chats$task_calls$n, 1L)
+  expect_identical(res_chats$rule_calls$n, 0L)
+
+  # Stage 2: resume through baseline (3) + variability candidate 1 (2) + 1 row of candidate 2 (6 total)
+  p2 <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE,
+      max_metric_calls = 6L
+    )
+  )
+  expect_identical(optimization_result(p2)$status, "partial")
+  expect_identical(res_chats$task_calls$n, 6L)
+  expect_identical(res_chats$rule_calls$n, 0L)
+
+  # Stage 3: resume through variability (7) + rule generation (1) + 1 row of candidate eval (8 metric calls)
+  p3 <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE,
+      max_metric_calls = 8L
+    )
+  )
+  expect_identical(optimization_result(p3)$status, "partial")
+  expect_identical(res_chats$rule_calls$n, 1L)
+  expect_identical(res_chats$task_calls$n, 8L)
+
+  # Stage 4: raise limits and finish
+  resumed <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE,
+      max_metric_calls = 100L
+    )
+  )
+  resumed_res <- optimization_result(resumed)
+  expect_identical(resumed_res$status, "completed")
+  expect_identical(
+    resumed$signature@instructions,
+    full_compiled$signature@instructions
+  )
+  expect_identical(resumed$demos, full_compiled$demos)
+  expect_identical(resumed_res$best_score, full_res$best_score)
+  expect_identical(resumed_res$trials, full_res$trials)
+  expect_identical(res_chats$task_calls$n, full_chats$task_calls$n)
+  expect_identical(res_chats$rule_calls$n, full_chats$rule_calls$n)
+  expect_identical(
+    resumed_res$budget$metric_calls,
+    full_res$budget$metric_calls
+  )
+
+  # Completed checkpoint returns immediately without repeating calls
+  before_task <- res_chats$task_calls$n
+  before_rule <- res_chats$rule_calls$n
+  cached <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE
+    )
+  )
+  expect_identical(res_chats$task_calls$n, before_task)
+  expect_identical(res_chats$rule_calls$n, before_rule)
+  expect_identical(
+    cached$signature@instructions,
+    full_compiled$signature@instructions
+  )
+
+  # Fingerprint mismatch rejected cleanly
+  tp_bad <- SIMBA(
+    metric = metric_exact_match(field = "answer"),
+    bsize = 3L,
+    num_candidates = 2L,
+    max_steps = 1L,
+    max_demos = 1L,
+    prompt_model = res_chats$prompt_chat,
+    seed = 17L
+  )
+  expect_error(
+    compile(
+      program,
+      tp_bad,
+      dataset,
+      .llm = res_chats$task_chat,
+      control = optimizer_control(
+        checkpoint_path = res_path,
+        checkpoint_registry = res_registry,
+        resume = TRUE
+      )
+    ),
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+})
