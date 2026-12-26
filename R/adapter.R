@@ -1752,6 +1752,17 @@ react_forward_text_tools <- function(
     add_to_global_history(trace_entry, source = "ReactModule")
   }
 
+  collector <- dsprrr_context_get("bootstrap_trace_collector")
+  if (is.environment(collector)) {
+    graph_record_predictor_trace(
+      collector,
+      module,
+      inputs,
+      final_res$output,
+      trajectory = react_normalize_trajectory(trajectory)
+    )
+  }
+
   tibble::tibble(
     output = list(final_res$output),
     chat = list(llm),

@@ -1655,3 +1655,84 @@ test_that("ReAct trajectory-level optimization preserves tool traces in Bootstra
   expect_match(formatted, "Trajectory: multiply(", fixed = TRUE)
   expect_match(formatted, "-> 42", fixed = TRUE)
 })
+
+test_that("text-adapter ReAct trajectories are normalized in BootstrapFewShot and GEPA", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  calc_tool <- ellmer::tool(
+    function(a, b) as.character(a * b),
+    name = "multiply",
+    description = "Multiply two integers",
+    arguments = list(a = ellmer::type_integer(), b = ellmer::type_integer())
+  )
+  mod <- react(
+    signature(
+      "question -> answer",
+      instructions = "Use multiply tool to solve."
+    ),
+    tools = list(calc_tool),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+
+  turn_idx <- 0L
+  make_text_chat <- function() {
+    ch <- new_test_chat()
+    override_test_chat_method(ch, "chat", function(prompt, ...) {
+      turn_idx <<- turn_idx + 1L
+      if (turn_idx == 1L) {
+        'Thought: Compute 6 * 7.\nAction: multiply\nAction Input: {"a": 6, "b": 7}'
+      } else if (turn_idx == 2L) {
+        "Thought: Got 42.\nAction: finish\nAction Input: {}"
+      } else {
+        "[[ ## answer ## ]]\n42\n[[ ## completed ## ]]"
+      }
+    })
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_text_chat()
+    })
+    ch
+  }
+
+  trainset <- data.frame(question = "What is 6 * 7?", answer = "42")
+  compiled <- compile(
+    mod,
+    BootstrapFewShot(
+      metric = metric_exact_match(field = "answer"),
+      max_bootstrapped_demos = 1L,
+      max_labeled_demos = 0L
+    ),
+    trainset,
+    .llm = make_text_chat()
+  )
+
+  expect_length(compiled$demos, 1L)
+  traj <- compiled$demos[[1L]]$trajectory
+  expect_identical(traj[[1L]]$tool_name, "multiply")
+  expect_identical(traj[[1L]]$arguments, '{"a": 6, "b": 7}')
+  expect_identical(traj[[1L]]$observation, "42")
+
+  rendered <- dsprrr:::build_prompt(compiled, list(question = "What is 8 * 9?"))
+  expect_match(rendered, 'Action: multiply({"a": 6, "b": 7})', fixed = TRUE)
+  expect_match(rendered, "Observation: 42", fixed = TRUE)
+
+  # Raw text-adapter trajectory (action / action_input) renders properly in GEPA too
+  raw_text_traj <- list(
+    list(
+      iteration = 1L,
+      thought = "Compute 6 * 7.",
+      action = "multiply",
+      action_input = '{"a": 6, "b": 7}',
+      observation = "42"
+    ),
+    list(
+      iteration = 2L,
+      thought = "Done.",
+      action = "finish",
+      observation = NULL
+    )
+  )
+  inline <- dsprrr:::react_format_trajectory_inline(raw_text_traj)
+  expect_identical(inline, 'multiply({"a": 6, "b": 7}) -> 42')
+})

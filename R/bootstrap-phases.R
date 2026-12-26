@@ -934,7 +934,7 @@ bootstrap_module_execute <- function(plan) {
         if (
           is.list(extracted$trajectory) && length(extracted$trajectory) > 0L
         ) {
-          demo$trajectory <- extracted$trajectory
+          demo$trajectory <- react_normalize_trajectory(extracted$trajectory)
         }
         demos <- append(demos, list(demo))
         lineage[[length(lineage) + 1L]] <- list(
@@ -1138,7 +1138,7 @@ bootstrap_pipeline_execute <- function(plan) {
             round = round
           )
           if (is.list(rec$trajectory) && length(rec$trajectory) > 0L) {
-            demo$trajectory <- rec$trajectory
+            demo$trajectory <- react_normalize_trajectory(rec$trajectory)
           }
           demos[[key]] <- append(demos[[key]], list(demo))
           child_prefix <- if (isTRUE(plan$flat_pipeline)) {

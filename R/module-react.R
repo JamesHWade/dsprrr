@@ -1052,40 +1052,101 @@ react_trajectory_plain_text <- function(value, max_chars = 400L) {
   }
 }
 
-react_format_trajectory_lines <- function(trajectory) {
+react_normalize_trajectory_step <- function(step, index = 1L) {
+  if (!is.list(step)) {
+    return(NULL)
+  }
+  step_num <- as.integer(step$step %||% step$iteration %||% index)
+  thought <- if (
+    is.character(step$thought) &&
+      length(step$thought) == 1L &&
+      !is.na(step$thought)
+  ) {
+    step$thought
+  } else {
+    ""
+  }
+  tool_raw <- step$tool_name %||% step$action %||% ""
+  tool_name <- if (
+    is.character(tool_raw) && length(tool_raw) >= 1L && !is.na(tool_raw[[1L]])
+  ) {
+    tool_raw[[1L]]
+  } else {
+    ""
+  }
+  raw_args <- if (!is.null(step$arguments)) {
+    step$arguments
+  } else {
+    step$action_input
+  }
+  arguments <- if (is.null(raw_args)) {
+    "{}"
+  } else if (is.list(raw_args)) {
+    tryCatch(
+      as.character(jsonlite::toJSON(
+        raw_args,
+        auto_unbox = TRUE,
+        null = "null"
+      )),
+      error = function(e) "{}"
+    )
+  } else {
+    val <- as.character(raw_args)[[1L]]
+    if (is.na(val) || !nzchar(trimws(val))) "{}" else val
+  }
+  observation <- if (is.null(step$observation)) {
+    ""
+  } else {
+    react_trajectory_plain_text(step$observation)
+  }
+  list(
+    step = step_num,
+    thought = thought,
+    tool_name = tool_name,
+    arguments = arguments,
+    observation = observation
+  )
+}
+
+react_normalize_trajectory <- function(trajectory) {
   if (!is.list(trajectory) || length(trajectory) == 0L) {
+    return(list())
+  }
+  steps <- list()
+  for (i in seq_along(trajectory)) {
+    norm <- react_normalize_trajectory_step(trajectory[[i]], index = i)
+    if (!is.null(norm)) {
+      steps[[length(steps) + 1L]] <- norm
+    }
+  }
+  steps
+}
+
+react_format_trajectory_lines <- function(trajectory) {
+  steps <- react_normalize_trajectory(trajectory)
+  if (length(steps) == 0L) {
     return(character())
   }
   lines <- "Trajectory:"
-  for (i in seq_along(trajectory)) {
-    step <- trajectory[[i]]
-    if (!is.list(step)) {
-      next
-    }
+  for (i in seq_along(steps)) {
+    step <- steps[[i]]
     lines <- c(lines, paste0("  Step ", step$step %||% i, ":"))
-    if (
-      is.character(step$thought) &&
-        length(step$thought) == 1L &&
-        nzchar(step$thought)
-    ) {
+    if (nzchar(step$thought)) {
       lines <- c(lines, paste0("    Thought: ", step$thought))
     }
-    tool_name <- step$tool_name %||% ""
-    args <- step$arguments %||% "{}"
-    if (is.list(args)) {
-      args <- tryCatch(
-        as.character(jsonlite::toJSON(args, auto_unbox = TRUE, null = "null")),
-        error = function(e) "{}"
-      )
+    if (nzchar(step$tool_name)) {
+      action_str <- if (
+        identical(tolower(step$tool_name), "finish") &&
+          identical(step$arguments, "{}") &&
+          !nzchar(step$observation)
+      ) {
+        "finish"
+      } else {
+        paste0(step$tool_name, "(", step$arguments, ")")
+      }
+      lines <- c(lines, paste0("    Action: ", action_str))
     }
-    if (nzchar(tool_name)) {
-      lines <- c(lines, paste0("    Action: ", tool_name, "(", args, ")"))
-    }
-    if (
-      is.character(step$observation) &&
-        length(step$observation) == 1L &&
-        nzchar(step$observation)
-    ) {
+    if (nzchar(step$observation)) {
       lines <- c(lines, paste0("    Observation: ", step$observation))
     }
   }
@@ -1093,18 +1154,22 @@ react_format_trajectory_lines <- function(trajectory) {
 }
 
 react_format_trajectory_inline <- function(trajectory) {
-  if (!is.list(trajectory) || length(trajectory) == 0L) {
+  steps <- react_normalize_trajectory(trajectory)
+  if (length(steps) == 0L) {
     return("")
   }
   parts <- vapply(
-    trajectory,
+    steps,
     function(step) {
-      if (!is.list(step)) {
-        return("")
-      }
       tool <- step$tool_name %||% ""
       args <- step$arguments %||% "{}"
       obs <- step$observation %||% ""
+      if (!nzchar(tool)) {
+        return("")
+      }
+      if (identical(tolower(tool), "finish") && !nzchar(obs)) {
+        return("")
+      }
       paste0(tool, "(", args, ") -> ", obs)
     },
     character(1)
