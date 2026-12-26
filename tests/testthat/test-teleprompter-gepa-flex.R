@@ -2054,3 +2054,82 @@ test_that("gepa_merge_subsample_records is tied to candidate_id and cleared on m
   ))
   expect_null(attr(mutated, "gepa_merge_subsample_records", exact = TRUE))
 })
+
+test_that("GEPA retains a fully evaluated merge when the merge gate exhausts metric budget", {
+  p1 <- module(signature("x -> mid", instructions = "base1"))
+  p2 <- module(signature("mid -> y", instructions = "base2"))
+  pipe <- pipeline(p1, p2)
+
+  dataset <- tibble::tibble(x = c("a", "b"), y = c("a", "b"))
+
+  # Score depends on both components:
+  # base1 + base2 -> 0.0
+  # good1 + base2 -> 0.5
+  # base1 + good2 -> 0.5
+  # good1 + good2 (merged!) -> 1.0
+  score_for <- function(i1, i2) {
+    as.numeric(grepl("good1", i1, fixed = TRUE)) *
+      0.5 +
+      as.numeric(grepl("good2", i2, fixed = TRUE)) * 0.5
+  }
+
+  chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      is_step1 <- "mid" %in% names(type@properties)
+      if (is_step1) {
+        tag <- if (grepl("good1", prompt, fixed = TRUE)) "good1" else "base1"
+        list(mid = tag)
+      } else {
+        tag1 <- if (grepl("good1", prompt, fixed = TRUE)) "good1" else "base1"
+        tag2 <- if (grepl("good2", prompt, fixed = TRUE)) "good2" else "base2"
+        list(y = paste(tag1, tag2))
+      }
+    }
+  )
+
+  metric <- function(pred, row) {
+    score_for(pred$y, pred$y)
+  }
+
+  mut_n <- 0L
+  make_refl <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(prompt, ...) {
+        mut_n <<- mut_n + 1L
+        if (grepl("base1", prompt, fixed = TRUE)) {
+          list(instructions = "good1", rationale = "fix step 1")
+        } else {
+          list(instructions = "good2", rationale = "fix step 2")
+        }
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) make_refl())
+    ch
+  }
+
+  # Initial population = 3 candidates (seed + 2 mutations = 6 metric calls on 2 rows).
+  # Budget = 8 metric calls -> 6 for gen 1 + 2 for the accepted merge gate on all 2 rows!
+  optimized <- compile(
+    pipe,
+    GEPA(
+      metric = metric,
+      population_size = 3L,
+      generations = 2L,
+      crossover_rate = 1,
+      mutation_rate = 0,
+      use_merge = TRUE,
+      max_merge_invocations = 5L,
+      seed = 1L,
+      verbose = FALSE
+    ),
+    dataset,
+    .llm = chat,
+    .reflection_llm = make_refl(),
+    control = optimizer_control(max_metric_calls = 8L)
+  )
+
+  meta <- gepa_test_metadata(optimized)
+  expect_equal(meta$best_scores[[1L]], 1)
+  expect_identical(optimized$steps[[1L]]@module$signature@instructions, "good1")
+  expect_identical(optimized$steps[[2L]]@module$signature@instructions, "good2")
+})

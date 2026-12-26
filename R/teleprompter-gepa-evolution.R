@@ -717,7 +717,11 @@ gepa_gate_merged_candidate <- function(
     if (isTRUE(accepted) && !is.null(cached_entry$records)) {
       attr(merged, "gepa_merge_subsample_records") <- list(
         candidate_id = cand_id,
-        records = cached_entry$records
+        records = cached_entry$records,
+        full_validation_complete = isTRUE(
+          cached_entry$full_validation_complete
+        ),
+        eval_result = cached_entry$eval_result
       )
     }
     return(list(
@@ -726,7 +730,9 @@ gepa_gate_merged_candidate <- function(
       merge_score = merge_score,
       threshold = threshold,
       cached = TRUE,
-      records = cached_entry$records
+      records = cached_entry$records,
+      full_validation_complete = isTRUE(cached_entry$full_validation_complete),
+      eval_result = cached_entry$eval_result
     ))
   }
 
@@ -766,20 +772,37 @@ gepa_gate_merged_candidate <- function(
       .propagate_provider_errors = TRUE
     )
   )
+  sub_records <- gepa_enrich_promoted_records(sub_records, sub_eval)
+  completed_ids <- vapply(
+    sub_records,
+    function(row) as.integer(row$row_index %||% NA_integer_),
+    integer(1)
+  )
+  subsample_complete <- all(as.integer(subsample_ids) %in% completed_ids)
+  full_validation_complete <- subsample_complete &&
+    all(seq_len(nrow(validation_dataset)) %in% completed_ids)
   merge_score <- sub_eval@mean_score
-  if (is.environment(merge_eval_cache)) {
+  if (is.environment(merge_eval_cache) && isTRUE(subsample_complete)) {
     assign(
       cache_key,
-      list(score = merge_score, records = sub_records),
+      list(
+        score = merge_score,
+        records = sub_records,
+        full_validation_complete = full_validation_complete,
+        eval_result = sub_eval
+      ),
       envir = merge_eval_cache
     )
   }
-  accepted <- is.na(threshold) ||
-    (!is.na(merge_score) && merge_score >= threshold)
+  accepted <- isTRUE(subsample_complete) &&
+    (is.na(threshold) ||
+      (!is.na(merge_score) && merge_score >= threshold))
   if (isTRUE(accepted) && length(sub_records) > 0L) {
     attr(merged, "gepa_merge_subsample_records") <- list(
       candidate_id = cand_id,
-      records = sub_records
+      records = sub_records,
+      full_validation_complete = full_validation_complete,
+      eval_result = sub_eval
     )
   }
   list(
@@ -788,7 +811,9 @@ gepa_gate_merged_candidate <- function(
     merge_score = merge_score,
     threshold = threshold,
     cached = FALSE,
-    records = sub_records
+    records = sub_records,
+    full_validation_complete = full_validation_complete,
+    eval_result = sub_eval
   )
 }
 
@@ -847,8 +872,8 @@ gepa_next_component_generation <- function(
     }
     parent1 <- gepa_component_select_parent(records, ranks, crowding)
     parent2 <- gepa_component_select_parent(records, ranks, crowding)
-    child <- parent1
-    attr(child, "gepa_merge_subsample_records") <- NULL$candidate
+    child <- parent1$candidate
+    attr(child, "gepa_merge_subsample_records") <- NULL
     if (stats::runif(1L) < crossover_rate) {
       merged <- NULL
       if (isTRUE(use_merge) && merge_invocations < max_merges) {
@@ -909,7 +934,18 @@ gepa_next_component_generation <- function(
         lineage_merges <- lineage_merges + 1L
       }
     }
-    if ((!is.null(budget) && optimizer_budget_stopped(budget))) {
+    if (!is.null(budget) && optimizer_budget_stopped(budget)) {
+      merge_attr <- attr(child, "gepa_merge_subsample_records", exact = TRUE)
+      if (
+        is.list(merge_attr) &&
+          identical(
+            merge_attr$candidate_id,
+            gepa_component_candidate_id(child)
+          ) &&
+          isTRUE(merge_attr$full_validation_complete)
+      ) {
+        population[[index]] <- child
+      }
       break
     }
     if (stats::runif(1L) < mutation_rate) {

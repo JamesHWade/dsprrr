@@ -2382,6 +2382,80 @@ compile_gepa_components <- function(
       (attr(population, "merge_gate_rejections", exact = TRUE) %||% 0L)
     merge_gate_cache_hits <- merge_gate_cache_hits +
       (attr(population, "merge_gate_cache_hits", exact = TRUE) %||% 0L)
+
+    if (
+      optimizer_budget_stopped(budget) &&
+        length(metrics) == 1L &&
+        length(population) > 0L
+    ) {
+      promoted_records <- list()
+      for (idx in seq_along(population)) {
+        cand <- population[[idx]]
+        merge_attr <- attr(cand, "gepa_merge_subsample_records", exact = TRUE)
+        if (
+          !is.list(merge_attr) ||
+            !identical(
+              merge_attr$candidate_id,
+              gepa_component_candidate_id(cand)
+            ) ||
+            !isTRUE(merge_attr$full_validation_complete) ||
+            !S7::S7_inherits(merge_attr$eval_result, EvalResult) ||
+            is.na(merge_attr$eval_result@mean_score)
+        ) {
+          next
+        }
+        eval_res <- merge_attr$eval_result
+        disc_eval <- if (identical(discovery_dataset, validation_dataset)) {
+          eval_res
+        } else {
+          NULL
+        }
+        promoted_rec <- list(
+          candidate_id = gepa_component_candidate_id(cand),
+          candidate = cand,
+          parents = gepa_component_candidate_lineage(cand)$parents,
+          lineage = gepa_component_candidate_lineage(cand),
+          candidate_valid = isTRUE(cand$valid),
+          scores = stats::setNames(eval_res@mean_score, metric_names),
+          primary_eval = eval_res,
+          discovery_eval = disc_eval,
+          failed_examples = list(),
+          generation = generation + 1L,
+          index = idx,
+          discovery_metric_calls = if (!is.null(disc_eval)) {
+            as.integer(disc_eval@metric_calls)
+          } else {
+            0L
+          },
+          completed_metrics = 1L,
+          complete = TRUE
+        )
+        promoted_rec$selectable <- gepa_component_record_selectable(
+          promoted_rec
+        )
+        if (isTRUE(promoted_rec$selectable)) {
+          promoted_records[[length(promoted_records) + 1L]] <- promoted_rec
+          all_records[[length(all_records) + 1L]] <- promoted_rec
+        }
+      }
+      if (length(promoted_records) > 0L) {
+        selectable_records <- c(selectable_records, promoted_records)
+        scores_matrix <- do.call(
+          rbind,
+          lapply(selectable_records, function(record) record$scores)
+        )
+        best_index <- which.max(scores_matrix[, 1L])
+        best_record <- selectable_records[[best_index]]
+        if (isTRUE(teleprompter@track_stats)) {
+          all_generations[[generation + 1L]] <- list(
+            generation = generation + 1L,
+            population = promoted_records,
+            n_selectable = length(promoted_records),
+            n_invalid = 0L
+          )
+        }
+      }
+    }
   }
 
   optimized <- if (is.null(best_record)) {
