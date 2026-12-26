@@ -542,7 +542,8 @@ rlm_predictor_forward_async <- function(
   llm <- resolve_module_llm(predictor, .llm = llm)
   request <- build_module_request(predictor, inputs)
   llm <- prepare_chat_for_request(llm, request)
-  type <- predictor$signature@output_type
+  decisions <- module_decisions(predictor)
+  type <- decision_request_type(predictor$signature@output_type, decisions)
   turns_before <- batch_chat_turns(llm)
   started_at <- Sys.time()
   reasoning_mode <- module_reasoning_mode(predictor)
@@ -598,6 +599,8 @@ rlm_predictor_forward_async <- function(
           result = output
         )
       }
+      decoded <- decision_decode_response(output, decisions)
+      output <- decoded$output
       ended_at <- Sys.time()
       usage <- if (identical(lookup$status, "hit")) {
         list(provider_calls = 0L)
@@ -613,6 +616,9 @@ rlm_predictor_forward_async <- function(
         backend = "async",
         cache = lookup$status
       )
+      if (!is.null(decoded$decisions)) {
+        metadata$decisions <- decoded$decisions
+      }
       metadata$provider_calls <- usage$provider_calls
       metadata$usage$provider_calls <- usage$provider_calls
       if (!is.null(reasoning_mode) && !identical(reasoning_mode, "rationale")) {
@@ -725,66 +731,86 @@ rlm_execute_invocation_phase_async <- function(
             "Code generated: {substr(response$code, 1, 100)}..."
           )
         }
-        exec_result <- operations$execute_with_rlm_tools(
-          response$code,
-          prepared$inputs,
-          session$call_counter,
-          runner,
-          lease$policy,
-          sub_lm = prepared$sub_lm,
-          context_prepared = session$context_prepared,
-          session_state_id = session_state_id
-        )
-        action_history <- list(iteration = iter)
-        if (identical(prepared$reasoning_mode, "rationale")) {
-          action_history$reasoning <- response$reasoning
-        } else if (identical(prepared$reasoning_mode, "plan")) {
-          action_history$plan <- response$plan
-        }
-        action_history$code <- response$code
-        action_history$output <- exec_result$formatted_output
-        action_history$success <- exec_result$success
-        action_history$is_final <- exec_result$is_final
-        action_history$action_metadata <- operations$compact_action_metadata(
-          response$metadata
-        )
-        action_history$execution_metadata <- list(
-          duration_ms = exec_result$raw_result$duration_ms %||% NA_real_,
-          error_type = exec_result$raw_result$error_type %||% NULL
-        )
-        loop_state$history[[iter]] <- action_history
-
-        if (isTRUE(exec_result$success) && isTRUE(exec_result$is_final)) {
-          if (module$verbose) {
-            cli::cli_alert_success("SUBMIT called with answer")
-          }
-          return(list(
-            start_time = start_time,
-            history = loop_state$history,
-            final_answer = exec_result$final_value,
-            final_source = "submit",
-            fallback_metadata = NULL,
-            result_chat = loop_state$result_chat,
-            call_counter = session$call_counter,
-            task_text = task_text,
-            lease = lease
+        exec_promise <- if (
+          is.function(operations$execute_with_rlm_tools_async)
+        ) {
+          operations$execute_with_rlm_tools_async(
+            response$code,
+            prepared$inputs,
+            session$call_counter,
+            runner,
+            lease$policy,
+            sub_lm = prepared$sub_lm,
+            context_prepared = session$context_prepared,
+            session_state_id = session_state_id
+          )
+        } else {
+          promises::promise_resolve(operations$execute_with_rlm_tools(
+            response$code,
+            prepared$inputs,
+            session$call_counter,
+            runner,
+            lease$policy,
+            sub_lm = prepared$sub_lm,
+            context_prepared = session$context_prepared,
+            session_state_id = session_state_id
           ))
         }
+        promises::then(
+          exec_promise,
+          function(exec_result) {
+            action_history <- list(iteration = iter)
+            if (identical(prepared$reasoning_mode, "rationale")) {
+              action_history$reasoning <- response$reasoning
+            } else if (identical(prepared$reasoning_mode, "plan")) {
+              action_history$plan <- response$plan
+            }
+            action_history$code <- response$code
+            action_history$output <- exec_result$formatted_output
+            action_history$success <- exec_result$success
+            action_history$is_final <- exec_result$is_final
+            action_history$action_metadata <- operations$compact_action_metadata(
+              response$metadata
+            )
+            action_history$execution_metadata <- list(
+              duration_ms = exec_result$raw_result$duration_ms %||% NA_real_,
+              error_type = exec_result$raw_result$error_type %||% NULL
+            )
+            loop_state$history[[iter]] <- action_history
 
-        if (!exec_result$success && module$verbose) {
-          cli::cli_alert_warning(
-            "Iteration {iter}: Code execution failed - {exec_result$error}"
-          )
-        } else if (module$verbose) {
-          cli::cli_alert(
-            "Output: {substr(exec_result$formatted_output, 1, 200)}..."
-          )
-        }
+            if (isTRUE(exec_result$success) && isTRUE(exec_result$is_final)) {
+              if (module$verbose) {
+                cli::cli_alert_success("SUBMIT called with answer")
+              }
+              return(list(
+                start_time = start_time,
+                history = loop_state$history,
+                final_answer = exec_result$final_value,
+                final_source = "submit",
+                fallback_metadata = NULL,
+                result_chat = loop_state$result_chat,
+                call_counter = session$call_counter,
+                task_text = task_text,
+                lease = lease
+              ))
+            }
 
-        if (iter < module$max_iterations) {
-          return(run_iter(iter + 1L))
-        }
-        run_fallback()
+            if (!exec_result$success && module$verbose) {
+              cli::cli_alert_warning(
+                "Iteration {iter}: Code execution failed - {exec_result$error}"
+              )
+            } else if (module$verbose) {
+              cli::cli_alert(
+                "Output: {substr(exec_result$formatted_output, 1, 200)}..."
+              )
+            }
+
+            if (iter < module$max_iterations) {
+              return(run_iter(iter + 1L))
+            }
+            run_fallback()
+          }
+        )
       }
     )
   }

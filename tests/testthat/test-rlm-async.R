@@ -490,3 +490,158 @@ test_that("run_async RLM preserves custom predictor children, applies child runt
     c("alpha::req-alpha::async", "beta::req-beta::async")
   )
 })
+
+test_that("run_async RLM keeps interpreter and llm_query() off the main event loop", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  skip_if_not_installed("callr")
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  events <- character()
+  chat <- rlm_async_mock_chat(function(prompt, type) {
+    list(
+      reasoning = "sleep then query sub_lm then submit",
+      code = 'Sys.sleep(0.25); sub <- llm_query("ping"); SUBMIT(answer = paste0("ok:", sub))'
+    )
+  })
+  override_test_chat_method(chat, "chat_async", function(prompt, ...) {
+    promises::promise(function(resolve, reject) {
+      later::later(function() resolve("pong"), delay = 0.08)
+    })
+  })
+  orig_clone <- chat$clone
+  override_test_chat_method(chat, "clone", function(deep = TRUE) {
+    cloned <- orig_clone(deep = deep)
+    override_test_chat_method(cloned, "chat_async", function(prompt, ...) {
+      promises::promise(function(resolve, reject) {
+        later::later(function() resolve("pong"), delay = 0.08)
+      })
+    })
+    cloned
+  })
+
+  mod <- rlm_module(
+    "q -> answer: string",
+    interpreter_factory = function() {
+      r_code_runner(timeout = 10, persistent = TRUE)
+    },
+    max_iterations = 2L,
+    max_llm_calls = 2L
+  )
+
+  p <- run_async(mod, q = "check non-blocking", .llm = chat)
+  p <- promises::then(p, function(val) {
+    events <<- c(events, "rlm_done")
+    val
+  })
+  # Schedule an unrelated event-loop timer that must fire BEFORE the 0.25s Sys.sleep completes
+  later::later(
+    function() {
+      events <<- c(events, "tick")
+    },
+    delay = 0.04
+  )
+
+  outcome <- rlm_async_test_settle(p)
+  expect_null(outcome$error)
+  expect_identical(outcome$value, list(answer = "ok:pong"))
+  expect_identical(events, c("tick", "rlm_done"))
+})
+
+test_that("run_async RLM tears down invocation-owned runner when finalization throws", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  skip_if_not_installed("callr")
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  shutdown_called <- FALSE
+  factory <- function() {
+    runner <- r_code_runner(timeout = 10, persistent = TRUE)
+    orig_shutdown <- runner$shutdown
+    override_test_chat_method(runner, "shutdown", function() {
+      shutdown_called <<- TRUE
+      orig_shutdown()
+    })
+    runner
+  }
+
+  mod <- rlm_module(
+    "q -> answer: string",
+    interpreter_factory = factory,
+    max_iterations = 2L,
+    max_llm_calls = 0L
+  )
+  chat <- rlm_async_mock_chat(function(prompt, type) {
+    list(reasoning = "submit", code = 'SUBMIT(answer = "done")')
+  })
+
+  testthat::local_mocked_bindings(
+    rlm_finalize_invocation_phase = function(...) {
+      cli::cli_abort(
+        "forced finalization failure",
+        class = "forced_finalize_err"
+      )
+    },
+    .package = "dsprrr"
+  )
+
+  outcome <- rlm_async_test_settle(run_async(mod, q = "boom", .llm = chat))
+  expect_s3_class(outcome$error, "forced_finalize_err")
+  expect_true(shutdown_called)
+})
+
+test_that("run_async RLM fallback extraction honors calibrated with_decisions() settings", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  skip_if_not_installed("callr")
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  mod <- rlm_module(
+    signature(
+      inputs = list(input("q")),
+      output_type = ellmer::type_object(
+        urgent = ellmer::type_boolean("Is this issue urgent?")
+      )
+    ),
+    interpreter_factory = function() {
+      r_code_runner(timeout = 10, persistent = TRUE)
+    },
+    max_iterations = 1L,
+    max_llm_calls = 0L
+  )
+  mod$extract <- mod$extract |>
+    with_decisions(urgent = decision_bool(threshold = 0.8))
+
+  seen_extract_type <- NULL
+  chat <- rlm_async_mock_chat(function(prompt, type) {
+    if ("code" %in% names(type@properties)) {
+      list(reasoning = "no submit yet", code = "x <- 1")
+    } else {
+      seen_extract_type <<- type
+      # Probability 0.65 is below custom threshold 0.8 -> must decode to FALSE
+      list(urgent = list(probability = 0.65))
+    }
+  })
+
+  outcome <- suppressWarnings(rlm_async_test_settle(
+    run_async(
+      mod,
+      q = "minor ui glitch",
+      .llm = chat,
+      .return_format = "structured"
+    )
+  ))
+  expect_null(outcome$error)
+  expect_false(isTRUE(outcome$value$output$urgent))
+  expect_identical(outcome$value$output, list(urgent = FALSE))
+  expect_true(inherits(
+    seen_extract_type@properties$urgent,
+    "ellmer::TypeObject"
+  ))
+})

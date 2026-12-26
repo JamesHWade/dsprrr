@@ -226,6 +226,256 @@ rlm_process_query_batch <- function(
   )
 }
 
+#' Process a single or batched sub-LM query asynchronously
+#' @noRd
+rlm_process_query_async <- function(
+  request,
+  call_counter,
+  sub_lm,
+  max_llm_calls,
+  max_output_chars
+) {
+  call_counter$provider_calls <- call_counter$provider_calls %||% 0L
+  call_counter$provider_calls_known <-
+    call_counter$provider_calls_known %||% TRUE
+
+  if (isTRUE(request$batch)) {
+    return(rlm_process_query_batch_async(
+      request = request,
+      call_counter = call_counter,
+      sub_lm = sub_lm,
+      max_llm_calls = max_llm_calls,
+      max_output_chars = max_output_chars
+    ))
+  }
+
+  if (call_counter$count >= max_llm_calls) {
+    error_msg <- paste0(
+      "Maximum LLM calls (",
+      max_llm_calls,
+      ") exceeded"
+    )
+    cli::cli_warn(error_msg)
+    return(promises::promise_resolve(list(
+      success = FALSE,
+      value = NULL,
+      formatted_output = paste0("Error: ", error_msg),
+      error = error_msg
+    )))
+  }
+
+  call_counter$count <- call_counter$count + 1L
+
+  query <- request$query
+  context_slice <- request$context
+  prompt <- rlm_build_query_prompt(query, context_slice)
+
+  query_llm <- clone_rlm_chat(sub_lm)
+  turns_before <- batch_chat_turns(query_llm)
+
+  raw_promise <- tryCatch(
+    rlm_chat_prompt_async(query_llm, prompt),
+    error = function(e) promises::promise_reject(e)
+  )
+
+  promises::then(
+    raw_promise,
+    onFulfilled = function(response) {
+      text <- normalize_rlm_sub_lm_text(response)
+      result <- list(
+        success = TRUE,
+        value = text,
+        formatted_output = paste0(
+          "Query result: ",
+          rlm_format_excerpt(text, max_output_chars)
+        ),
+        error = NULL,
+        metadata = chat_usage_metadata(query_llm, turns_before)
+      )
+      rlm_record_recursive_provider_calls(call_counter, result$metadata)
+      call_counter$usage <- append(
+        call_counter$usage,
+        list(result$metadata %||% canonical_usage_metadata())
+      )
+      result
+    },
+    onRejected = function(e) {
+      if (inherits(e, "dsprrr_rlm_sub_lm_response_error")) {
+        resignal_condition(e)
+      }
+      if (!is_rlm_provider_error(e)) {
+        resignal_condition(e)
+      }
+      cli::cli_warn(c(
+        "Recursive LLM query failed",
+        "x" = "Error: {e$message}",
+        "i" = "Query: {substr(query, 1, 100)}..."
+      ))
+      result <- list(
+        success = FALSE,
+        value = NULL,
+        formatted_output = paste0("Query error: ", e$message),
+        error = e$message,
+        metadata = c(
+          canonical_usage_metadata(),
+          list(provider_calls = NA_integer_)
+        )
+      )
+      rlm_record_recursive_provider_calls(call_counter, result$metadata)
+      call_counter$usage <- append(
+        call_counter$usage,
+        list(result$metadata %||% canonical_usage_metadata())
+      )
+      result
+    }
+  )
+}
+
+#' Process batched sub-LM query requests asynchronously
+#' @noRd
+rlm_process_query_batch_async <- function(
+  request,
+  call_counter,
+  sub_lm,
+  max_llm_calls,
+  max_output_chars
+) {
+  call_counter$provider_calls <- call_counter$provider_calls %||% 0L
+  call_counter$provider_calls_known <-
+    call_counter$provider_calls_known %||% TRUE
+
+  queries <- request$queries
+  slices <- request$slices
+  n_queries <- length(queries)
+
+  remaining_calls <- max_llm_calls - call_counter$count
+  if (n_queries > remaining_calls) {
+    error_msg <- paste0(
+      "Batch of ",
+      n_queries,
+      " queries would exceed limit. ",
+      "Remaining calls: ",
+      remaining_calls
+    )
+    cli::cli_warn(error_msg)
+    return(promises::promise_resolve(list(
+      success = FALSE,
+      value = NULL,
+      formatted_output = paste0("Error: ", error_msg),
+      error = error_msg
+    )))
+  }
+
+  if (n_queries == 0L) {
+    return(promises::promise_resolve(list(
+      success = TRUE,
+      value = character(),
+      formatted_output = "",
+      error = NULL
+    )))
+  }
+
+  call_counter$count <- call_counter$count + n_queries
+
+  query_promises <- lapply(
+    seq_len(n_queries),
+    function(i) {
+      query <- queries[[i]]
+      context_slice <- if (!is.null(slices)) slices[[i]] else NULL
+      prompt <- rlm_build_query_prompt(query, context_slice)
+      query_llm <- clone_rlm_chat(sub_lm)
+      turns_before <- batch_chat_turns(query_llm)
+      raw_p <- tryCatch(
+        rlm_chat_prompt_async(query_llm, prompt),
+        error = function(e) promises::promise_reject(e)
+      )
+      promises::then(
+        raw_p,
+        onFulfilled = function(response) {
+          text <- normalize_rlm_sub_lm_text(response)
+          list(
+            ok = TRUE,
+            value = text,
+            error = NULL,
+            metadata = chat_usage_metadata(query_llm, turns_before)
+          )
+        },
+        onRejected = function(e) {
+          if (inherits(e, "dsprrr_rlm_sub_lm_response_error")) {
+            resignal_condition(e)
+          }
+          if (!is_rlm_provider_error(e)) {
+            resignal_condition(e)
+          }
+          list(
+            ok = FALSE,
+            value = paste0("Error: ", e$message),
+            error = paste0("Query ", i, ": ", e$message),
+            metadata = c(
+              canonical_usage_metadata(),
+              list(provider_calls = NA_integer_)
+            )
+          )
+        }
+      )
+    }
+  )
+
+  promises::then(
+    promises::promise_all(.list = query_promises),
+    function(items) {
+      results <- vapply(
+        items,
+        function(item) as.character(item$value %||% ""),
+        character(1)
+      )
+      errors <- unlist(
+        lapply(items, function(item) item$error),
+        use.names = FALSE
+      ) %||%
+        character()
+      for (item in items) {
+        rlm_record_recursive_provider_calls(call_counter, item$metadata)
+        call_counter$usage <- append(
+          call_counter$usage,
+          list(item$metadata %||% canonical_usage_metadata())
+        )
+      }
+      if (length(errors) > 0L) {
+        cli::cli_warn(c(
+          "Some batch queries failed",
+          "x" = errors
+        ))
+      }
+      formatted_output <- paste(
+        vapply(
+          seq_len(n_queries),
+          function(index) {
+            paste0(
+              "Query ",
+              index,
+              " result: ",
+              rlm_format_excerpt(results[[index]], max_output_chars)
+            )
+          },
+          character(1)
+        ),
+        collapse = "\n\n"
+      )
+      list(
+        success = TRUE,
+        value = results,
+        formatted_output = rlm_format_excerpt(
+          formatted_output,
+          max_output_chars
+        ),
+        error = NULL,
+        errors = errors
+      )
+    }
+  )
+}
+
 #' Run a batch of sub-LM prompts with bounded parallelism
 #' @noRd
 rlm_run_batched_sub_lm_queries <- function(prompts, sub_lm) {

@@ -425,6 +425,98 @@ execute_code_runner <- function(
   result
 }
 
+execute_code_runner_async <- function(
+  runner,
+  code,
+  context = list(),
+  .control_nonce = NULL,
+  .control_protocol = NULL,
+  .control_max_bytes = NULL
+) {
+  exec_async <- tryCatch(runner[["execute_async"]], error = function(e) NULL)
+  if (!is.function(exec_async)) {
+    return(tryCatch(
+      promises::promise_resolve(execute_code_runner(
+        runner = runner,
+        code = code,
+        context = context,
+        .control_nonce = .control_nonce,
+        .control_protocol = .control_protocol,
+        .control_max_bytes = .control_max_bytes
+      )),
+      error = function(e) promises::promise_reject(e)
+    ))
+  }
+
+  execute_args <- list(code = code, context = context)
+  execute_formals <- tryCatch(
+    names(formals(exec_async)),
+    error = function(e) character()
+  )
+  accepts_dots <- "..." %in% execute_formals
+  control_args <- list(
+    .control_nonce = .control_nonce,
+    .control_protocol = .control_protocol,
+    .control_max_bytes = .control_max_bytes
+  )
+  for (name in names(control_args)) {
+    if (
+      !is.null(control_args[[name]]) &&
+        (name %in% execute_formals || accepts_dots)
+    ) {
+      execute_args[[name]] <- control_args[[name]]
+    }
+  }
+
+  wrap_error <- function(condition) {
+    if (is_terminal_interpreter_condition(condition)) {
+      resignal_condition(condition)
+    }
+    cli::cli_abort(
+      c(
+        "The code interpreter failed outside submitted-code execution",
+        "x" = conditionMessage(condition),
+        "i" = "A runner must return repairable code failures as a typed result instead of signalling them."
+      ),
+      class = c(
+        "dsprrr_code_interpreter_error",
+        "dsprrr_interpreter_terminal_error"
+      ),
+      parent = condition
+    )
+  }
+
+  raw_promise <- tryCatch(
+    {
+      res <- do.call(exec_async, execute_args)
+      if (inherits(res, "promise")) res else promises::promise_resolve(res)
+    },
+    error = function(condition) {
+      promises::promise_reject(tryCatch(
+        wrap_error(condition),
+        error = identity
+      ))
+    }
+  )
+
+  promises::then(
+    raw_promise,
+    onFulfilled = function(result) {
+      result <- validate_code_runner_result(result)
+      if (
+        !isTRUE(result$success) &&
+          identical(result$error_type, "interpreter")
+      ) {
+        abort_terminal_code_runner_result(result)
+      }
+      result
+    },
+    onRejected = function(condition) {
+      wrap_error(condition)
+    }
+  )
+}
+
 
 # Validate the zero-argument factory contract used by code-executing modules.
 # The factory is deliberately not invoked during module construction: creating
@@ -1005,6 +1097,48 @@ RCodeRunner <- R6::R6Class(
     },
 
     #' @description
+    #' Execute R code asynchronously without blocking the main R event loop
+    #'
+    #' @param code Character string of R code to execute
+    #' @param context Named list of objects to make available as `.context`
+    #' @return A promise resolving to the same execution result list as `execute()`
+    execute_async = function(code, context = list()) {
+      rlang::check_installed("promises", reason = "for async code execution")
+      rlang::check_installed("later", reason = "for async code execution")
+      private$assert_usable()
+      if (!is.character(code) || length(code) != 1L) {
+        cli::cli_abort("code must be a single character string")
+      }
+      if (!self$started) {
+        self$start()
+      }
+
+      start_time <- Sys.time()
+
+      danger_check <- private$check_dangerous_patterns(code)
+      if (!is.null(danger_check)) {
+        return(promises::promise_resolve(private$error_result(
+          error = danger_check,
+          duration_ms = 0
+        )))
+      }
+
+      if (self$persistent) {
+        return(private$execute_persistent_async(
+          code = code,
+          context = context,
+          start_time = start_time
+        ))
+      }
+
+      private$execute_ephemeral_async(
+        code = code,
+        context = context,
+        start_time = start_time
+      )
+    },
+
+    #' @description
     #' Start the interpreter lifecycle
     #'
     #' In the default non-persistent mode, startup is an idempotent lifecycle
@@ -1415,6 +1549,275 @@ RCodeRunner <- R6::R6Class(
         private$terminalize_persistent(outcome$error)
       }
       outcome
+    },
+
+    session_call_async = function(func, args = list(), poll_interval = 0.01) {
+      private$timeout_ms()
+      started_at <- proc.time()[["elapsed"]]
+      if (!private$session_is_alive()) {
+        err <- "The persistent R subprocess is not running"
+        private$terminalize_persistent(err)
+        return(promises::promise_resolve(list(ok = FALSE, error = err)))
+      }
+
+      dispatch_err <- tryCatch(
+        {
+          private$session$call(func = func, args = args)
+          NULL
+        },
+        error = function(e) conditionMessage(e)
+      )
+      if (!is.null(dispatch_err)) {
+        private$terminalize_persistent(dispatch_err)
+        return(promises::promise_resolve(list(
+          ok = FALSE,
+          error = dispatch_err
+        )))
+      }
+
+      promises::promise(function(resolve, reject) {
+        poll <- function() {
+          res <- tryCatch(
+            {
+              elapsed <- proc.time()[["elapsed"]] - started_at
+              if (elapsed >= self$timeout) {
+                err <- paste0(
+                  "Execution timed out after ",
+                  self$timeout,
+                  " seconds"
+                )
+                private$terminalize_persistent(err)
+                list(done = TRUE, value = list(ok = FALSE, error = err))
+              } else {
+                poll_status <- private$session$poll_process(0L)
+                if (identical(poll_status, "timeout")) {
+                  list(done = FALSE)
+                } else {
+                  response <- private$session$read()
+                  if (is.null(response)) {
+                    list(done = FALSE)
+                  } else {
+                    response_code <- as.integer(response$code %||% 0L)
+                    if (identical(response_code, 200L)) {
+                      if (!is.null(response$error)) {
+                        err <- private$condition_message(response$error)
+                        private$terminalize_persistent(err)
+                        list(done = TRUE, value = list(ok = FALSE, error = err))
+                      } else {
+                        list(
+                          done = TRUE,
+                          value = list(ok = TRUE, result = response$result)
+                        )
+                      }
+                    } else if (response_code >= 500L) {
+                      err <- private$condition_message(
+                        response$error %||% response$message
+                      )
+                      private$terminalize_persistent(err)
+                      list(done = TRUE, value = list(ok = FALSE, error = err))
+                    } else {
+                      list(done = FALSE)
+                    }
+                  }
+                }
+              }
+            },
+            error = function(condition) {
+              err <- conditionMessage(condition)
+              private$terminalize_persistent(err)
+              list(done = TRUE, value = list(ok = FALSE, error = err))
+            }
+          )
+
+          if (isTRUE(res$done)) {
+            resolve(res$value)
+          } else {
+            later::later(poll, delay = poll_interval)
+          }
+        }
+        later::later(poll, delay = 0)
+      })
+    },
+
+    execute_persistent_async = function(code, context, start_time) {
+      private$validate_persistent_context(context)
+
+      stdout_file <- tempfile("stdout_", fileext = ".txt")
+      stderr_file <- tempfile("stderr_", fileext = ".txt")
+
+      promises::then(
+        private$session_call_async(
+          utils::removeSource(private$persistent_execution_wrapper),
+          args = list(
+            code = code,
+            context = context,
+            stdout_path = stdout_file,
+            stderr_path = stderr_file
+          )
+        ),
+        onFulfilled = function(outcome) {
+          on.exit(unlink(c(stdout_file, stderr_file)), add = TRUE)
+          duration_ms <- as.numeric(
+            difftime(Sys.time(), start_time, units = "secs")
+          ) *
+            1000
+          stdout_content <- private$read_output_file(stdout_file)
+          stderr_content <- private$read_output_file(stderr_file)
+
+          if (!isTRUE(outcome$ok)) {
+            return(private$error_result(
+              error = outcome$error,
+              stdout = stdout_content,
+              stderr = stderr_content,
+              duration_ms = duration_ms,
+              error_type = "interpreter"
+            ))
+          }
+
+          private$finalize_exec_result(
+            exec_result = outcome$result,
+            stdout_content = stdout_content,
+            stderr_content = stderr_content,
+            duration_ms = duration_ms,
+            invalid_reason = "The persistent R subprocess returned no valid structured execution result",
+            on_invalid = private$terminalize_persistent
+          )
+        },
+        onRejected = function(error) {
+          unlink(c(stdout_file, stderr_file))
+          resignal_condition(error)
+        }
+      )
+    },
+
+    execute_ephemeral_async = function(
+      code,
+      context,
+      start_time,
+      poll_interval = 0.01
+    ) {
+      stdout_file <- tempfile("stdout_", fileext = ".txt")
+      stderr_file <- tempfile("stderr_", fileext = ".txt")
+      worker <- utils::removeSource(private$execution_wrapper)
+
+      proc <- tryCatch(
+        callr::r_bg(
+          func = worker,
+          args = list(
+            code = code,
+            context = context,
+            prelude = self$prelude,
+            allowed_packages = self$allowed_packages,
+            stdout_path = stdout_file,
+            stderr_path = stderr_file
+          ),
+          stdout = "|",
+          stderr = "|",
+          user_profile = FALSE,
+          env = c(
+            callr::rcmd_safe_env(),
+            "R_BROWSER" = "false",
+            "R_PDFVIEWER" = "false"
+          )
+        ),
+        error = function(e) {
+          unlink(c(stdout_file, stderr_file))
+          err_msg <- conditionMessage(e)
+          private$mark_terminal(err_msg)
+          private$error_result(
+            error = err_msg,
+            duration_ms = as.numeric(difftime(
+              Sys.time(),
+              start_time,
+              units = "secs"
+            )) *
+              1000,
+            error_type = "interpreter"
+          )
+        }
+      )
+
+      if (!inherits(proc, "r_process")) {
+        return(promises::promise_resolve(proc))
+      }
+
+      started_at <- proc.time()[["elapsed"]]
+      promises::promise(function(resolve, reject) {
+        poll <- function() {
+          if (proc$is_alive()) {
+            # Drain stdout/stderr pipes to prevent buffer stalls
+            try(proc$read_output_lines(), silent = TRUE)
+            try(proc$read_error_lines(), silent = TRUE)
+            elapsed <- proc.time()[["elapsed"]] - started_at
+            if (elapsed >= self$timeout) {
+              try(proc$kill(), silent = TRUE)
+              duration_ms <- as.numeric(difftime(
+                Sys.time(),
+                start_time,
+                units = "secs"
+              )) *
+                1000
+              stdout_content <- private$read_output_file(stdout_file)
+              stderr_content <- private$read_output_file(stderr_file)
+              unlink(c(stdout_file, stderr_file))
+              resolve(private$error_result(
+                error = paste0(
+                  "Execution timed out after ",
+                  self$timeout,
+                  " seconds"
+                ),
+                stdout = stdout_content,
+                stderr = stderr_content,
+                duration_ms = duration_ms
+              ))
+              return(invisible(NULL))
+            }
+            later::later(poll, delay = poll_interval)
+            return(invisible(NULL))
+          }
+
+          on.exit(unlink(c(stdout_file, stderr_file)), add = TRUE)
+          exec_result <- tryCatch(
+            proc$get_result(),
+            error = function(e) {
+              structure(
+                list(error = conditionMessage(e)),
+                class = "exec_error"
+              )
+            }
+          )
+          duration_ms <- as.numeric(difftime(
+            Sys.time(),
+            start_time,
+            units = "secs"
+          )) *
+            1000
+          stdout_content <- private$read_output_file(stdout_file)
+          stderr_content <- private$read_output_file(stderr_file)
+
+          if (inherits(exec_result, "exec_error")) {
+            private$mark_terminal(exec_result$error)
+            resolve(private$error_result(
+              error = exec_result$error,
+              stdout = stdout_content,
+              stderr = stderr_content,
+              duration_ms = duration_ms,
+              error_type = "interpreter"
+            ))
+            return(invisible(NULL))
+          }
+
+          resolve(private$finalize_exec_result(
+            exec_result = exec_result,
+            stdout_content = stdout_content,
+            stderr_content = stderr_content,
+            duration_ms = duration_ms,
+            invalid_reason = "The R subprocess returned no valid structured execution result",
+            on_invalid = private$mark_terminal
+          ))
+        }
+        later::later(poll, delay = 0)
+      })
     },
 
     start_persistent_session = function() {
