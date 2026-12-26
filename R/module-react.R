@@ -189,6 +189,21 @@ ReactModule <- R6::R6Class(
         llm <- react_history_prepare(llm, .history)
       }
       llm <- prepare_chat_for_request(llm, request)
+      active_adapter <- resolve_module_adapter(self)
+      if (
+        !is.null(active_adapter) &&
+          isFALSE(active_adapter@use_native_function_calling)
+      ) {
+        validate_react_tools(self$tools)
+        return(react_forward_text_tools(
+          module = self,
+          inputs = inputs,
+          request = request,
+          llm = llm,
+          adapter = active_adapter,
+          trace = trace
+        ))
+      }
       finalization <- validate_react_finalization(
         self$config$.react_finalization %||% "structured"
       )

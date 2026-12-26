@@ -1,5 +1,12 @@
 # dsprrr (development version)
 
+* Added a DSPy-aligned Adapter abstraction (`Adapter()`, `ChatAdapter()`,
+  `JSONAdapter()`, `adapter_format()`, `adapter_parse()`, `with_adapter()`,
+  `local_adapter()`, `get_adapter()`) with `[[ ## field ## ]]` marker
+  formatting/parsing, automatic parse-failure fallback (`ChatAdapter` ->
+  `JSONAdapter`, `JSONAdapter` native structured -> JSON text with repair),
+  and a `use_native_function_calling` toggle for text-based ReAct tool loops
+  (#209).
 * Added provider-side prompt caching controls (`prompt_cache_control()`,
   `with_prompt_caching()`, `local_prompt_caching()`, and
   `config$prompt_cache`) to separate static instructions and demonstrations

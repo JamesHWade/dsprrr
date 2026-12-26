@@ -359,6 +359,12 @@ reference:
     - configure_cache
     - prompt_cache_control
     - with_prompt_caching
+    - Adapter
+    - ChatAdapter
+    - JSONAdapter
+    - adapter_format
+    - adapter_parse
+    - with_adapter
     - cache_stats
     - clear_cache
     - dsprrr_sitrep

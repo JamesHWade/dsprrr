@@ -264,6 +264,7 @@ run_async <- function(
   run_before <- chat_last_run_id(llm)
   started_at <- Sys.time()
   lookup <- list(status = "bypass")
+  adapter_meta <- new.env(parent = emptyenv())
   trace_recorded <- new.env(parent = emptyenv())
   trace_recorded$value <- FALSE
   trace_recorded$local_only <- FALSE
@@ -333,6 +334,10 @@ run_async <- function(
     if (!is.null(decision_records)) {
       metadata$decisions <- decision_records
     }
+    if (!is.null(adapter_meta$adapter)) {
+      metadata$adapter <- adapter_meta$adapter
+      metadata$adapter_fallback <- isTRUE(adapter_meta$adapter_fallback)
+    }
     if (!is.null(reasoning_mode) && !identical(reasoning_mode, "rationale")) {
       metadata$reasoning_mode <- reasoning_mode
     }
@@ -396,45 +401,65 @@ run_async <- function(
   }
 
   type <- decision_request_type(module$signature@output_type, decisions)
+  active_adapter <- resolve_module_adapter(module)
   provider_result <- tryCatch(
     with_dsprrr_context(invocation_context, {
-      lookup <- cache_structured_lookup(
-        llm,
-        request$payload,
-        type,
-        .cache = .cache,
-        async = TRUE
-      )
-      if (identical(lookup$status, "hit")) {
-        lookup$result
-      } else {
-        provider_span <- lifecycle_start_span(
-          component_kind = "provider",
-          component_name = "chat_structured_async",
-          attributes = list(
-            model = tryCatch(llm$get_model(), error = function(e) {
-              NA_character_
-            }),
-            provider = tryCatch(
-              detect_provider_name(llm),
-              error = function(e) NA_character_
-            ),
-            backend = "async"
+      if (!is.null(active_adapter)) {
+        promises::then(
+          adapter_call_llm_async(
+            adapter = active_adapter,
+            module = module,
+            llm = llm,
+            inputs = inputs,
+            request = request,
+            output_type = type,
+            .cache = .cache
           ),
-          payload = list(prompt = request$payload),
-          parent_id = module_span$call_id,
-          listeners = module_span$listeners
+          function(adapter_res) {
+            adapter_meta$adapter <- adapter_res$adapter
+            adapter_meta$adapter_fallback <- isTRUE(adapter_res$fallback)
+            adapter_res$output
+          }
         )
-        args <- c(prompt_parts(request$payload), list(type = type))
-        run_context <- chat_run_context(llm, "chat_structured_async")
-        if (!is.null(run_context)) {
-          args$run_context <- run_context
+      } else {
+        lookup <- cache_structured_lookup(
+          llm,
+          request$payload,
+          type,
+          .cache = .cache,
+          async = TRUE
+        )
+        if (identical(lookup$status, "hit")) {
+          lookup$result
+        } else {
+          provider_span <- lifecycle_start_span(
+            component_kind = "provider",
+            component_name = "chat_structured_async",
+            attributes = list(
+              model = tryCatch(llm$get_model(), error = function(e) {
+                NA_character_
+              }),
+              provider = tryCatch(
+                detect_provider_name(llm),
+                error = function(e) NA_character_
+              ),
+              backend = "async"
+            ),
+            payload = list(prompt = request$payload),
+            parent_id = module_span$call_id,
+            listeners = module_span$listeners
+          )
+          args <- c(prompt_parts(request$payload), list(type = type))
+          run_context <- chat_run_context(llm, "chat_structured_async")
+          if (!is.null(run_context)) {
+            args$run_context <- run_context
+          }
+          with_dsprrr_otel_parent(
+            module_span$call_id,
+            do.call(llm$chat_structured_async, args),
+            listeners = module_span$listeners
+          )
         }
-        with_dsprrr_otel_parent(
-          module_span$call_id,
-          do.call(llm$chat_structured_async, args),
-          listeners = module_span$listeners
-        )
       }
     }),
     interrupt = function(error) {

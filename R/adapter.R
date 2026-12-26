@@ -1,0 +1,1353 @@
+# Adapter abstraction (ChatAdapter + JSONAdapter with fallback) ------------
+
+#' Base Adapter class for prompt formatting and output parsing
+#'
+#' @description
+#' Adapters decouple a [signature()] and [module()] from how prompts are
+#' rendered for a language model and how responses are parsed back into typed R
+#' values (analogous to DSPy's `Adapter` layer).
+#'
+#' Built-in adapters:
+#' - [JSONAdapter()]: prefers `ellmer`'s native structured outputs
+#'   (`chat_structured()`), with automatic fallback to text JSON extraction and
+#'   repair on failure.
+#' - [ChatAdapter()]: formats inputs, demonstrations, and outputs with
+#'   DSPy-style `[[ ## field ## ]]` section markers over plain `chat()`,
+#'   falling back to [JSONAdapter()] if parsing fails.
+#'
+#' Activate an adapter on a module via `config = list(adapter = ChatAdapter())`
+#' or scope one across calls with [with_adapter()] / [local_adapter()]. When no
+#' adapter is configured, `dsprrr` uses its direct `chat_structured()` path
+#' unchanged.
+#'
+#' @param use_native_function_calling Logical; whether tool-calling modules
+#'   such as [react()] should use `ellmer`'s native tool-calling API (`TRUE`,
+#'   default) or fall back to a text-based ReAct tool loop (`FALSE`).
+#' @param fallback Logical; whether parse or structured-output failures should
+#'   automatically fall back to a secondary parsing strategy (default `TRUE`).
+#'
+#' @return An S7 `Adapter` object.
+#' @export
+#' @family adapters
+#' @examples
+#' ChatAdapter()
+#' JSONAdapter()
+Adapter <- S7::new_class(
+  "Adapter",
+  properties = list(
+    use_native_function_calling = S7::new_property(
+      S7::class_logical,
+      default = TRUE,
+      validator = function(value) {
+        if (!rlang::is_bool(value)) {
+          return("use_native_function_calling must be TRUE or FALSE")
+        }
+        NULL
+      }
+    ),
+    fallback = S7::new_property(
+      S7::class_logical,
+      default = TRUE,
+      validator = function(value) {
+        if (!rlang::is_bool(value)) {
+          return("fallback must be TRUE or FALSE")
+        }
+        NULL
+      }
+    )
+  )
+)
+
+#' JSON adapter with native structured outputs and JSON-repair fallback
+#'
+#' @description
+#' `JSONAdapter()` uses `ellmer`'s native structured output mode
+#' (`chat_structured()`) when `use_native_structured_output = TRUE`. If the
+#' provider call fails or `use_native_structured_output = FALSE`, it prompts
+#' the model to emit JSON matching the signature's output schema and parses the
+#' response with optional JSON repair (stripping code fences, extracting the
+#' outermost JSON object, and removing trailing commas).
+#'
+#' @inheritParams Adapter
+#' @param use_native_structured_output Logical; try `chat_structured()` first
+#'   before falling back to text JSON prompting (default `TRUE`).
+#' @param repair_json Logical; attempt lightweight repair on slightly malformed
+#'   JSON text (code fences, prose wrappers, trailing commas) (default `TRUE`).
+#'
+#' @return An S7 `JSONAdapter` object.
+#' @export
+#' @family adapters
+#' @examples
+#' adapter <- JSONAdapter()
+#' sig <- signature("question -> answer: string, confidence: number")
+#' adapter_format(adapter, sig, list(question = "What is 2 + 2?"))
+#' adapter_parse(adapter, '{"answer": "4", "confidence": 0.99}', sig@output_type)
+JSONAdapter <- S7::new_class(
+  "JSONAdapter",
+  parent = Adapter,
+  properties = list(
+    use_native_structured_output = S7::new_property(
+      S7::class_logical,
+      default = TRUE,
+      validator = function(value) {
+        if (!rlang::is_bool(value)) {
+          return("use_native_structured_output must be TRUE or FALSE")
+        }
+        NULL
+      }
+    ),
+    repair_json = S7::new_property(
+      S7::class_logical,
+      default = TRUE,
+      validator = function(value) {
+        if (!rlang::is_bool(value)) {
+          return("repair_json must be TRUE or FALSE")
+        }
+        NULL
+      }
+    )
+  )
+)
+
+#' Chat adapter with DSPy `[[ ## field ## ]]` markers and JSON fallback
+#'
+#' @description
+#' `ChatAdapter()` renders signature inputs, demonstrations, and output schemas
+#' using DSPy-style `[[ ## field_name ## ]]` markers and parses the model's
+#' plain-text response back into typed fields. When `fallback = TRUE` (the
+#' default), parse failures automatically retry with `fallback_adapter`
+#' (defaulting to [JSONAdapter()]).
+#'
+#' @inheritParams Adapter
+#' @param fallback_adapter Optional `Adapter` used when `ChatAdapter` fails to
+#'   parse the model output and `fallback = TRUE`. Defaults to `NULL`, which
+#'   uses `JSONAdapter()`.
+#'
+#' @return An S7 `ChatAdapter` object.
+#' @export
+#' @family adapters
+#' @examples
+#' adapter <- ChatAdapter()
+#' sig <- signature("question -> answer: string")
+#' adapter_format(adapter, sig, list(question = "What is 2 + 2?"))
+#' adapter_parse(
+#'   adapter,
+#'   "[[ ## answer ## ]]\n4\n\n[[ ## completed ## ]]",
+#'   sig@output_type
+#' )
+ChatAdapter <- S7::new_class(
+  "ChatAdapter",
+  parent = Adapter,
+  properties = list(
+    fallback_adapter = S7::new_property(
+      S7::class_any,
+      default = NULL,
+      validator = function(value) {
+        if (!is.null(value) && !S7::S7_inherits(value, Adapter)) {
+          return("fallback_adapter must be an Adapter object or NULL")
+        }
+        NULL
+      }
+    )
+  )
+)
+
+print_adapter <- function(x, ...) {
+  cli::cli_h3("{class(x)[1]}")
+  cli::cli_bullets(c(
+    "*" = "Native function calling: {x@use_native_function_calling}",
+    "*" = "Fallback enabled: {x@fallback}"
+  ))
+  if (S7::S7_inherits(x, JSONAdapter)) {
+    cli::cli_bullets(c(
+      "*" = "Native structured output: {x@use_native_structured_output}",
+      "*" = "JSON repair: {x@repair_json}"
+    ))
+  }
+  invisible(x)
+}
+
+#' Format a prompt using an Adapter
+#'
+#' @param adapter An [Adapter()] object (such as [ChatAdapter()] or
+#'   [JSONAdapter()]).
+#' @param signature A [signature()] object.
+#' @param inputs Named list of input values.
+#' @param demos Optional list of demonstration examples.
+#' @param ... Additional arguments passed to adapter methods.
+#'
+#' @return A character string prompt formatted by `adapter`.
+#' @export
+#' @family adapters
+adapter_format <- S7::new_generic(
+  "adapter_format",
+  "adapter",
+  function(adapter, signature, inputs, demos = list(), ...) {
+    S7::S7_dispatch()
+  }
+)
+
+#' Parse model output using an Adapter
+#'
+#' @param adapter An [Adapter()] object (such as [ChatAdapter()] or
+#'   [JSONAdapter()]).
+#' @param response Character string (or already-structured value) returned by
+#'   the model.
+#' @param output_type An `ellmer` output type object (such as
+#'   `signature@output_type`).
+#' @param ... Additional arguments passed to adapter methods.
+#'
+#' @return Parsed and type-coerced R output matching `output_type`.
+#' @export
+#' @family adapters
+adapter_parse <- S7::new_generic(
+  "adapter_parse",
+  "adapter",
+  function(adapter, response, output_type, ...) {
+    S7::S7_dispatch()
+  }
+)
+
+# Output schema inspection helpers ----------------------------------------
+
+#' Return named output field specs for an ellmer output type
+#' @noRd
+adapter_output_specs <- function(output_type) {
+  if (inherits(output_type, "ellmer::TypeObject")) {
+    props <- output_type@properties
+    keep <- !vapply(props, inherits, logical(1), what = "ellmer::TypeIgnore")
+    return(props[keep])
+  }
+  list(output = output_type)
+}
+
+#' Describe an ellmer type concisely for adapter prompts
+#' @noRd
+adapter_type_label <- function(type_spec) {
+  if (inherits(type_spec, "ellmer::TypeBasic")) {
+    return(type_spec@type)
+  }
+  if (inherits(type_spec, "ellmer::TypeEnum")) {
+    return(paste0(
+      "one of: ",
+      paste(sprintf('"%s"', type_spec@values), collapse = ", ")
+    ))
+  }
+  if (inherits(type_spec, "ellmer::TypeArray")) {
+    return(paste0("JSON array of ", adapter_type_label(type_spec@items)))
+  }
+  if (inherits(type_spec, "ellmer::TypeObject")) {
+    fields <- names(type_spec@properties)
+    return(paste0("JSON object {", paste(fields, collapse = ", "), "}"))
+  }
+  "value"
+}
+
+#' Convert an adapter-parsed value into the signature output contract
+#' @noRd
+adapter_coerce_output <- function(parsed, output_type) {
+  is_object <- inherits(output_type, "ellmer::TypeObject")
+  specs <- adapter_output_specs(output_type)
+  field_names <- names(specs)
+
+  if (!is_object) {
+    val <- if (
+      is.list(parsed) &&
+        !is.null(names(parsed)) &&
+        length(parsed) == 1L &&
+        names(parsed)[[1L]] %in% c("output", "answer", "result")
+    ) {
+      parsed[[1L]]
+    } else {
+      parsed
+    }
+    return(tryCatch(
+      rlm_coerce_value_to_type(val, output_type, path = "output"),
+      error = function(e) {
+        cli::cli_abort(
+          c(
+            "Adapter could not coerce output to expected type",
+            "x" = conditionMessage(e)
+          ),
+          class = "dsprrr_adapter_parse_error",
+          parent = e
+        )
+      }
+    ))
+  }
+
+  if (!is.list(parsed) || is.null(names(parsed))) {
+    cli::cli_abort(
+      "Adapter expected a named list of output fields: {.field {field_names}}",
+      class = "dsprrr_adapter_parse_error"
+    )
+  }
+
+  required_fields <- field_names[vapply(
+    specs,
+    function(spec) tryCatch(isTRUE(spec@required), error = function(e) TRUE),
+    logical(1)
+  )]
+  missing <- setdiff(required_fields, names(parsed))
+  if (length(missing) > 0L) {
+    cli::cli_abort(
+      c(
+        "Adapter output is missing required fields",
+        "x" = "Missing: {.field {missing}}",
+        "i" = "Expected: {.field {field_names}}"
+      ),
+      class = "dsprrr_adapter_parse_error"
+    )
+  }
+
+  present <- intersect(field_names, names(parsed))
+  result <- vector("list", length(present))
+  names(result) <- present
+  for (field in present) {
+    result[[field]] <- tryCatch(
+      rlm_coerce_value_to_type(parsed[[field]], specs[[field]], path = field),
+      error = function(e) {
+        cli::cli_abort(
+          c(
+            "Adapter could not coerce field {.field {field}}",
+            "x" = conditionMessage(e)
+          ),
+          class = "dsprrr_adapter_parse_error",
+          parent = e
+        )
+      }
+    )
+  }
+  result
+}
+
+# ChatAdapter format & parse ----------------------------------------------
+
+#' Format a value for a ChatAdapter marker block
+#' @noRd
+chat_adapter_format_value <- function(value) {
+  if (is.null(value)) {
+    return("null")
+  }
+  if (is.list(value) || (is.atomic(value) && length(value) > 1L)) {
+    return(as.character(jsonlite::toJSON(
+      value,
+      auto_unbox = TRUE,
+      pretty = FALSE
+    )))
+  }
+  if (is.logical(value)) {
+    return(if (isTRUE(value)) "true" else "false")
+  }
+  as.character(value)
+}
+
+#' Parse a single raw section string for a ChatAdapter field
+#' @noRd
+chat_adapter_parse_field <- function(raw_text, type_spec, field_name) {
+  trimmed <- trimws(raw_text)
+  if (inherits(type_spec, "ellmer::TypeBasic")) {
+    if (identical(type_spec@type, "string")) {
+      return(trimmed)
+    }
+    if (identical(type_spec@type, "boolean")) {
+      return(trimmed)
+    }
+    if (type_spec@type %in% c("number", "integer")) {
+      return(trimmed)
+    }
+  }
+  if (inherits(type_spec, "ellmer::TypeEnum")) {
+    # Strip optional surrounding quotes
+    unquoted <- gsub('^"(.*)"$', "\\1", trimmed)
+    unquoted <- gsub("^'(.*)'$", "\\1", unquoted)
+    return(unquoted)
+  }
+  if (
+    inherits(type_spec, "ellmer::TypeArray") ||
+      inherits(type_spec, "ellmer::TypeObject")
+  ) {
+    parsed <- tryCatch(
+      adapter_parse_json_text(trimmed, repair = TRUE),
+      error = function(e) {
+        cli::cli_abort(
+          c(
+            "Could not parse JSON for ChatAdapter field {.field {field_name}}",
+            "x" = conditionMessage(e)
+          ),
+          class = "dsprrr_adapter_parse_error",
+          parent = e
+        )
+      }
+    )
+    return(parsed)
+  }
+  trimmed
+}
+
+S7::method(adapter_format, ChatAdapter) <- function(
+  adapter,
+  signature,
+  inputs,
+  demos = list(),
+  ...
+) {
+  if (!S7::S7_inherits(signature, Signature)) {
+    cli::cli_abort("{.arg signature} must be a Signature object")
+  }
+
+  output_specs <- adapter_output_specs(signature@output_type)
+  output_names <- names(output_specs)
+
+  parts <- character()
+
+  # Field descriptions & format instructions
+  input_desc <- vapply(
+    signature@inputs,
+    function(spec) {
+      desc <- spec$description %||% ""
+      if (nzchar(desc)) {
+        paste0("- `", spec$name, "`: ", desc)
+      } else {
+        paste0("- `", spec$name, "`")
+      }
+    },
+    character(1)
+  )
+  output_desc <- vapply(
+    output_names,
+    function(name) {
+      spec <- output_specs[[name]]
+      type_lbl <- adapter_type_label(spec)
+      desc <- tryCatch(spec@description, error = function(e) NULL)
+      if (is.character(desc) && length(desc) == 1L && nzchar(desc)) {
+        paste0("- `", name, "` (", type_lbl, "): ", desc)
+      } else {
+        paste0("- `", name, "` (", type_lbl, ")")
+      }
+    },
+    character(1)
+  )
+
+  format_lines <- c(
+    if (nzchar(signature@instructions)) c(signature@instructions, ""),
+    if (length(input_desc) > 0L) c("Your input fields are:", input_desc, ""),
+    "Your output fields are:",
+    output_desc,
+    "",
+    "All interactions will be structured in the following format, with the appropriate values filled in:",
+    vapply(
+      output_names,
+      function(name) paste0("[[ ## ", name, " ## ]]\n{", name, "}"),
+      character(1)
+    ),
+    "[[ ## completed ## ]]"
+  )
+  parts <- c(parts, paste(format_lines, collapse = "\n"))
+
+  # Format demonstrations
+  if (length(demos) > 0L) {
+    demo_blocks <- vapply(
+      demos,
+      function(demo) {
+        block <- character()
+        if (is.list(demo$inputs)) {
+          for (name in names(demo$inputs)) {
+            block <- c(
+              block,
+              paste0("[[ ## ", name, " ## ]]"),
+              chat_adapter_format_value(demo$inputs[[name]])
+            )
+          }
+        }
+        out <- demo$output
+        if (!is.null(out)) {
+          if (length(output_names) == 1L && !is.list(out)) {
+            block <- c(
+              block,
+              paste0("[[ ## ", output_names[[1L]], " ## ]]"),
+              chat_adapter_format_value(out)
+            )
+          } else if (is.list(out) && !is.null(names(out))) {
+            for (name in intersect(output_names, names(out))) {
+              block <- c(
+                block,
+                paste0("[[ ## ", name, " ## ]]"),
+                chat_adapter_format_value(out[[name]])
+              )
+            }
+          }
+        }
+        block <- c(block, "[[ ## completed ## ]]")
+        paste(block, collapse = "\n")
+      },
+      character(1)
+    )
+    parts <- c(
+      parts,
+      paste(c("Examples:", "", demo_blocks), collapse = "\n\n")
+    )
+  }
+
+  # Format current inputs
+  input_lines <- character()
+  for (name in names(inputs)) {
+    input_lines <- c(
+      input_lines,
+      paste0("[[ ## ", name, " ## ]]"),
+      format_prompt_value(inputs[[name]])
+    )
+  }
+  input_lines <- c(
+    input_lines,
+    paste0(
+      "Respond with the corresponding output fields, starting with `[[ ## ",
+      output_names[[1L]],
+      " ## ]]`, and ending with `[[ ## completed ## ]]`."
+    )
+  )
+  parts <- c(parts, paste(input_lines, collapse = "\n"))
+
+  paste(parts, collapse = "\n\n")
+}
+
+S7::method(adapter_parse, ChatAdapter) <- function(
+  adapter,
+  response,
+  output_type,
+  ...
+) {
+  if (!is.character(response) || length(response) != 1L || is.na(response)) {
+    cli::cli_abort(
+      "ChatAdapter requires a single character response string",
+      class = "dsprrr_adapter_parse_error"
+    )
+  }
+
+  output_specs <- adapter_output_specs(output_type)
+  output_names <- names(output_specs)
+
+  pattern <- "\\[\\[\\s*##\\s*([A-Za-z0-9_.-]+)\\s*##\\s*\\]\\]"
+  matches <- gregexpr(pattern, response, perl = TRUE)[[1L]]
+  if (length(matches) == 1L && matches[[1L]] == -1L) {
+    cli::cli_abort(
+      c(
+        "ChatAdapter found no `[[ ## field ## ]]` markers in response",
+        "i" = "Expected markers for: {.field {output_names}}"
+      ),
+      class = "dsprrr_adapter_parse_error"
+    )
+  }
+
+  match_lengths <- attr(matches, "match.length")
+  headers <- regmatches(response, gregexpr(pattern, response, perl = TRUE))[[
+    1L
+  ]]
+  field_keys <- vapply(
+    headers,
+    function(h) {
+      trimws(sub("^\\[\\[\\s*##\\s*(.*?)\\s*##\\s*\\]\\]$", "\\1", h))
+    },
+    character(1)
+  )
+
+  sections <- list()
+  for (i in seq_along(matches)) {
+    key <- field_keys[[i]]
+    if (identical(tolower(key), "completed")) {
+      next
+    }
+    start_pos <- matches[[i]] + match_lengths[[i]]
+    end_pos <- if (i < length(matches)) {
+      matches[[i + 1L]] - 1L
+    } else {
+      nchar(response)
+    }
+    raw_val <- if (end_pos >= start_pos) {
+      substr(response, start_pos, end_pos)
+    } else {
+      ""
+    }
+    sections[[key]] <- raw_val
+  }
+
+  # For single non-object outputs, allow matching either the field name or
+  # any single extracted section if only one field was expected
+  if (
+    !inherits(output_type, "ellmer::TypeObject") &&
+      !"output" %in% names(sections) &&
+      length(sections) == 1L
+  ) {
+    sections[["output"]] <- sections[[1L]]
+  }
+
+  parsed <- list()
+  for (name in intersect(output_names, names(sections))) {
+    parsed[[name]] <- chat_adapter_parse_field(
+      sections[[name]],
+      output_specs[[name]],
+      field_name = name
+    )
+  }
+
+  adapter_coerce_output(parsed, output_type)
+}
+
+# JSONAdapter format & parse ----------------------------------------------
+
+#' Extract and optionally repair JSON text from an LLM response
+#' @noRd
+adapter_repair_json_text <- function(text) {
+  cleaned <- trimws(text)
+
+  # Strip markdown code fences ```json ... ``` or ``` ... ```
+  fence_match <- regexpr(
+    "```(?:json|JSON)?\\s*\\n([\\s\\S]*?)\\n?```",
+    cleaned,
+    perl = TRUE
+  )
+  if (fence_match[[1L]] != -1L) {
+    block <- regmatches(cleaned, fence_match)
+    cleaned <- sub("^```(?:json|JSON)?\\s*\\n?", "", block, perl = TRUE)
+    cleaned <- sub("\\n?```$", "", cleaned, perl = TRUE)
+    cleaned <- trimws(cleaned)
+  }
+
+  # If prose wraps a JSON object or array, extract the outermost container
+  if (!grepl("^\\s*[\\{\\[]", cleaned)) {
+    obj_start <- regexpr("\\{", cleaned)
+    arr_start <- regexpr("\\[", cleaned)
+    starts <- c(obj_start[[1L]], arr_start[[1L]])
+    starts <- starts[starts > 0L]
+    if (length(starts) > 0L) {
+      first_pos <- min(starts)
+      open_char <- substr(cleaned, first_pos, first_pos)
+      close_char <- if (identical(open_char, "{")) "}" else "]"
+      # Find last matching closing delimiter
+      chars <- strsplit(cleaned, "", fixed = TRUE)[[1L]]
+      close_positions <- which(chars == close_char)
+      if (length(close_positions) > 0L) {
+        last_pos <- max(close_positions)
+        if (last_pos >= first_pos) {
+          cleaned <- substr(cleaned, first_pos, last_pos)
+        }
+      }
+    }
+  }
+
+  # Remove trailing commas before closing } or ]
+  cleaned <- gsub(",\\s*([\\}\\]])", "\\1", cleaned, perl = TRUE)
+  trimws(cleaned)
+}
+
+#' Parse JSON text with optional lightweight repair
+#' @noRd
+adapter_parse_json_text <- function(text, repair = TRUE) {
+  if (!is.character(text) || length(text) != 1L || is.na(text)) {
+    cli::cli_abort(
+      "JSONAdapter requires a single character response string",
+      class = "dsprrr_adapter_parse_error"
+    )
+  }
+
+  first_try <- tryCatch(
+    jsonlite::fromJSON(text, simplifyVector = FALSE),
+    error = function(e) e
+  )
+  if (!inherits(first_try, "error")) {
+    return(first_try)
+  }
+
+  if (!isTRUE(repair)) {
+    cli::cli_abort(
+      c(
+        "JSONAdapter failed to parse JSON response",
+        "x" = conditionMessage(first_try)
+      ),
+      class = "dsprrr_adapter_parse_error",
+      parent = first_try
+    )
+  }
+
+  repaired <- adapter_repair_json_text(text)
+  tryCatch(
+    jsonlite::fromJSON(repaired, simplifyVector = FALSE),
+    error = function(e) {
+      cli::cli_abort(
+        c(
+          "JSONAdapter failed to parse JSON response even after repair",
+          "x" = conditionMessage(e)
+        ),
+        class = "dsprrr_adapter_parse_error",
+        parent = e
+      )
+    }
+  )
+}
+
+S7::method(adapter_format, JSONAdapter) <- function(
+  adapter,
+  signature,
+  inputs,
+  demos = list(),
+  ...
+) {
+  if (!S7::S7_inherits(signature, Signature)) {
+    cli::cli_abort("{.arg signature} must be a Signature object")
+  }
+
+  output_specs <- adapter_output_specs(signature@output_type)
+  output_names <- names(output_specs)
+
+  parts <- character()
+  if (nzchar(signature@instructions)) {
+    parts <- c(parts, signature@instructions)
+  }
+
+  schema_lines <- vapply(
+    output_names,
+    function(name) {
+      paste0('  "', name, '": <', adapter_type_label(output_specs[[name]]), ">")
+    },
+    character(1)
+  )
+  parts <- c(
+    parts,
+    paste(
+      c(
+        "Respond with a valid JSON object containing these fields:",
+        "{",
+        paste(schema_lines, collapse = ",\n"),
+        "}"
+      ),
+      collapse = "\n"
+    )
+  )
+
+  if (length(demos) > 0L) {
+    demo_lines <- character()
+    for (i in seq_along(demos)) {
+      demo <- demos[[i]]
+      demo_lines <- c(demo_lines, paste0("Example ", i, ":"))
+      if (is.list(demo$inputs)) {
+        for (name in names(demo$inputs)) {
+          demo_lines <- c(
+            demo_lines,
+            paste0(name, ": ", format_prompt_value(demo$inputs[[name]]))
+          )
+        }
+      }
+      out <- demo$output
+      if (!is.null(out)) {
+        out_obj <- if (is.list(out) && !is.null(names(out))) {
+          out
+        } else {
+          stats::setNames(list(out), output_names[[1L]])
+        }
+        demo_lines <- c(
+          demo_lines,
+          paste0(
+            "JSON: ",
+            as.character(jsonlite::toJSON(
+              out_obj,
+              auto_unbox = TRUE,
+              pretty = FALSE
+            ))
+          )
+        )
+      }
+      demo_lines <- c(demo_lines, "")
+    }
+    parts <- c(parts, paste(demo_lines, collapse = "\n"))
+  }
+
+  input_text <- format_inputs(inputs, signature@inputs)
+  parts <- c(parts, input_text, "Return ONLY the JSON object.")
+
+  paste(parts, collapse = "\n\n")
+}
+
+S7::method(adapter_parse, JSONAdapter) <- function(
+  adapter,
+  response,
+  output_type,
+  ...
+) {
+  parsed <- if (is.character(response) && length(response) == 1L) {
+    adapter_parse_json_text(response, repair = adapter@repair_json)
+  } else {
+    response
+  }
+  adapter_coerce_output(parsed, output_type)
+}
+
+# Task-local scoping ------------------------------------------------------
+
+#' Scope an Adapter to a block of code or function
+#'
+#' @description
+#' `with_adapter()` evaluates `code` with a task-local [Adapter()] (such as
+#' [ChatAdapter()] or [JSONAdapter()]). `local_adapter()` binds the adapter
+#' until the calling function exits. `get_adapter()` returns the currently
+#' scoped adapter, or `NULL` when none is active.
+#'
+#' Modules that specify `config = list(adapter = ...)` take precedence over the
+#' scoped adapter.
+#'
+#' @param adapter An [Adapter()] object, or `NULL` to clear the scoped adapter
+#'   within the block.
+#' @param code Expression to evaluate with the scoped adapter.
+#' @param .env Environment whose exit ends the scope for `local_adapter()`.
+#'
+#' @return `with_adapter()` returns the value of `code`. `local_adapter()`
+#'   returns `NULL` invisibly. `get_adapter()` returns the active `Adapter` or
+#'   `NULL`.
+#' @export
+#' @family adapters
+#' @examples
+#' get_adapter()
+#' with_adapter(ChatAdapter(), {
+#'   get_adapter()
+#' })
+with_adapter <- function(adapter, code) {
+  if (!is.null(adapter) && !S7::S7_inherits(adapter, Adapter)) {
+    cli::cli_abort(
+      "{.arg adapter} must be an Adapter object or {.code NULL}",
+      class = "dsprrr_adapter_config_error"
+    )
+  }
+  with_dsprrr_context(list(adapter = adapter), code)
+}
+
+#' @rdname with_adapter
+#' @export
+local_adapter <- function(adapter, .env = parent.frame()) {
+  if (!is.null(adapter) && !S7::S7_inherits(adapter, Adapter)) {
+    cli::cli_abort(
+      "{.arg adapter} must be an Adapter object or {.code NULL}",
+      class = "dsprrr_adapter_config_error"
+    )
+  }
+  local_dsprrr_context(list(adapter = adapter), .env = .env)
+  invisible(NULL)
+}
+
+#' @rdname with_adapter
+#' @export
+get_adapter <- function() {
+  if (dsprrr_context_has("adapter")) {
+    return(dsprrr_context_get("adapter"))
+  }
+  NULL
+}
+
+#' Resolve effective Adapter for a module
+#' @noRd
+resolve_module_adapter <- function(module = NULL) {
+  if (!is.null(module) && is.list(module$config)) {
+    mod_adapter <- module$config[["adapter", exact = TRUE]]
+    if (!is.null(mod_adapter)) {
+      if (!S7::S7_inherits(mod_adapter, Adapter)) {
+        cli::cli_abort(
+          "{.field config$adapter} must be an Adapter object or {.code NULL}",
+          class = "dsprrr_adapter_config_error"
+        )
+      }
+      return(mod_adapter)
+    }
+  }
+  get_adapter()
+}
+
+# Execution helpers -------------------------------------------------------
+
+#' Build an adapter-formatted multimodal payload when content inputs are present
+#' @noRd
+adapter_build_payload <- function(prompt_text, inputs = list()) {
+  content_inputs <- unname(Filter(is_content_input, inputs))
+  if (length(content_inputs) > 0L) {
+    c(list(ellmer::ContentText(prompt_text)), content_inputs)
+  } else {
+    prompt_text
+  }
+}
+
+#' Invoke plain text chat on an ellmer Chat
+#' @noRd
+adapter_chat_text <- function(llm, payload) {
+  parts <- prompt_parts(payload)
+  args <- parts
+  chat_formals <- names(formals(llm$chat))
+  if ("echo" %in% chat_formals) {
+    args$echo <- "none"
+  }
+  response <- do.call(llm$chat, args)
+  if (is.character(response) && length(response) == 1L) {
+    return(response)
+  }
+  turn <- tryCatch(llm$last_turn(role = "assistant"), error = function(e) NULL)
+  if (!is.null(turn) && inherits(turn, "S7_object")) {
+    text <- tryCatch(turn@text, error = function(e) NULL)
+    if (is.character(text) && length(text) == 1L) {
+      return(text)
+    }
+  }
+  as.character(response)[[1L]]
+}
+
+#' Execute a module request through an active Adapter (sync)
+#' @noRd
+adapter_call_llm <- function(
+  adapter,
+  module,
+  llm,
+  inputs,
+  request,
+  output_type,
+  .cache = NULL,
+  rollout_id = NULL,
+  .observer = NULL
+) {
+  demos <- if (inherits(module, "PredictModule")) {
+    module$demos %||% list()
+  } else {
+    list()
+  }
+  sig <- module$signature
+
+  if (S7::S7_inherits(adapter, ChatAdapter)) {
+    formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+    payload <- adapter_build_payload(formatted, inputs)
+    text_response <- adapter_chat_text(llm, payload)
+    parsed <- tryCatch(
+      adapter_parse(adapter, text_response, output_type),
+      dsprrr_adapter_parse_error = function(e) e
+    )
+    if (!inherits(parsed, "dsprrr_adapter_parse_error")) {
+      return(list(
+        output = parsed,
+        adapter = "ChatAdapter",
+        fallback = FALSE,
+        prompt = formatted
+      ))
+    }
+
+    if (!isTRUE(adapter@fallback)) {
+      rlang::cnd_signal(parsed)
+    }
+
+    fb <- adapter@fallback_adapter %||% JSONAdapter()
+    fb_res <- adapter_call_llm(
+      adapter = fb,
+      module = module,
+      llm = llm,
+      inputs = inputs,
+      request = request,
+      output_type = output_type,
+      .cache = .cache,
+      rollout_id = rollout_id,
+      .observer = .observer
+    )
+    fb_res$adapter <- paste0("ChatAdapter->", fb_res$adapter)
+    fb_res$fallback <- TRUE
+    return(fb_res)
+  }
+
+  if (S7::S7_inherits(adapter, JSONAdapter)) {
+    if (isTRUE(adapter@use_native_structured_output)) {
+      native_res <- tryCatch(
+        call_llm_request(
+          llm = llm,
+          request = request,
+          output_type = output_type,
+          .cache = .cache,
+          rollout_id = rollout_id,
+          .observer = .observer
+        ),
+        error = function(e) e
+      )
+      if (!inherits(native_res, "error")) {
+        return(list(
+          output = native_res,
+          adapter = "JSONAdapter",
+          fallback = FALSE,
+          prompt = request$full_prompt
+        ))
+      }
+      if (!isTRUE(adapter@fallback)) {
+        rlang::cnd_signal(native_res)
+      }
+    }
+
+    formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+    payload <- adapter_build_payload(formatted, inputs)
+    text_response <- adapter_chat_text(llm, payload)
+    parsed <- adapter_parse(adapter, text_response, output_type)
+    return(list(
+      output = parsed,
+      adapter = "JSONAdapter",
+      fallback = isTRUE(adapter@use_native_structured_output),
+      prompt = formatted
+    ))
+  }
+
+  # Custom Adapter subclass: use adapter_format + chat + adapter_parse
+  formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+  payload <- adapter_build_payload(formatted, inputs)
+  text_response <- adapter_chat_text(llm, payload)
+  parsed <- adapter_parse(adapter, text_response, output_type)
+  list(
+    output = parsed,
+    adapter = class(adapter)[1L],
+    fallback = FALSE,
+    prompt = formatted
+  )
+}
+
+#' Execute a module request through an active Adapter (async)
+#' @noRd
+adapter_call_llm_async <- function(
+  adapter,
+  module,
+  llm,
+  inputs,
+  request,
+  output_type,
+  .cache = NULL
+) {
+  demos <- if (inherits(module, "PredictModule")) {
+    module$demos %||% list()
+  } else {
+    list()
+  }
+  sig <- module$signature
+
+  call_chat_async <- function(payload) {
+    chat_async <- tryCatch(llm[["chat_async"]], error = function(e) NULL)
+    if (!is.function(chat_async)) {
+      cli::cli_abort(
+        "Async adapter execution requires {.code chat_async()} on the Chat",
+        class = "dsprrr_async_chat_method_unsupported"
+      )
+    }
+    res <- do.call(chat_async, prompt_parts(payload))
+    if (inherits(res, "promise")) res else promises::promise_resolve(res)
+  }
+
+  if (S7::S7_inherits(adapter, ChatAdapter)) {
+    formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+    payload <- adapter_build_payload(formatted, inputs)
+    return(promises::then(
+      call_chat_async(payload),
+      onFulfilled = function(text_response) {
+        parsed <- tryCatch(
+          adapter_parse(adapter, text_response, output_type),
+          dsprrr_adapter_parse_error = function(e) e
+        )
+        if (!inherits(parsed, "dsprrr_adapter_parse_error")) {
+          return(list(
+            output = parsed,
+            adapter = "ChatAdapter",
+            fallback = FALSE
+          ))
+        }
+        if (!isTRUE(adapter@fallback)) {
+          rlang::cnd_signal(parsed)
+        }
+        fb <- adapter@fallback_adapter %||% JSONAdapter()
+        promises::then(
+          adapter_call_llm_async(
+            adapter = fb,
+            module = module,
+            llm = llm,
+            inputs = inputs,
+            request = request,
+            output_type = output_type,
+            .cache = .cache
+          ),
+          function(fb_res) {
+            fb_res$adapter <- paste0("ChatAdapter->", fb_res$adapter)
+            fb_res$fallback <- TRUE
+            fb_res
+          }
+        )
+      }
+    ))
+  }
+
+  if (S7::S7_inherits(adapter, JSONAdapter)) {
+    json_text_fallback <- function(was_fallback) {
+      formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+      payload <- adapter_build_payload(formatted, inputs)
+      promises::then(
+        call_chat_async(payload),
+        function(text_response) {
+          list(
+            output = adapter_parse(adapter, text_response, output_type),
+            adapter = "JSONAdapter",
+            fallback = was_fallback
+          )
+        }
+      )
+    }
+
+    if (isTRUE(adapter@use_native_structured_output)) {
+      args <- c(prompt_parts(request$payload), list(type = output_type))
+      native_promise <- tryCatch(
+        {
+          res <- do.call(llm$chat_structured_async, args)
+          if (inherits(res, "promise")) res else promises::promise_resolve(res)
+        },
+        error = function(e) promises::promise_reject(e)
+      )
+      return(promises::then(
+        native_promise,
+        onFulfilled = function(val) {
+          list(output = val, adapter = "JSONAdapter", fallback = FALSE)
+        },
+        onRejected = function(err) {
+          if (!isTRUE(adapter@fallback)) {
+            rlang::cnd_signal(err)
+          }
+          json_text_fallback(TRUE)
+        }
+      ))
+    }
+
+    return(json_text_fallback(FALSE))
+  }
+
+  formatted <- adapter_format(adapter, sig, inputs, demos = demos)
+  payload <- adapter_build_payload(formatted, inputs)
+  promises::then(
+    call_chat_async(payload),
+    function(text_response) {
+      list(
+        output = adapter_parse(adapter, text_response, output_type),
+        adapter = class(adapter)[1L],
+        fallback = FALSE
+      )
+    }
+  )
+}
+
+# Text-based ReAct tool loop when use_native_function_calling = FALSE -----
+
+#' Format ReAct tool descriptions for text-based tool calling
+#' @noRd
+adapter_format_react_tools <- function(tools) {
+  if (length(tools) == 0L) {
+    return("(no tools available)")
+  }
+  vapply(
+    tools,
+    function(tool) {
+      arg_names <- names(tool@arguments@properties)
+      sig_str <- paste0(tool@name, "(", paste(arg_names, collapse = ", "), ")")
+      paste0("- ", sig_str, ": ", tool@description %||% "")
+    },
+    character(1)
+  ) |>
+    paste(collapse = "\n")
+}
+
+#' Parse a text-based ReAct action turn
+#' @noRd
+adapter_parse_react_action <- function(text) {
+  extract_field <- function(name) {
+    pattern <- paste0(
+      "(?:\\[\\[\\s*##\\s*",
+      name,
+      "\\s*##\\s*\\]\\]|",
+      name,
+      ":)\\s*([\\s\\S]*?)(?=(?:\\[\\[\\s*##|\\n(?:Thought|Action|Action Input|Final Answer):|$))"
+    )
+    m <- regexec(pattern, text, perl = TRUE, ignore.case = TRUE)
+    caps <- regmatches(text, m)[[1L]]
+    if (length(caps) >= 2L) trimws(caps[[2L]]) else NULL
+  }
+
+  action <- extract_field("Action")
+  action_input <- extract_field("Action Input")
+  thought <- extract_field("Thought")
+  list(thought = thought, action = action, action_input = action_input)
+}
+
+#' Execute ReactModule using text-based tool calling (no native tool API)
+#' @noRd
+react_forward_text_tools <- function(
+  module,
+  inputs,
+  request,
+  llm,
+  adapter,
+  trace = TRUE
+) {
+  start_time <- Sys.time()
+  turns_before <- batch_chat_turns(llm)
+  tool_map <- stats::setNames(
+    module$tools,
+    vapply(module$tools, function(t) t@name, character(1))
+  )
+
+  tool_instructions <- paste(
+    c(
+      request$full_prompt,
+      "",
+      "Available tools:",
+      adapter_format_react_tools(module$tools),
+      "",
+      "On each step, respond using:",
+      "Thought: <your reasoning>",
+      "Action: <tool_name or finish>",
+      "Action Input: <JSON object of tool arguments, or {}>"
+    ),
+    collapse = "\n"
+  )
+
+  trajectory <- list()
+  current_prompt <- tool_instructions
+  iterations <- 0L
+
+  for (step in seq_len(module$max_iterations + 1L)) {
+    reply <- adapter_chat_text(llm, current_prompt)
+    parsed <- adapter_parse_react_action(reply)
+    action_name <- trimws(parsed$action %||% "finish")
+
+    if (
+      identical(tolower(action_name), "finish") ||
+        !nzchar(action_name) ||
+        length(tool_map) == 0L
+    ) {
+      trajectory <- append(
+        trajectory,
+        list(list(
+          iteration = step,
+          thought = parsed$thought,
+          action = "finish",
+          observation = NULL
+        ))
+      )
+      break
+    }
+
+    iterations <- iterations + 1L
+    if (iterations > module$max_iterations) {
+      cli::cli_abort(
+        "ReAct exceeded max_iterations ({module$max_iterations})",
+        class = "dsprrr_react_iteration_limit"
+      )
+    }
+
+    tool <- tool_map[[action_name]]
+    observation <- if (is.null(tool)) {
+      paste0("Error: Unknown tool '", action_name, "'.")
+    } else {
+      args <- if (
+        !is.null(parsed$action_input) && nzchar(parsed$action_input)
+      ) {
+        tryCatch(
+          adapter_parse_json_text(parsed$action_input, repair = TRUE),
+          error = function(e) list()
+        )
+      } else {
+        list()
+      }
+      if (!is.list(args)) {
+        args <- list(args)
+      }
+      tryCatch(
+        {
+          res <- do.call(tool, args)
+          if (is.character(res) && length(res) == 1L) {
+            res
+          } else {
+            as.character(jsonlite::toJSON(res, auto_unbox = TRUE))
+          }
+        },
+        error = function(e) paste0("Tool error: ", conditionMessage(e))
+      )
+    }
+
+    trajectory <- append(
+      trajectory,
+      list(list(
+        iteration = step,
+        thought = parsed$thought,
+        action = action_name,
+        action_input = parsed$action_input,
+        observation = observation
+      ))
+    )
+
+    current_prompt <- paste0(
+      "Observation: ",
+      observation,
+      "\nContinue with Thought / Action / Action Input (use Action: finish when ready)."
+    )
+  }
+
+  # Finalize through the active adapter
+  final_res <- adapter_call_llm(
+    adapter = adapter,
+    module = module,
+    llm = llm,
+    inputs = inputs,
+    request = build_prompt_request(
+      prompt = "Based on the trajectory above, provide the final structured answer.",
+      instructions = module$signature@instructions %||% "",
+      inputs = inputs
+    ),
+    output_type = module$signature@output_type,
+    .cache = FALSE
+  )
+
+  end_time <- Sys.time()
+  latency_ms <- as.numeric(difftime(end_time, start_time, units = "secs")) *
+    1000
+  usage <- chat_usage_metadata(llm, turns_before = turns_before)
+  model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
+
+  metadata <- list(
+    timestamp = end_time,
+    model = model,
+    prompt = request$prompt,
+    instructions = module$signature@instructions,
+    iterations = iterations,
+    trajectory = trajectory,
+    native_function_calling = FALSE,
+    adapter = final_res$adapter,
+    adapter_fallback = isTRUE(final_res$fallback),
+    input_tokens = usage$input_tokens,
+    output_tokens = usage$output_tokens,
+    cached_input_tokens = usage$cached_input_tokens,
+    total_tokens = usage$total_tokens,
+    cost = usage$cost,
+    latency_ms = latency_ms
+  )
+
+  if (trace) {
+    trace_entry <- list(
+      timestamp = end_time,
+      inputs = inputs,
+      output = final_res$output,
+      prompt = request$full_prompt,
+      instructions = module$signature@instructions,
+      iterations = iterations,
+      trajectory = trajectory,
+      adapter = final_res$adapter,
+      latency_ms = latency_ms,
+      tokens = usage,
+      cost = usage$cost,
+      model = model
+    )
+    module$state$traces <- append(module$state$traces, list(trace_entry))
+    add_to_global_history(trace_entry, source = "ReactModule")
+  }
+
+  tibble::tibble(
+    output = list(final_res$output),
+    chat = list(llm),
+    metadata = list(metadata)
+  )
+}

@@ -74,6 +74,7 @@ Suggests:
     yardstick
 Collate:
     'accessors.R'
+    'adapter.R'
     'artifact-codec.R'
     'artifact-manifest.R'
     'artifact-phases.R'

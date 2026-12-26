@@ -1198,15 +1198,35 @@ process_batch_item <- function(
     invisible(NULL)
   }
 
+  active_adapter <- resolve_module_adapter(module)
+  adapter_meta <- NULL
   decoded <- tryCatch(
     module_structured_call(module, function(output_type) {
-      call_llm_request(
-        llm = llm,
-        request = request,
-        output_type = output_type,
-        .cache = .cache,
-        .observer = cache_observer
-      )
+      if (!is.null(active_adapter)) {
+        adapter_res <- adapter_call_llm(
+          adapter = active_adapter,
+          module = module,
+          llm = llm,
+          inputs = input_set,
+          request = request,
+          output_type = output_type,
+          .cache = .cache,
+          .observer = cache_observer
+        )
+        adapter_meta <<- list(
+          adapter = adapter_res$adapter,
+          adapter_fallback = isTRUE(adapter_res$fallback)
+        )
+        adapter_res$output
+      } else {
+        call_llm_request(
+          llm = llm,
+          request = request,
+          output_type = output_type,
+          .cache = .cache,
+          .observer = cache_observer
+        )
+      }
     }),
     error = function(e) e
   )
@@ -1232,6 +1252,10 @@ process_batch_item <- function(
   )
   if (is.null(error) && !is.null(decoded$decisions)) {
     metadata$decisions <- decoded$decisions
+  }
+  if (is.null(error) && !is.null(adapter_meta)) {
+    metadata$adapter <- adapter_meta$adapter
+    metadata$adapter_fallback <- adapter_meta$adapter_fallback
   }
   if (
     is.null(error) &&
