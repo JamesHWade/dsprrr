@@ -216,7 +216,8 @@ OptimizerControl <- S7::new_class(
 #' completed proposal and evaluation row. A provider request that finishes
 #' after the previous checkpoint was written but before its result is committed
 #' can be retried after a crash; GEPA does not guarantee exactly-once provider
-#' effects. [SIMBA()] and [COPRO()] respect budgets and return the best partial
+#' effects. [COPRO()] supports fine-grained deterministic checkpoint resume.
+#' [SIMBA()] respects budgets and returns the best partial
 #' program, but reject `resume = TRUE`.
 #'
 #' @param seed Random seed, or `NULL` (the default). Currently only

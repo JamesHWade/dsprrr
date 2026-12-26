@@ -1,5 +1,9 @@
 # dsprrr (development version)
 
+* Added fine-grained deterministic checkpoint resume to `COPRO()`, persisting
+  failure-scan rows, baseline evaluation, depth/breadth generation cursors,
+  deduplicated candidates, partial candidate evaluation rows, instruction
+  history, best program, lineage, and RNG state (#206).
 * Upgraded `GEPA()` with budget-driven search presets (`auto = c("light", "medium", "heavy")`)
   and `max_full_evals`, a cached validation subsample acceptance gate for
   lineage-merged candidates, and expanded deterministic checkpoint resume for

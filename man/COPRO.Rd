@@ -81,6 +81,12 @@ score.
 With \code{track_stats = TRUE} (the default), every scored instruction is listed
 in \code{optimization_result(compiled)$trials} and in
 \code{optimization_result(compiled)$extensions$copro$history}.
+
+Fine-grained deterministic checkpoint resume is supported via
+\code{optimizer_control(checkpoint_path = ..., resume = TRUE)}. Checkpoints
+persist failure-scan rows, baseline progress, per-depth/per-breadth
+generation cursors, candidate evaluation rows, instruction history, best
+program, lineage, and RNG state.
 }
 \examples{
 tp <- COPRO(

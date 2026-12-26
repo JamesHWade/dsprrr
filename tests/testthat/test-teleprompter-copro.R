@@ -760,3 +760,229 @@ test_that("COPRO retains partial evidence without selecting or logging it", {
   trials_path <- file.path(log_dir, "trials.jsonl")
   expect_length(dsprrr:::read_trials_jsonl(trials_path), 0L)
 })
+
+test_that("COPRO checkpoint resumes across failure scan, generation, and candidate rows with exact parity", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  make_chats <- function() {
+    task_calls <- new.env(parent = emptyenv())
+    task_calls$n <- 0L
+    gen_calls <- new.env(parent = emptyenv())
+    gen_calls$n <- 0L
+
+    task_chat <- new_test_chat(
+      chat_structured = function(prompt, type, ...) {
+        task_calls$n <- task_calls$n + 1L
+        if (grepl("Winning instruction", prompt, fixed = TRUE)) {
+          list(answer = "yes")
+        } else if (grepl("Partial instruction", prompt, fixed = TRUE)) {
+          list(answer = if (grepl("q1", prompt, fixed = TRUE)) "yes" else "no")
+        } else {
+          list(answer = "no")
+        }
+      }
+    )
+    proposals <- c(
+      "Partial instruction",
+      "Winning instruction",
+      "Another candidate",
+      "Final candidate"
+    )
+    prompt_chat <- new_test_chat(
+      chat = function(prompt, ...) {
+        gen_calls$n <- gen_calls$n + 1L
+        idx <- ((gen_calls$n - 1L) %% length(proposals)) + 1L
+        proposals[[idx]]
+      }
+    )
+    list(
+      task_chat = task_chat,
+      prompt_chat = prompt_chat,
+      task_calls = task_calls,
+      gen_calls = gen_calls
+    )
+  }
+
+  dataset <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("yes", "yes", "yes")
+  )
+  program <- module(signature("question -> answer", instructions = "Baseline"))
+
+  # Uninterrupted checkpointed baseline run
+  full_path <- withr::local_tempfile(fileext = ".rds")
+  unlink(full_path)
+  full_chats <- make_chats()
+  full_registry <- list(
+    task_chat = full_chats$task_chat,
+    prompt_chat = full_chats$prompt_chat
+  )
+  tp_full <- COPRO(
+    metric = metric_exact_match(field = "answer"),
+    prompt_model = full_chats$prompt_chat,
+    breadth = 2L,
+    depth = 1L,
+    seed = 42L,
+    init_temperature = NULL
+  )
+  full_compiled <- compile(
+    program,
+    tp_full,
+    dataset,
+    .llm = full_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = full_path,
+      checkpoint_registry = full_registry
+    )
+  )
+  full_res <- optimization_result(full_compiled)
+  expect_identical(full_res$status, "completed")
+  expect_identical(full_compiled$signature@instructions, "Winning instruction")
+  expect_equal(full_res$best_score, 1)
+
+  # Interrupted & multi-step resumed run using separate chats
+  res_path <- withr::local_tempfile(fileext = ".rds")
+  unlink(res_path)
+  res_chats <- make_chats()
+  res_registry <- list(
+    task_chat = res_chats$task_chat,
+    prompt_chat = res_chats$prompt_chat
+  )
+  tp_res <- COPRO(
+    metric = metric_exact_match(field = "answer"),
+    prompt_model = res_chats$prompt_chat,
+    breadth = 2L,
+    depth = 1L,
+    seed = 42L,
+    init_temperature = NULL
+  )
+
+  # Stage 1: stop mid-failure-scan (1 of 3 rows)
+  p1 <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      max_metric_calls = 1L
+    )
+  )
+  expect_identical(optimization_result(p1)$status, "partial")
+  expect_identical(res_chats$task_calls$n, 1L)
+  expect_identical(res_chats$gen_calls$n, 0L)
+
+  # Stage 2: resume through failure scan (3) + baseline (3) + 1st generated candidate (provider call 7)
+  p2 <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE,
+      max_provider_calls = 7L
+    )
+  )
+  expect_identical(optimization_result(p2)$status, "partial")
+  expect_identical(res_chats$gen_calls$n, 1L)
+
+  # Stage 3: resume into mid-candidate-1 evaluation (allow 2 more metric calls -> 8 total)
+  p3 <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE,
+      max_metric_calls = 8L
+    )
+  )
+  expect_identical(optimization_result(p3)$status, "partial")
+  expect_identical(res_chats$gen_calls$n, 2L)
+  expect_identical(optimization_result(p3)$budget$metric_calls, 8L)
+
+  # Stage 4: raise limits and finish
+  resumed <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE,
+      max_metric_calls = 100L
+    )
+  )
+  resumed_res <- optimization_result(resumed)
+  expect_identical(resumed_res$status, "completed")
+  expect_identical(
+    resumed$signature@instructions,
+    full_compiled$signature@instructions
+  )
+  expect_identical(resumed_res$best_score, full_res$best_score)
+  expect_identical(resumed_res$trials, full_res$trials)
+  # Zero repeated LLM calls across all 4 stages!
+  expect_identical(res_chats$task_calls$n, full_chats$task_calls$n)
+  expect_identical(res_chats$gen_calls$n, full_chats$gen_calls$n)
+  expect_identical(
+    resumed_res$budget$metric_calls,
+    full_res$budget$metric_calls
+  )
+  expect_identical(
+    resumed_res$budget$provider_calls,
+    full_res$budget$provider_calls
+  )
+
+  # Re-resuming a completed checkpoint repeats 0 calls
+  before_task <- res_chats$task_calls$n
+  before_gen <- res_chats$gen_calls$n
+  cached_complete <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE
+    )
+  )
+  expect_identical(res_chats$task_calls$n, before_task)
+  expect_identical(res_chats$gen_calls$n, before_gen)
+  expect_identical(
+    cached_complete$signature@instructions,
+    "Winning instruction"
+  )
+
+  # Fingerprint mismatch check (changed breadth rejected cleanly)
+  tp_mismatch <- COPRO(
+    metric = metric_exact_match(field = "answer"),
+    prompt_model = res_chats$prompt_chat,
+    breadth = 3L,
+    depth = 1L,
+    seed = 42L,
+    init_temperature = NULL
+  )
+  expect_error(
+    compile(
+      program,
+      tp_mismatch,
+      dataset,
+      .llm = res_chats$task_chat,
+      control = optimizer_control(
+        checkpoint_path = res_path,
+        checkpoint_registry = res_registry,
+        resume = TRUE
+      )
+    ),
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+})
