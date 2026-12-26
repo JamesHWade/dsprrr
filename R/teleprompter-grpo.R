@@ -217,6 +217,76 @@ grpo_compute_group_advantages <- function(rewards, eps = 1e-8) {
   )
 }
 
+#' Format one captured rollout predictor trace into a GRPO record
+#'
+#' Preserves sampled multi-step tool trajectories (thoughts, tool calls,
+#' observations, and final answer) when present so RL backends apply group
+#' advantages to the actual sampled interaction sequence.
+#' @noRd
+grpo_format_rollout_record <- function(
+  predictor,
+  trace,
+  strip_demos = TRUE,
+  path = "$"
+) {
+  base_rec <- finetune_format_chat_record(
+    predictor = predictor,
+    inputs = trace$inputs,
+    output = trace$output,
+    strip_demos = strip_demos,
+    path = path
+  )
+  traj <- react_normalize_trajectory(trace$trajectory)
+  if (length(traj) == 0L) {
+    return(base_rec)
+  }
+
+  n_base <- length(base_rec$messages)
+  prefix_msgs <- if (n_base > 1L) {
+    base_rec$messages[seq_len(n_base - 1L)]
+  } else {
+    list()
+  }
+  final_assistant <- base_rec$messages[[n_base]]
+
+  traj_msgs <- list()
+  for (st in traj) {
+    tool_name <- st$tool_name %||% ""
+    is_finish <- identical(tolower(tool_name), "finish")
+    if (nzchar(tool_name) && !is_finish) {
+      parts <- c(
+        if (nzchar(st$thought)) paste0("Thought: ", st$thought),
+        paste0("Action: ", tool_name),
+        paste0("Action Input: ", st$arguments)
+      )
+      traj_msgs[[length(traj_msgs) + 1L]] <- list(
+        role = "assistant",
+        content = paste(parts, collapse = "\n"),
+        tool_calls = list(list(
+          name = tool_name,
+          arguments = st$arguments
+        ))
+      )
+      traj_msgs[[length(traj_msgs) + 1L]] <- list(
+        role = "tool",
+        name = tool_name,
+        content = st$observation %||% ""
+      )
+    } else if (nzchar(st$thought)) {
+      traj_msgs[[length(traj_msgs) + 1L]] <- list(
+        role = "assistant",
+        content = paste0("Thought: ", st$thought)
+      )
+    }
+  }
+
+  list(
+    predictor_path = path,
+    messages = c(prefix_msgs, traj_msgs, list(final_assistant)),
+    trajectory = traj
+  )
+}
+
 #' Prepare an isolated rollout Chat with optional sampling temperature
 #' @noRd
 grpo_rollout_chat <- function(chat, temperature = NULL) {
@@ -282,7 +352,17 @@ compile_grpo <- function(
     withr::local_seed(as.integer(teleprompter@seed))
   }
 
-  policy_chat <- .llm %||% program$chat
+  has_target_chats <- any(vapply(
+    targets,
+    function(mod) !is.null(mod$chat),
+    logical(1)
+  ))
+  policy_chat <- .llm %||%
+    program$chat %||%
+    tryCatch(
+      get_default_chat(create = !has_target_chats),
+      error = function(e) NULL
+    )
   base_model <- teleprompter@target_model %||%
     if (!is.null(policy_chat)) {
       tryCatch(policy_chat$get_model(), error = function(e) NULL)
@@ -396,6 +476,16 @@ compile_grpo <- function(
           current_chat,
           temperature = teleprompter@rollout_temperature
         )
+        if (is.null(rollout_llm)) {
+          for (path in target_paths) {
+            if (!is.null(rollout_targets[[path]]$chat)) {
+              rollout_targets[[path]]$chat <- grpo_rollout_chat(
+                rollout_targets[[path]]$chat,
+                temperature = teleprompter@rollout_temperature
+              )
+            }
+          }
+        }
 
         run_out <- tryCatch(
           {
@@ -417,12 +507,21 @@ compile_grpo <- function(
         )
 
         if (inherits(run_out, "condition")) {
+          record_optimizer_usage(
+            budget,
+            optimizer_unknown_provider_usage(),
+            stage = "grpo_rollout",
+            unit_id = unit_id,
+            work_unit = "grpo_rollout",
+            max_started = 1L
+          )
           record_optimizer_outcome(
             budget,
             success = FALSE,
             stage = "grpo_rollout",
             condition = run_out
           )
+          optimizer_budget_complete_unit(budget, unit_id)
           next
         }
 
@@ -498,16 +597,19 @@ compile_grpo <- function(
         for (path in target_paths) {
           traces <- captured[[path]] %||% list()
           if (length(traces) == 0L && is_single_root) {
-            traces <- list(list(inputs = example_inputs, output = prediction))
+            traces <- list(list(
+              inputs = example_inputs,
+              output = prediction,
+              trajectory = row_meta$trajectory %||% NULL
+            ))
           }
           student_target <- graph_target_module(working_program, path)
           for (tr in traces) {
             rollout_msgs[[
               length(rollout_msgs) + 1L
-            ]] <- finetune_format_chat_record(
+            ]] <- grpo_format_rollout_record(
               predictor = student_target,
-              inputs = tr$inputs,
-              output = tr$output,
+              trace = tr,
               strip_demos = teleprompter@strip_demos,
               path = path
             )
@@ -537,7 +639,7 @@ compile_grpo <- function(
           next
         }
         for (rec in group_traces[[g]]) {
-          step_records[[length(step_records) + 1L]] <- list(
+          step_rec <- list(
             step = as.integer(step),
             group_id = group_id,
             rollout = as.integer(g),
@@ -548,6 +650,10 @@ compile_grpo <- function(
             group_mean_reward = as.numeric(adv_info$mean_reward),
             group_sd_reward = as.numeric(adv_info$sd_reward)
           )
+          if (!is.null(rec$trajectory)) {
+            step_rec$trajectory <- rec$trajectory
+          }
+          step_records[[length(step_records) + 1L]] <- step_rec
         }
       }
     }

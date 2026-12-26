@@ -305,3 +305,170 @@ test_that("GRPO returns updated policy when valset has eval_every = NULL, charge
   expect_match(pipe_budget$stop_reason$code, "input_tokens")
   expect_identical(pipe_budget$metric_calls, 1L)
 })
+
+test_that("GRPO preserves sampled ReAct trajectories, resolves default Chat temperature, and fails closed on rollout error", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  # 1. ReAct predictor rollout records preserve sampled tool interactions & observations
+  add_tool <- ellmer::tool(
+    function(a, b) as.character(as.numeric(a) + as.numeric(b)),
+    name = "add",
+    description = "Add two numbers",
+    arguments = list(
+      a = ellmer::type_number(),
+      b = ellmer::type_number()
+    )
+  )
+  react_mod <- react(
+    signature("question -> answer", instructions = "Use add tool."),
+    tools = list(add_tool),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+
+  rollout_num <- 0L
+  make_react_chat <- function() {
+    turn_i <- 0L
+    ch <- new_test_chat()
+    override_test_chat_method(ch, "chat", function(prompt, ...) {
+      turn_i <<- turn_i + 1L
+      if (turn_i == 1L) {
+        rollout_num <<- rollout_num + 1L
+        if (rollout_num == 1L) {
+          'Thought: Add 2 and 3\nAction: add\nAction Input: {"a": 2, "b": 3}'
+        } else {
+          'Thought: Add 2 and 4\nAction: add\nAction Input: {"a": 2, "b": 4}'
+        }
+      } else if (turn_i == 2L) {
+        "Thought: Ready\nAction: finish\nAction Input: {}"
+      } else {
+        ans <- if (rollout_num == 1L) "5" else "6"
+        paste0("[[ ## answer ## ]]\n", ans, "\n[[ ## completed ## ]]")
+      }
+    })
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_react_chat()
+    })
+    ch
+  }
+
+  seen_batches <- list()
+  capture_backend <- rl_training_backend(
+    name = "capture",
+    start = function(model, config) list(model = model),
+    step = function(session, batch_records, step_index) {
+      seen_batches[[length(seen_batches) + 1L]] <<- batch_records
+      list(model = paste0("m-step-", step_index))
+    },
+    stop = function(session, reason) invisible(NULL)
+  )
+
+  compile(
+    react_mod,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = capture_backend,
+      num_train_steps = 1L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      seed = 1L
+    ),
+    trainset = data.frame(question = "2+3", answer = "5"),
+    .llm = make_react_chat()
+  )
+
+  expect_length(seen_batches, 1L)
+  expect_length(seen_batches[[1L]], 2L)
+  rec1 <- seen_batches[[1L]][[1L]]
+  roles1 <- vapply(rec1$messages, `[[`, character(1), "role")
+  expect_true("tool" %in% roles1)
+  tool_msg <- rec1$messages[[which(roles1 == "tool")[[1L]]]]
+  expect_identical(tool_msg$name, "add")
+  expect_identical(tool_msg$content, "5")
+  expect_identical(rec1$trajectory[[1L]]$tool_name, "add")
+  expect_identical(rec1$trajectory[[1L]]$observation, "5")
+
+  # 2. Default Chat set via with_lm() receives rollout_temperature before rollouts run
+  seen_temps <- numeric()
+  make_default_chat <- function(temp = 0) {
+    ch <- new_test_chat()
+    dsprrr:::ellmer_chat_set_runtime_params(ch, list(temperature = temp))
+    override_test_chat_method(
+      ch,
+      "chat_structured",
+      function(prompt, type, ...) {
+        st <- dsprrr:::ellmer_chat_private_state(ch, "inspect temp")
+        seen_temps <<- c(seen_temps, S7::prop(st$model, "params")$temperature)
+        list(answer = if (length(seen_temps) %% 2L == 1L) "ok" else "no")
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      st <- dsprrr:::ellmer_chat_private_state(ch, "clone temp")
+      make_default_chat(temp = S7::prop(st$model, "params")$temperature)
+    })
+    ch
+  }
+  default_chat <- make_default_chat(temp = 0)
+  plain_mod <- module(signature("question -> answer"))
+
+  with_lm(
+    default_chat,
+    compile(
+      plain_mod,
+      GRPO(
+        metric = metric_exact_match(field = "answer"),
+        backend = rl_jsonl_backend(dir = withr::local_tempdir()),
+        num_train_steps = 1L,
+        num_dspy_examples_per_grpo_step = 1L,
+        num_rollouts_per_input = 2L,
+        rollout_temperature = 0.85,
+        seed = 2L
+      ),
+      trainset = data.frame(question = "q", answer = "ok")
+    )
+  )
+  expect_equal(seen_temps, c(0.85, 0.85))
+  # Original default_chat retains temperature = 0
+  orig_st <- dsprrr:::ellmer_chat_private_state(default_chat, "orig temp")
+  expect_equal(S7::prop(orig_st$model, "params")$temperature, 0)
+
+  # 3. Failed rollout records unknown provider usage and stops under max_provider_calls
+  s1 <- module(signature("question -> mid"))
+  s2 <- module(signature("mid -> answer"))
+  pipe <- pipeline(s1, s2)
+  fail_calls <- 0L
+  fail_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      fail_calls <<- fail_calls + 1L
+      if ("mid" %in% names(type@properties)) {
+        list(mid = "ok")
+      } else {
+        stop("step 2 failed")
+      }
+    }
+  )
+  err_res <- suppressWarnings(compile(
+    pipe,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = rl_jsonl_backend(dir = withr::local_tempdir()),
+      num_train_steps = 2L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 4L,
+      seed = 3L
+    ),
+    trainset = data.frame(question = "q", answer = "ok"),
+    .llm = fail_chat,
+    control = optimizer_control(max_provider_calls = 1L)
+  ))
+  expect_identical(fail_calls, 2L)
+  expect_identical(
+    optimization_result(err_res)$budget$unknown_usage$provider_calls,
+    1L
+  )
+  expect_identical(
+    optimization_result(err_res)$budget$stop_reason$code,
+    "unknown_provider"
+  )
+})
