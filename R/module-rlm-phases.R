@@ -303,7 +303,9 @@ rlm_finalize_invocation_phase <- function(
   prepared,
   execution,
   operations,
-  trace
+  trace,
+  backend = NULL,
+  trace_fields = NULL
 ) {
   output <- operations$build_output(
     execution$final_answer,
@@ -398,6 +400,13 @@ rlm_finalize_invocation_phase <- function(
       model = operations$rlm_model_name(prepared$base_llm),
       output_source = execution$final_source
     )
+    if (!is.null(backend)) {
+      trace_entry$backend <- backend
+    }
+    if (!is.null(trace_fields)) {
+      trace_entry$trace_context <- trace_fields$trace_context
+      trace_entry$program_artifact_id <- trace_fields$program_artifact_id
+    }
     module$state$traces <- operations$append_bounded_trace(
       module$state$traces,
       trace_entry
@@ -453,6 +462,13 @@ rlm_finalize_invocation_phase <- function(
       native_reasoning$action_indices
     )
   }
+  if (!is.null(backend)) {
+    metadata$backend <- backend
+  }
+  if (!is.null(trace_fields)) {
+    metadata$trace_context <- trace_fields$trace_context
+    metadata$program_artifact_id <- trace_fields$program_artifact_id
+  }
 
   tibble::tibble(
     output = list(output),
@@ -467,6 +483,63 @@ rlm_predictor_forward_async <- function(
   llm,
   .cache = NULL
 ) {
+  normalize_child_result <- function(res) {
+    if (
+      is.data.frame(res) && all(c("output", "chat", "metadata") %in% names(res))
+    ) {
+      list(
+        output = res$output[[1L]],
+        chat = res$chat[[1L]],
+        metadata = res$metadata[[1L]] %||% list()
+      )
+    } else if (is.list(res) && "output" %in% names(res)) {
+      list(
+        output = res$output,
+        chat = res$chat %||% llm,
+        metadata = res$metadata %||% list()
+      )
+    } else {
+      list(output = res, chat = llm, metadata = list())
+    }
+  }
+
+  # Preserve custom predictor dispatch (e.g. module_fn() or custom Module subclasses)
+  child_forward_async <- tryCatch(
+    predictor$forward_async,
+    error = function(e) NULL
+  )
+  if (is.function(child_forward_async)) {
+    child_promise <- tryCatch(
+      {
+        res <- child_forward_async(
+          inputs,
+          .llm = llm,
+          trace = FALSE,
+          .cache = .cache
+        )
+        if (inherits(res, "promise")) res else promises::promise_resolve(res)
+      },
+      error = function(e) promises::promise_reject(e)
+    )
+    return(promises::then(child_promise, normalize_child_result))
+  }
+
+  if (!inherits(predictor, "PredictModule")) {
+    return(tryCatch(
+      {
+        res <- predictor$forward(
+          inputs,
+          .llm = llm,
+          trace = FALSE,
+          .cache = .cache
+        )
+        promises::promise_resolve(normalize_child_result(res))
+      },
+      error = function(e) promises::promise_reject(e)
+    ))
+  }
+
+  llm <- resolve_module_llm(predictor, .llm = llm)
   request <- build_module_request(predictor, inputs)
   llm <- prepare_chat_for_request(llm, request)
   type <- predictor$signature@output_type
@@ -487,7 +560,12 @@ rlm_predictor_forward_async <- function(
         output_type = type,
         .cache = .cache
       ),
-      function(adapter_res) adapter_res$output
+      function(adapter_res) {
+        if (!is.null(adapter_res$lookup)) {
+          lookup <<- adapter_res$lookup
+        }
+        adapter_res$output
+      }
     )
   } else {
     lookup <- cache_structured_lookup(
@@ -759,7 +837,8 @@ rlm_run_async <- function(
         .llm = llm,
         trace = TRUE,
         .cache = cache,
-        .history = history
+        .history = history,
+        .trace_fields = trace_fields
       )
     ),
     error = function(error) {
@@ -781,16 +860,6 @@ rlm_run_async <- function(
       if (!is.null(trace_fields)) {
         metadata$trace_context <- trace_fields$trace_context
         metadata$program_artifact_id <- trace_fields$program_artifact_id
-      }
-      if (length(module$state$traces) > 0L) {
-        last_idx <- length(module$state$traces)
-        module$state$traces[[last_idx]]$backend <- "async"
-        if (!is.null(trace_fields)) {
-          module$state$traces[[last_idx]]$trace_context <-
-            trace_fields$trace_context
-          module$state$traces[[last_idx]]$program_artifact_id <-
-            trace_fields$program_artifact_id
-        }
       }
       with_dsprrr_context_sync(
         invocation_context,

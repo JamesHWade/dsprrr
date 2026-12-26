@@ -332,3 +332,161 @@ test_that("run_async RLM supports overlapping concurrent invocations and cleans 
     class = "dsprrr_interpreter_concurrency_unsafe"
   )
 })
+
+test_that("run_async RLM preserves custom predictor children, applies child runtime params, and isolates concurrent trace annotations", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  skip_if_not_installed("callr")
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  # 1. Custom module_fn() child predictors execute cleanly through run_async()
+  custom_calls <- 0L
+  base_rlm <- rlm_module(
+    "tag -> answer: string",
+    interpreter_factory = function() {
+      r_code_runner(timeout = 10, persistent = TRUE)
+    },
+    max_iterations = 2L,
+    max_llm_calls = 0L
+  )
+  custom_action <- module_fn(
+    base_rlm$generate_action$signature,
+    function(state) {
+      custom_calls <<- custom_calls + 1L
+      list(
+        reasoning = "Custom fn action",
+        code = "SUBMIT(answer = paste0('fn:', .context$tag))"
+      )
+    }
+  )
+  custom_rlm <- rlm_module(
+    "tag -> answer: string",
+    interpreter_factory = function() {
+      r_code_runner(timeout = 10, persistent = TRUE)
+    },
+    max_iterations = 2L,
+    max_llm_calls = 0L,
+    generate_action = custom_action
+  )
+  custom_chat <- rlm_async_mock_chat(function(prompt, type) {
+    stop("provider should not be called when custom generate_action submits")
+  })
+  custom_outcome <- rlm_async_test_settle(
+    run_async(
+      custom_rlm,
+      tag = "hello",
+      .llm = custom_chat,
+      .return_format = "structured"
+    )
+  )
+  expect_null(custom_outcome$error)
+  expect_identical(custom_calls, 1L)
+  expect_identical(custom_outcome$value$output, list(answer = "fn:hello"))
+
+  # 2. Child PredictModule runtime params (e.g. temperature) are applied before chat_structured_async
+  seen_temps <- numeric()
+  child_param_rlm <- rlm_module(
+    "tag -> answer: string",
+    interpreter_factory = function() {
+      r_code_runner(timeout = 10, persistent = TRUE)
+    },
+    max_iterations = 2L,
+    max_llm_calls = 0L
+  )
+  child_param_rlm$generate_action$config$params <- list(temperature = 0.25)
+
+  param_chat <- ellmer::chat_openai(
+    credentials = function() "dummy-key",
+    model = "gpt-6-luna"
+  )
+  attach_async_spy <- function(chat_obj) {
+    orig_clone <- chat_obj$clone
+    override_test_chat_method(chat_obj, "clone", function(deep = TRUE) {
+      cloned <- orig_clone(deep = deep)
+      attach_async_spy(cloned)
+    })
+    override_test_chat_method(
+      chat_obj,
+      "chat_structured_async",
+      function(prompt, type, ...) {
+        params_obj <- chat_obj$get_model_object()@params
+        seen_temps <<- c(seen_temps, params_obj$temperature %||% NA_real_)
+        promises::promise_resolve(list(
+          reasoning = "done",
+          code = "SUBMIT(answer = 'ok')"
+        ))
+      }
+    )
+    chat_obj
+  }
+  param_chat <- attach_async_spy(param_chat)
+
+  param_outcome <- rlm_async_test_settle(
+    run_async(
+      child_param_rlm,
+      tag = "check",
+      .llm = param_chat,
+      .return_format = "structured"
+    )
+  )
+  expect_null(param_outcome$error)
+  expect_equal(seen_temps, 0.25)
+
+  # 3. Concurrent run_async calls annotate their own trace records (no last-trace race)
+  conc_mod <- rlm_module(
+    "tag -> answer: string",
+    interpreter_factory = function() {
+      r_code_runner(timeout = 10, persistent = TRUE)
+    },
+    max_iterations = 2L,
+    max_llm_calls = 0L
+  )
+  conc_chat <- rlm_async_mock_chat(
+    function(prompt, type) {
+      list(
+        reasoning = "submit tag",
+        code = "SUBMIT(answer = .context$tag)"
+      )
+    },
+    delay = 0.02
+  )
+
+  p_a <- run_async(
+    conc_mod,
+    tag = "alpha",
+    .llm = conc_chat,
+    .trace_context = list(request_id = "req-alpha"),
+    .return_format = "structured"
+  )
+  p_b <- run_async(
+    conc_mod,
+    tag = "beta",
+    .llm = conc_chat,
+    .trace_context = list(request_id = "req-beta"),
+    .return_format = "structured"
+  )
+  both <- rlm_async_test_settle(promises::promise_all(p_a, p_b))
+  expect_null(both$error)
+  expect_length(conc_mod$state$traces, 2L)
+
+  # Each trace's trace_context must match its own output (alpha <-> req-alpha, beta <-> req-beta)
+  trace_pairs <- vapply(
+    conc_mod$state$traces,
+    function(tr) {
+      paste0(
+        tr$output$answer,
+        "::",
+        tr$trace_context$request_id,
+        "::",
+        tr$backend
+      )
+    },
+    character(1)
+  )
+  expect_setequal(
+    trace_pairs,
+    c("alpha::req-alpha::async", "beta::req-beta::async")
+  )
+})

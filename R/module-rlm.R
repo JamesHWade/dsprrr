@@ -1209,6 +1209,8 @@ RLMModule <- R6::R6Class(
       ...
     ) {
       rlang::check_installed("promises", reason = "for asynchronous execution")
+      dots <- list(...)
+      trace_fields <- dots$.trace_fields %||% NULL
       prepared <- rlm_prepare_invocation_phase(
         module = self,
         batch = batch,
@@ -1216,7 +1218,12 @@ RLMModule <- R6::R6Class(
         .cache = .cache,
         .history = .history
       )
-      assert_async_chat_method_supported(prepared$base_llm)
+      if (
+        inherits(self$generate_action, "PredictModule") ||
+          inherits(self$extract, "PredictModule")
+      ) {
+        assert_async_chat_method_supported(prepared$base_llm)
+      }
       lease <- acquire_code_runner(
         self$runner,
         self$interpreter_factory,
@@ -1294,7 +1301,9 @@ RLMModule <- R6::R6Class(
             prepared = prepared,
             execution = execution,
             operations = operations,
-            trace = trace
+            trace = trace,
+            backend = "async",
+            trace_fields = trace_fields
           )
           teardown(strict = TRUE)
           res
