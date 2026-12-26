@@ -324,6 +324,8 @@ reference:
     contents:
     - BootstrapFinetune
     - finetune_backend
+    - GRPO
+    - rl_training_backend
     - Omni
     - AutoResearch
     - MetaHarness

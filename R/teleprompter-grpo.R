@@ -1,0 +1,715 @@
+# GRPO Teleprompter
+#
+# Group Relative Policy Optimization over a provider-neutral RL training
+# backend contract.
+
+#' GRPO: group relative policy optimization
+#'
+#' @include teleprompter.R optimizer-core.R optimizer-logging.R finetune-backend.R rl-backend.R
+#'
+#' @description
+#' `GRPO()` implements DSPy's Group Relative Policy Optimization loop on top of
+#' a provider-neutral [rl_training_backend()]. At each training step, GRPO
+#' samples a minibatch of training inputs, executes `num_rollouts_per_input`
+#' independent rollouts per input, scores every rollout with `metric`, computes
+#' group-relative normalized advantages
+#' `(r - mean(r)) / (sd(r) + advantage_eps)`, and dispatches qualifying rollout
+#' trajectories to the RL backend for a policy update.
+#'
+#' @details
+#' `GRPO()` shares dsprrr's `OptimizerControl` / `OptimizerBudget` accounting,
+#' trace capture (`metric_with_trace()` and `metric_with_feedback()`), and
+#' artifact persistence (`program_artifact()`), while keeping weight updates
+#' behind [rl_training_backend()] so core dsprrr is never coupled to a single
+#' external RL service.
+#'
+#' Backend sessions are always torn down via `backend$stop(session, reason)` on
+#' completion, budget stop, or error. When `skip_zero_variance = TRUE` (the
+#' default), input groups whose rollouts all achieve identical rewards (zero
+#' variance) contribute zero gradient signal and are skipped.
+#'
+#' @param metric A reward metric function (required), including
+#'   [metric_with_trace()] or [metric_with_feedback()] metrics.
+#' @param metric_threshold Optional threshold stored for consistency with
+#'   [Teleprompter()].
+#' @param max_errors Integer; stop after this many consecutive failed rollout
+#'   evaluations when [compile()] gets no `control` (default `5L`).
+#' @param backend An [rl_training_backend()] object (for example
+#'   [rl_jsonl_backend()] or a custom server backend). `NULL` defaults to
+#'   `rl_jsonl_backend()`.
+#' @param target_model Optional base model name for the RL session. When
+#'   `NULL`, inferred from `.llm` or `program$chat` if available.
+#' @param num_train_steps Positive integer number of GRPO optimization steps
+#'   (default `10L`).
+#' @param num_dspy_examples_per_grpo_step Positive integer minibatch size per
+#'   GRPO step (default `4L`).
+#' @param num_rollouts_per_input Integer group size `G >= 2L` (number of
+#'   rollouts per training input, default `4L`).
+#' @param rollout_temperature Optional sampling temperature applied to cloned
+#'   rollout Chats so group samples exhibit reward variance (default `1.0`).
+#'   Set to `NULL` to preserve the Chat's configured temperature.
+#' @param kl_coeff Non-negative numeric KL penalty coefficient passed in the
+#'   backend session configuration (default `0.01`).
+#' @param advantage_eps Positive numeric stabilizer added to group standard
+#'   deviation when normalizing advantages (default `1e-8`).
+#' @param skip_zero_variance Logical scalar: `TRUE` (the default) skips input
+#'   groups with zero reward variance (`sd < advantage_eps`).
+#' @param eval_every Optional positive integer interval for evaluating `valset`
+#'   and tracking the best checkpointed policy (`NULL` disables periodic
+#'   validation).
+#' @param strip_demos Logical scalar: `TRUE` (the default) clears few-shot
+#'   demos on the trained student copy.
+#' @param train_kwargs Named list of extra backend-specific RL hyperparameters
+#'   passed to `backend$start()`.
+#' @param seed Optional random seed (default `0L`).
+#' @param log_dir Optional directory for a [TrialLog].
+#'
+#' @return A `GRPO` object to pass to [compile()].
+#' @family teleprompters
+#' @export
+#' @examples
+#' tp <- GRPO(
+#'   metric = metric_exact_match(field = "answer"),
+#'   backend = rl_jsonl_backend(dir = tempdir()),
+#'   num_train_steps = 2L,
+#'   num_dspy_examples_per_grpo_step = 2L,
+#'   num_rollouts_per_input = 4L
+#' )
+#' tp
+GRPO <- S7::new_class(
+  "GRPO",
+  parent = Teleprompter,
+  properties = list(
+    backend = S7::new_property(
+      S7::class_any,
+      default = NULL,
+      validator = function(value) {
+        if (!is.null(value) && !inherits(value, "dsprrr_rl_backend")) {
+          return("backend must be a dsprrr_rl_backend or NULL")
+        }
+        NULL
+      }
+    ),
+    target_model = S7::new_property(
+      S7::class_any,
+      default = NULL,
+      validator = function(value) {
+        if (is.null(value)) {
+          return(NULL)
+        }
+        if (
+          !is.character(value) ||
+            length(value) != 1L ||
+            is.na(value) ||
+            !nzchar(trimws(value))
+        ) {
+          return("target_model must be a single non-empty string or NULL")
+        }
+        NULL
+      }
+    ),
+    num_train_steps = prop_scalar_int(
+      "num_train_steps",
+      default = 10L,
+      min = 1L
+    ),
+    num_dspy_examples_per_grpo_step = prop_scalar_int(
+      "num_dspy_examples_per_grpo_step",
+      default = 4L,
+      min = 1L
+    ),
+    num_rollouts_per_input = prop_scalar_int(
+      "num_rollouts_per_input",
+      default = 4L,
+      min = 2L
+    ),
+    rollout_temperature = prop_optional_temperature(
+      "rollout_temperature",
+      default = 1.0
+    ),
+    kl_coeff = S7::new_property(
+      S7::class_numeric,
+      default = 0.01,
+      validator = function(value) {
+        if (
+          length(value) != 1L ||
+            is.na(value) ||
+            !is.finite(value) ||
+            value < 0
+        ) {
+          return("kl_coeff must be a finite non-negative number")
+        }
+        NULL
+      }
+    ),
+    advantage_eps = S7::new_property(
+      S7::class_numeric,
+      default = 1e-8,
+      validator = function(value) {
+        if (
+          length(value) != 1L ||
+            is.na(value) ||
+            !is.finite(value) ||
+            value <= 0
+        ) {
+          return("advantage_eps must be a finite positive number")
+        }
+        NULL
+      }
+    ),
+    skip_zero_variance = prop_scalar_bool(
+      "skip_zero_variance",
+      default = TRUE
+    ),
+    eval_every = prop_optional_seed(
+      default = NULL,
+      whole_number = TRUE,
+      min = 1L,
+      message = "eval_every must be a positive integer or NULL"
+    ),
+    strip_demos = prop_scalar_bool("strip_demos", default = TRUE),
+    train_kwargs = S7::new_property(
+      S7::class_list,
+      default = list(),
+      validator = function(value) {
+        if (length(value) > 0L && is.null(names(value))) {
+          return("train_kwargs must be a named list")
+        }
+        NULL
+      }
+    ),
+    seed = prop_optional_seed(default = 0L),
+    log_dir = prop_optional_log_dir()
+  )
+)
+
+#' Compute group-relative normalized advantages for one GRPO input group
+#' @noRd
+grpo_compute_group_advantages <- function(rewards, eps = 1e-8) {
+  rewards <- as.numeric(rewards)
+  valid <- !is.na(rewards) & is.finite(rewards)
+  n_valid <- sum(valid)
+  if (n_valid == 0L) {
+    return(list(
+      advantages = rep(NA_real_, length(rewards)),
+      mean_reward = NA_real_,
+      sd_reward = NA_real_,
+      zero_variance = TRUE
+    ))
+  }
+  mean_r <- mean(rewards[valid])
+  sd_r <- if (n_valid > 1L) stats::sd(rewards[valid]) else 0
+  if (is.na(sd_r) || sd_r < eps) {
+    adv <- ifelse(valid, 0, NA_real_)
+    return(list(
+      advantages = adv,
+      mean_reward = mean_r,
+      sd_reward = 0,
+      zero_variance = TRUE
+    ))
+  }
+  adv <- ifelse(valid, (rewards - mean_r) / (sd_r + eps), NA_real_)
+  list(
+    advantages = adv,
+    mean_reward = mean_r,
+    sd_reward = sd_r,
+    zero_variance = FALSE
+  )
+}
+
+#' Prepare an isolated rollout Chat with optional sampling temperature
+#' @noRd
+grpo_rollout_chat <- function(chat, temperature = NULL) {
+  if (is.null(chat)) {
+    return(NULL)
+  }
+  cloned <- clone_ellmer_chat(chat, arg = ".llm", reset_turns = TRUE)
+  if (!is.null(temperature)) {
+    tryCatch(
+      ellmer_chat_set_runtime_params(cloned, list(temperature = temperature)),
+      error = function(e) NULL
+    )
+  }
+  cloned
+}
+
+#' Compile method for GRPO
+#' @noRd
+compile_grpo <- function(
+  teleprompter,
+  program,
+  trainset,
+  valset = NULL,
+  .llm = NULL,
+  control = NULL,
+  ...
+) {
+  if (!inherits(program, "Module")) {
+    cli::cli_abort("GRPO requires a Module object")
+  }
+  if (!is.data.frame(trainset)) {
+    cli::cli_abort("{.arg trainset} must be a data frame")
+  }
+  if (nrow(trainset) == 0L) {
+    cli::cli_warn("Empty trainset provided, returning unmodified program")
+    return(program)
+  }
+  if (is.null(teleprompter@metric)) {
+    cli::cli_abort("GRPO requires a reward metric function")
+  }
+
+  targets <- graph_demo_targets(program, boundaries = "respect")
+  if (length(targets) == 0L) {
+    targets <- graph_instruction_targets(program, boundaries = "respect")
+  }
+  if (length(targets) == 0L) {
+    cli::cli_abort(
+      "GRPO requires at least one mutable predictor in the program graph",
+      class = "dsprrr_optimizer_ineligible_error"
+    )
+  }
+  target_paths <- names(targets)
+  is_single_root <- length(target_paths) == 1L && identical(target_paths, "$")
+
+  control <- optimizer_control_for_teleprompter(
+    teleprompter,
+    control = control
+  )
+  budget <- new_optimizer_budget(control)
+  backend <- teleprompter@backend %||% rl_jsonl_backend()
+
+  if (!is.null(teleprompter@seed) && !is.na(teleprompter@seed)) {
+    withr::local_seed(as.integer(teleprompter@seed))
+  }
+
+  policy_chat <- .llm %||% program$chat
+  base_model <- teleprompter@target_model %||%
+    if (!is.null(policy_chat)) {
+      tryCatch(policy_chat$get_model(), error = function(e) NULL)
+    } else {
+      NULL
+    }
+
+  session_config <- utils::modifyList(
+    list(
+      num_train_steps = teleprompter@num_train_steps,
+      batch_size = teleprompter@num_dspy_examples_per_grpo_step,
+      group_size = teleprompter@num_rollouts_per_input,
+      kl_coeff = teleprompter@kl_coeff,
+      advantage_eps = teleprompter@advantage_eps,
+      target_paths = target_paths
+    ),
+    teleprompter@train_kwargs
+  )
+  session <- backend$start(model = base_model, config = session_config)
+  stop_reason_backend <- "completed"
+  on.exit(
+    tryCatch(
+      backend$stop(session, reason = stop_reason_backend),
+      error = function(e) NULL
+    ),
+    add = TRUE
+  )
+
+  input_names <- get_input_names(program$signature)
+  metric <- teleprompter@metric
+  current_model <- base_model
+  current_chat <- policy_chat
+
+  working_program <- copy_module(program)
+  if (isTRUE(teleprompter@strip_demos)) {
+    for (path in target_paths) {
+      target_mod <- graph_target_module(working_program, path)
+      target_mod$demos <- list()
+    }
+  }
+  best_program <- copy_module(working_program)
+  best_val_score <- NA_real_
+
+  step_rows <- list()
+  total_rollouts <- 0L
+  total_groups_used <- 0L
+  total_groups_skipped <- 0L
+  steps_executed <- 0L
+
+  for (step in seq_len(teleprompter@num_train_steps)) {
+    if (optimizer_budget_stopped(budget)) {
+      stop_reason_backend <- "budget_stopped"
+      break
+    }
+
+    batch_n <- min(teleprompter@num_dspy_examples_per_grpo_step, nrow(trainset))
+    batch_indices <- sample.int(nrow(trainset), size = batch_n)
+
+    step_records <- list()
+    step_rewards <- numeric()
+    step_groups_used <- 0L
+    step_groups_skipped <- 0L
+    step_rollouts <- 0L
+
+    for (b_pos in seq_along(batch_indices)) {
+      if (optimizer_budget_stopped(budget)) {
+        break
+      }
+      row_idx <- batch_indices[[b_pos]]
+      row_df <- trainset[row_idx, , drop = FALSE]
+      example_inputs <- as.list(row_df[intersect(input_names, names(row_df))])
+      group_id <- paste0("step:", step, ":row:", row_idx)
+
+      group_rewards <- rep(NA_real_, teleprompter@num_rollouts_per_input)
+      group_traces <- vector("list", teleprompter@num_rollouts_per_input)
+
+      for (g in seq_len(teleprompter@num_rollouts_per_input)) {
+        if (optimizer_budget_stopped(budget)) {
+          break
+        }
+        unit_id <- paste0("grpo:", group_id, ":rollout:", g)
+        if (
+          !optimizer_budget_preflight(
+            budget,
+            stage = "grpo_rollout",
+            planned = list(metric_calls = 1L),
+            unit_id = unit_id,
+            work_unit = "grpo_rollout",
+            max_started = 0L
+          )
+        ) {
+          break
+        }
+
+        rollout_prog <- copy_module(working_program)
+        rollout_targets <- stats::setNames(
+          lapply(target_paths, function(path) {
+            graph_target_module(rollout_prog, path)
+          }),
+          target_paths
+        )
+        collector <- new_predictor_trace_collector(rollout_targets)
+        rollout_llm <- grpo_rollout_chat(
+          current_chat,
+          temperature = teleprompter@rollout_temperature
+        )
+
+        run_out <- tryCatch(
+          {
+            on.exit(clear_predictor_trace_collector(collector), add = TRUE)
+            with_rollout_scope(
+              unit_id,
+              with_dsprrr_context_sync(
+                list(bootstrap_trace_collector = collector),
+                rollout_prog$forward(
+                  example_inputs,
+                  .llm = rollout_llm,
+                  trace = TRUE,
+                  .cache = FALSE
+                )
+              )
+            )
+          },
+          error = function(e) e
+        )
+
+        if (inherits(run_out, "condition")) {
+          record_optimizer_outcome(
+            budget,
+            success = FALSE,
+            stage = "grpo_rollout",
+            condition = run_out
+          )
+          next
+        }
+
+        prediction <- optimizer_forward_output(run_out)
+        captured <- collect_predictor_traces(collector, target_paths)
+        row_meta <- if (
+          is.data.frame(run_out) &&
+            "metadata" %in% names(run_out) &&
+            nrow(run_out) > 0L
+        ) {
+          run_out$metadata[[1L]] %||% list()
+        } else {
+          list()
+        }
+        trace_events <- if (length(rollout_prog$state$traces) > 0L) {
+          list(rollout_prog$state$traces[[length(rollout_prog$state$traces)]])
+        } else {
+          list()
+        }
+        prog_trace <- new_program_trace(
+          events = trace_events,
+          metadata = row_meta,
+          row_id = row_idx,
+          epoch = g
+        )
+
+        metric_res <- tryCatch(
+          normalize_metric_result(
+            invoke_metric(metric, prediction, row_df, prog_trace)
+          ),
+          error = function(e) e
+        )
+        if (inherits(metric_res, "condition")) {
+          record_optimizer_outcome(
+            budget,
+            success = FALSE,
+            stage = "grpo_rollout",
+            condition = metric_res
+          )
+          next
+        }
+
+        record_optimizer_usage(
+          budget,
+          list(
+            metric_calls = 1L,
+            provider_calls = as.integer(row_meta$provider_calls %||% 1L),
+            input_tokens = as.integer(row_meta$input_tokens %||% 0L),
+            output_tokens = as.integer(row_meta$output_tokens %||% 0L),
+            total_tokens = as.integer(row_meta$total_tokens %||% 0L),
+            known_cost = as.numeric(row_meta$cost %||% 0)
+          ),
+          stage = "grpo_rollout",
+          unit_id = unit_id,
+          work_unit = "grpo_rollout",
+          max_started = 1L
+        )
+        record_optimizer_outcome(budget, success = TRUE, stage = "grpo_rollout")
+        optimizer_budget_complete_unit(budget, unit_id)
+
+        step_rollouts <- step_rollouts + 1L
+        total_rollouts <- total_rollouts + 1L
+        group_rewards[[g]] <- metric_res$score
+        step_rewards <- c(step_rewards, metric_res$score)
+
+        # Format captured predictor calls for this rollout
+        rollout_msgs <- list()
+        for (path in target_paths) {
+          traces <- captured[[path]] %||% list()
+          if (length(traces) == 0L && is_single_root) {
+            traces <- list(list(inputs = example_inputs, output = prediction))
+          }
+          student_target <- graph_target_module(working_program, path)
+          for (tr in traces) {
+            rollout_msgs[[
+              length(rollout_msgs) + 1L
+            ]] <- finetune_format_chat_record(
+              predictor = student_target,
+              inputs = tr$inputs,
+              output = tr$output,
+              strip_demos = teleprompter@strip_demos,
+              path = path
+            )
+          }
+        }
+        group_traces[[g]] <- rollout_msgs
+      }
+
+      adv_info <- grpo_compute_group_advantages(
+        group_rewards,
+        eps = teleprompter@advantage_eps
+      )
+      if (
+        isTRUE(teleprompter@skip_zero_variance) &&
+          isTRUE(adv_info$zero_variance)
+      ) {
+        step_groups_skipped <- step_groups_skipped + 1L
+        total_groups_skipped <- total_groups_skipped + 1L
+        next
+      }
+
+      step_groups_used <- step_groups_used + 1L
+      total_groups_used <- total_groups_used + 1L
+
+      for (g in seq_len(teleprompter@num_rollouts_per_input)) {
+        if (is.na(adv_info$advantages[[g]]) || is.null(group_traces[[g]])) {
+          next
+        }
+        for (rec in group_traces[[g]]) {
+          step_records[[length(step_records) + 1L]] <- list(
+            step = as.integer(step),
+            group_id = group_id,
+            rollout = as.integer(g),
+            predictor_path = rec$predictor_path,
+            messages = rec$messages,
+            reward = as.numeric(group_rewards[[g]]),
+            advantage = as.numeric(adv_info$advantages[[g]]),
+            group_mean_reward = as.numeric(adv_info$mean_reward),
+            group_sd_reward = as.numeric(adv_info$sd_reward)
+          )
+        }
+      }
+    }
+
+    if (optimizer_budget_stopped(budget)) {
+      stop_reason_backend <- "budget_stopped"
+    }
+
+    # Dispatch policy update step when qualifying rollout records exist
+    if (length(step_records) > 0L) {
+      step_out <- backend$step(
+        session = session,
+        batch_records = step_records,
+        step_index = step
+      )
+      if (!is.null(step_out$session)) {
+        session <- step_out$session
+      }
+      if (!is.null(step_out$model)) {
+        current_model <- as.character(step_out$model)[[1L]]
+      }
+      updated_chat <- step_out$chat %||%
+        backend$as_chat(session, current_model, template_chat = policy_chat)
+      if (!is.null(updated_chat)) {
+        current_chat <- updated_chat
+        for (path in target_paths) {
+          target_mod <- graph_target_module(working_program, path)
+          target_mod$chat <- current_chat
+        }
+      }
+    }
+
+    steps_executed <- step
+    val_score <- NA_real_
+    if (
+      !is.null(valset) &&
+        !is.null(teleprompter@eval_every) &&
+        (step %% teleprompter@eval_every == 0L) &&
+        !optimizer_budget_stopped(budget)
+    ) {
+      val_eval <- optimizer_eval_candidate(
+        working_program,
+        valset,
+        metric = metric,
+        .llm = current_chat,
+        control = control,
+        budget = budget,
+        stage = "grpo_validation",
+        unit_id = paste0("grpo:step:", step, ":val")
+      )
+      val_score <- val_eval@mean_score
+      if (
+        !is.na(val_score) &&
+          (is.na(best_val_score) || val_score >= best_val_score)
+      ) {
+        best_val_score <- val_score
+        best_program <- copy_module(working_program)
+      }
+    } else if (is.null(valset)) {
+      best_program <- copy_module(working_program)
+    }
+
+    step_rows[[length(step_rows) + 1L]] <- tibble::tibble(
+      trial_id = as.integer(step),
+      step = as.integer(step),
+      mean_reward = if (length(step_rewards) > 0L) {
+        mean(step_rewards, na.rm = TRUE)
+      } else {
+        NA_real_
+      },
+      val_score = as.numeric(val_score),
+      n_rollouts = as.integer(step_rollouts),
+      n_groups_used = as.integer(step_groups_used),
+      n_groups_skipped = as.integer(step_groups_skipped),
+      n_records_sent = as.integer(length(step_records)),
+      model = as.character(current_model %||% NA_character_)
+    )
+
+    if (optimizer_budget_stopped(budget)) {
+      break
+    }
+  }
+
+  if (!is_single_root) {
+    module_graph_refresh_all(best_program)
+  }
+
+  trials <- if (length(step_rows) > 0L) {
+    purrr::list_rbind(step_rows)
+  } else {
+    tibble::tibble(
+      trial_id = integer(),
+      step = integer(),
+      mean_reward = numeric(),
+      val_score = numeric(),
+      n_rollouts = integer(),
+      n_groups_used = integer(),
+      n_groups_skipped = integer(),
+      n_records_sent = integer(),
+      model = character()
+    )
+  }
+
+  score_col <- if (!is.null(valset) && !all(is.na(trials$val_score))) {
+    trials$val_score
+  } else {
+    trials$mean_reward
+  }
+  best_trial <- if (nrow(trials) > 0L && !all(is.na(score_col))) {
+    which.max(replace(score_col, is.na(score_col), -Inf))
+  } else {
+    NULL
+  }
+  best_score <- if (!is.null(best_trial)) {
+    score_col[[best_trial]]
+  } else {
+    NA_real_
+  }
+
+  budget_summary <- optimizer_budget_summary(budget)
+  record_optimization_result(
+    best_program,
+    optimizer = "GRPO",
+    status = if (optimizer_budget_stopped(budget)) "partial" else "completed",
+    best_score = best_score,
+    best_trial = best_trial,
+    best_params = list(
+      backend = backend$name,
+      steps_executed = as.integer(steps_executed),
+      model = current_model %||% NA_character_
+    ),
+    trials = trials,
+    lineage = list(
+      target_paths = target_paths,
+      steps_executed = as.integer(steps_executed),
+      final_model = current_model %||% NA_character_
+    ),
+    budget = budget_summary,
+    stop_reason = optimization_stop_reason(budget_summary),
+    extensions = list(
+      backend = backend$name,
+      num_train_steps = teleprompter@num_train_steps,
+      num_dspy_examples_per_grpo_step = teleprompter@num_dspy_examples_per_grpo_step,
+      num_rollouts_per_input = teleprompter@num_rollouts_per_input,
+      kl_coeff = teleprompter@kl_coeff,
+      skip_zero_variance = teleprompter@skip_zero_variance,
+      target_paths = target_paths,
+      total_rollouts = as.integer(total_rollouts),
+      total_groups_used = as.integer(total_groups_used),
+      total_groups_skipped = as.integer(total_groups_skipped),
+      final_model = current_model %||% NA_character_
+    )
+  )
+
+  best_program
+}
+
+# Print a GRPO object through its S7 method.
+print_grpo <- function(x, ...) {
+  cli::cli_h3("GRPO Teleprompter")
+  cli::cli_text(
+    "{.field backend}: {if (is.null(x@backend)) 'jsonl (default)' else x@backend$name}"
+  )
+  cli::cli_text("{.field num_train_steps}: {x@num_train_steps}")
+  cli::cli_text(
+    "{.field batch_size}: {x@num_dspy_examples_per_grpo_step} examples/step"
+  )
+  cli::cli_text(
+    "{.field num_rollouts_per_input}: {x@num_rollouts_per_input}"
+  )
+  cli::cli_text("{.field kl_coeff}: {x@kl_coeff}")
+  cli::cli_text("{.field skip_zero_variance}: {x@skip_zero_variance}")
+  if (!is.null(x@seed)) {
+    cli::cli_text("{.field seed}: {x@seed}")
+  }
+  invisible(x)
+}

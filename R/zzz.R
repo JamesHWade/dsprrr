@@ -21,6 +21,7 @@
   S7::method(print, BootstrapFinetune) <- print_bootstrap_finetune
   S7::method(print, COPRO) <- print_copro
   S7::method(print, GEPA) <- print_gepa
+  S7::method(print, GRPO) <- print_grpo
   S7::method(print, AutoResearch) <- print_auto_research
   S7::method(print, MetaHarness) <- print_meta_harness
   S7::method(print, Omni) <- print_omni
@@ -56,6 +57,7 @@
     list(KNNFewShot, "compile_knn"),
     list(SIMBA, "compile_simba"),
     list(GEPA, "compile_gepa"),
+    list(GRPO, "compile_grpo"),
     list(MIPROv2, "compile_mipro"),
     list(COPRO, "compile_copro"),
     list(ReAnchor, "compile_reanchor"),

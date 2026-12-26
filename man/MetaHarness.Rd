@@ -142,6 +142,7 @@ Other teleprompters:
 \code{\link[=BootstrapFinetune]{BootstrapFinetune()}},
 \code{\link[=COPRO]{COPRO()}},
 \code{\link[=GEPA]{GEPA()}},
+\code{\link[=GRPO]{GRPO()}},
 \code{\link[=GridSearchTeleprompter]{GridSearchTeleprompter()}},
 \code{\link[=KNNFewShot]{KNNFewShot()}},
 \code{\link[=LabeledFewShot]{LabeledFewShot()}},
@@ -151,6 +152,7 @@ Other teleprompters:
 \code{\link[=SIMBA]{SIMBA()}},
 \code{\link[=Teleprompter]{Teleprompter()}},
 \code{\link[=compile]{compile()}},
-\code{\link[=finetune_backend]{finetune_backend()}}
+\code{\link[=finetune_backend]{finetune_backend()}},
+\code{\link[=rl_training_backend]{rl_training_backend()}}
 }
 \concept{teleprompters}
