@@ -357,6 +357,8 @@ reference:
     - with_lm
     - is_reasoning_model
     - configure_cache
+    - prompt_cache_control
+    - with_prompt_caching
     - cache_stats
     - clear_cache
     - dsprrr_sitrep

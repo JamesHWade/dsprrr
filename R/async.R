@@ -236,13 +236,13 @@ run_async <- function(
 
   inputs <- list(...)
   request <- build_module_request(module, inputs)
-  llm <- resolve_module_llm(module, .llm = .llm)
-  assert_async_chat_method_supported(llm)
-  reservation <- reserve_async_chat(llm, operation = "run_async")
+  reserved_llm <- resolve_module_llm(module, .llm = .llm)
+  assert_async_chat_method_supported(reserved_llm)
+  reservation <- reserve_async_chat(reserved_llm, operation = "run_async")
   released <- FALSE
   release <- function() {
     if (!released) {
-      release_async_chat(llm, reservation)
+      release_async_chat(reserved_llm, reservation)
       released <<- TRUE
     }
     invisible(NULL)
@@ -255,6 +255,7 @@ run_async <- function(
     },
     add = TRUE
   )
+  llm <- prepare_chat_for_request(reserved_llm, request)
 
   decisions <- module_decisions(module)
   reasoning_mode <- module_reasoning_mode(module)

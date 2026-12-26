@@ -43,6 +43,8 @@ Other configuration:
 \code{\link[=dsprrr_sitrep]{dsprrr_sitrep()}},
 \code{\link[=get_default_chat]{get_default_chat()}},
 \code{\link[=is_reasoning_model]{is_reasoning_model()}},
-\code{\link[=with_lm]{with_lm()}}
+\code{\link[=prompt_cache_control]{prompt_cache_control()}},
+\code{\link[=with_lm]{with_lm()}},
+\code{\link[=with_prompt_caching]{with_prompt_caching()}}
 }
 \concept{configuration}

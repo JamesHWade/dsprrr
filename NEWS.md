@@ -1,3 +1,12 @@
+# dsprrr (development version)
+
+* Added provider-side prompt caching controls (`prompt_cache_control()`,
+  `with_prompt_caching()`, `local_prompt_caching()`, and
+  `config$prompt_cache`) to separate static instructions and demonstrations
+  into `system_prompt` for Anthropic `cache_control`, AWS Bedrock cache points,
+  and OpenAI prefix caching (`prompt_cache_key`, `prompt_cache_retention`)
+  (#235).
+
 # dsprrr 0.1.0
 
 Initial CRAN release. `dsprrr` is experimental and its API may still evolve.
