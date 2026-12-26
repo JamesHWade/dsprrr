@@ -843,6 +843,16 @@ artifact_validate_fields <- function(node, malformed) {
       "original_demos"
     ),
     FnModule = "forward_fn",
+    SystemOneModule = c(
+      "model",
+      "provider",
+      "base_url",
+      "criteria",
+      "decisions",
+      "timeout",
+      "state_fn",
+      "transport"
+    ),
     ProgramOfThoughtModule = c(
       runtime_binding_fields,
       "max_iters",
@@ -992,6 +1002,26 @@ artifact_validate_field_domains <- function(node, malformed) {
       artifact_is_character_scalar(fields$feedback_template),
     KNNFewShotModule = artifact_validate_knn_fields(node, malformed),
     FnModule = !is.null(fields$forward_fn),
+    SystemOneModule = artifact_is_character_scalar(
+      fields$model,
+      nonempty = TRUE
+    ) &&
+      artifact_is_character_scalar(fields$provider, nonempty = TRUE) &&
+      fields$provider %in% c("openrouter", "typesafe", "ollama") &&
+      (is.null(fields$base_url) ||
+        (artifact_is_character_scalar(fields$base_url, nonempty = TRUE) &&
+          !grepl(
+            "@",
+            tryCatch(
+              utils::URLdecode(fields$base_url),
+              error = function(e) fields$base_url
+            ),
+            fixed = TRUE
+          ))) &&
+      artifact_is_plain_list(fields$criteria) &&
+      artifact_is_plain_list(fields$decisions) &&
+      artifact_is_number_scalar(fields$timeout) &&
+      fields$timeout > 0,
     ProgramOfThoughtModule = valid_runtime_binding(fields) &&
       positive_integer(fields$max_iters) &&
       artifact_is_logical_scalar(fields$extract_answer),
@@ -1143,6 +1173,7 @@ artifact_validate_children_schema <- function(node, malformed) {
     "ReactModule",
     "PredictModule",
     "FnModule",
+    "SystemOneModule",
     "ProgramOfThoughtModule",
     "CodeActModule",
     "RAGModule",
@@ -1284,6 +1315,7 @@ artifact_validate_nested_fields <- function(node, malformed) {
       node$fields$input_text
     ),
     FnModule = list(node$fields$forward_fn),
+    SystemOneModule = list(node$fields$state_fn, node$fields$transport),
     ProgramOfThoughtModule = list(
       node$fields$runner,
       node$fields$interpreter_factory

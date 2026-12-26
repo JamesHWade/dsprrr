@@ -100,14 +100,36 @@ system_one_build_questions <- function(
         }
         q <- list(type = "score", criteria = score_criteria)
       } else {
-        choice_criteria <- if (!is.null(field_criteria)) {
+        choice_criteria <- stats::setNames(as.list(levels), levels)
+        if (!is.null(field_criteria)) {
           if (is.null(names(field_criteria))) {
-            stats::setNames(as.list(as.character(field_criteria)), levels)
+            if (length(field_criteria) != length(levels)) {
+              cli::cli_abort(
+                "Unnamed choice criteria for {.field {field}} must have {length(levels)} entries matching the enum levels",
+                class = "dsprrr_system_one_schema_error"
+              )
+            }
+            choice_criteria <- stats::setNames(
+              as.list(as.character(field_criteria)),
+              levels
+            )
           } else {
-            as.list(field_criteria)
+            supplied <- as.list(field_criteria)
+            unknown <- setdiff(names(supplied), levels)
+            if (length(unknown) > 0L) {
+              cli::cli_abort(
+                c(
+                  "Unknown choice criteria options for {.field {field}}",
+                  "x" = "Unexpected: {.val {unknown}}",
+                  "i" = "Allowed values: {.val {levels}}"
+                ),
+                class = "dsprrr_system_one_schema_error"
+              )
+            }
+            for (nm in names(supplied)) {
+              choice_criteria[[nm]] <- as.character(supplied[[nm]])[[1L]]
+            }
           }
-        } else {
-          stats::setNames(as.list(levels), levels)
         }
         q <- list(type = "choice", criteria = choice_criteria)
       }
@@ -298,11 +320,24 @@ system_one_decode_field <- function(
     # Unordered choice
     weights <- if (is.list(dec_spec)) dec_spec$weights else NULL
     if (!is.null(probs) && !is.null(weights)) {
+      if (is.null(names(probs)) && length(probs) == length(levels)) {
+        names(probs) <- levels
+      }
       w <- rep(1, length(probs))
       names(w) <- names(probs)
       matched <- intersect(names(weights), names(w))
       w[matched] <- as.numeric(weights[matched])
-      chosen <- names(probs)[[which.max(probs * w)]]
+      weighted <- probs * w
+      best <- max(weighted)
+      if (is.na(best) || !is.finite(best) || best <= 0) {
+        decision_evidence_abort(
+          "Weights for decision {.field {field}} leave no positive probability mass"
+        )
+      }
+      raw_winner <- which.max(probs)
+      tied <- which(weighted == best)
+      selected <- if (raw_winner %in% tied) raw_winner else tied[[1L]]
+      chosen <- names(probs)[[selected]]
     } else if (is.character(raw_answer) && length(raw_answer) == 1L) {
       chosen <- raw_answer
     } else if (is.list(raw_answer)) {
@@ -728,6 +763,16 @@ system_one_module <- function(
     chat = NULL,
     name = name,
     config = cfg
+  )
+  attr(mod, "dsprrr_system_one_spec") <- list(
+    model = model,
+    provider = provider,
+    base_url = base_url,
+    criteria = criteria,
+    decisions = decisions,
+    timeout = timeout,
+    state_fn = state_fn,
+    transport = .transport
   )
   class(mod) <- unique(c("SystemOneModule", class(mod)))
   mod

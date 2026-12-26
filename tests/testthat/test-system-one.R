@@ -252,3 +252,121 @@ test_that("system_one_module() excludes .llm/.cache controls and aligns ordered-
   expect_identical(names(seen_inputs), "issue")
   expect_identical(res2$severity, "high")
 })
+
+test_that("system_one_module() rejects choices with zero remaining weighted probability mass", {
+  transport <- function(body, url, headers) {
+    list(
+      answers = list(
+        kind = list(
+          choice = "blocked",
+          probabilities = list(blocked = 1, allowed = 0)
+        )
+      ),
+      usage = list(prompt_tokens = 10L, completion_tokens = 0L)
+    )
+  }
+
+  sig <- signature("text -> kind: enum('blocked', 'allowed')")
+  mod <- system_one_module(
+    sig,
+    provider = "ollama",
+    decisions = list(kind = decision_choice(weights = c(blocked = 0))),
+    .transport = transport
+  )
+
+  expect_error(
+    run(mod, text = "test"),
+    class = "dsprrr_decision_evidence_error"
+  )
+})
+
+test_that("system_one_module() preserves all enum options when partial named choice criteria are given", {
+  seen_questions <- NULL
+  transport <- function(body, url, headers) {
+    seen_questions <<- body$questions
+    list(
+      answers = list(
+        kind = list(
+          choice = "feature",
+          probabilities = list(bug = 0.2, feature = 0.8)
+        )
+      ),
+      usage = list(prompt_tokens = 10L, completion_tokens = 0L)
+    )
+  }
+
+  sig <- signature("issue -> kind: enum('bug', 'feature')")
+  mod <- system_one_module(
+    sig,
+    provider = "ollama",
+    decisions = list(
+      kind = decision_choice(criteria = c(bug = "Defect report"))
+    ),
+    .transport = transport
+  )
+
+  res <- run(mod, issue = "Add dark mode")
+  expect_identical(res$kind, "feature")
+  expect_identical(names(seen_questions$kind$criteria), c("bug", "feature"))
+  expect_identical(seen_questions$kind$criteria$bug, "Defect report")
+  expect_identical(seen_questions$kind$criteria$feature, "feature")
+})
+
+test_that("system_one_module() persists and restores cleanly via save_program() / load_program()", {
+  mock_transport <- function(body, url, headers) {
+    list(
+      answers = list(
+        kind = list(
+          choice = "bug",
+          probabilities = list(bug = 0.9, feature = 0.1)
+        )
+      ),
+      usage = list(prompt_tokens = 15L, completion_tokens = 0L)
+    )
+  }
+
+  sig <- signature(
+    "issue -> kind: enum('bug', 'feature')",
+    instructions = "Triage issues."
+  )
+
+  # Default transport requires no registry and trusted = FALSE
+  mod_default <- system_one_module(
+    sig,
+    model = "typesafe/jev-latest",
+    provider = "openrouter",
+    decisions = list(
+      kind = decision_choice(
+        weights = c(bug = 1.5),
+        criteria = c(bug = "Defect report")
+      )
+    )
+  )
+  path_default <- tempfile(fileext = ".rds")
+  withr::defer(unlink(path_default))
+  save_program(mod_default, path_default)
+  restored_default <- load_program(path_default)
+  expect_s3_class(restored_default, "SystemOneModule")
+  expect_identical(
+    program_artifact_id(restored_default),
+    program_artifact_id(program_artifact(mod_default))
+  )
+
+  # Custom transport persists via named registry, including inside a PipelineModule
+  mod_custom <- system_one_module(
+    sig,
+    provider = "ollama",
+    decisions = list(kind = decision_choice(weights = c(bug = 2))),
+    .transport = mock_transport
+  )
+  pipe <- pipeline(mod_custom)
+  path_pipe <- tempfile(fileext = ".rds")
+  withr::defer(unlink(path_pipe))
+  save_program(pipe, path_pipe, registry = list(mock_t = mock_transport))
+  restored_pipe <- load_program(
+    path_pipe,
+    registry = list(mock_t = mock_transport)
+  )
+  res <- run(restored_pipe, issue = "Crash on startup")
+  expect_identical(res$kind, "bug")
+})
