@@ -1626,6 +1626,9 @@ artifact_restore_envelope <- function(value, registry, trusted) {
     envelope$kind,
     runtime = artifact_decode_runtime(envelope$payload, registry, trusted),
     content = artifact_restore_content(envelope$payload),
+    prompt_cache_control = artifact_restore_prompt_cache_control(
+      envelope$payload
+    ),
     plain = {
       result <- lapply(
         envelope$payload,

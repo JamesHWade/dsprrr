@@ -572,3 +572,60 @@ test_that("stream(), stream_async(), ReactModule, and mirai batch apply separate
   expect_match(rec$response$sys, "Shared static instructions\\.")
   expect_identical(rec$response$usr, "# Input: question\nquestion: 5+5")
 })
+
+test_that("save_program() and load_program() preserve config$prompt_cache", {
+  sig <- signature(
+    "question -> answer",
+    instructions = "Answer clearly."
+  )
+  ctrl <- prompt_cache_control(
+    enabled = TRUE,
+    prefix = "instructions",
+    ttl = "1h",
+    cache_key = "support-triage-v1",
+    retention = "24h"
+  )
+  mod <- module(sig, config = list(prompt_cache = ctrl))
+
+  path <- tempfile(fileext = ".rds")
+  withr::defer(unlink(path))
+  save_program(mod, path)
+  restored <- load_program(path)
+
+  expect_s3_class(restored$config$prompt_cache, "dsprrr_prompt_cache_control")
+  expect_identical(restored$config$prompt_cache, ctrl)
+  expect_identical(
+    program_artifact_id(restored),
+    program_artifact_id(program_artifact(mod))
+  )
+
+  # Explicit FALSE override survives round-trip and keeps shielding from scoped defaults
+  opt_out <- module(sig, config = list(prompt_cache = FALSE))
+  path_false <- tempfile(fileext = ".rds")
+  withr::defer(unlink(path_false))
+  save_program(opt_out, path_false)
+  restored_false <- load_program(path_false)
+  expect_identical(restored_false$config$prompt_cache, FALSE)
+
+  with_prompt_caching(
+    {
+      req <- dsprrr:::build_module_request(
+        restored_false,
+        list(question = "hi")
+      )
+      expect_null(req$system_prompt)
+      expect_false(isTRUE(req$prompt_cache$enabled))
+    },
+    control = prompt_cache_control(ttl = "5m")
+  )
+
+  # Malformed prompt_cache_control envelope is rejected on manifest validation
+  bad_artifact <- program_artifact(mod)
+  bad_artifact$graph$nodes[["$"]]$config$prompt_cache$.dsprrr$payload$ttl <-
+    "99h"
+  bad_artifact$integrity <- dsprrr:::artifact_integrity(bad_artifact)
+  expect_error(
+    restore_module_config(bad_artifact),
+    class = "dsprrr_artifact_malformed"
+  )
+})
