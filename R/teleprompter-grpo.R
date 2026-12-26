@@ -325,6 +325,7 @@ compile_grpo <- function(
   }
   best_program <- copy_module(working_program)
   best_val_score <- NA_real_
+  has_validated_best <- FALSE
 
   step_rows <- list()
   total_rollouts <- 0L
@@ -368,7 +369,13 @@ compile_grpo <- function(
           !optimizer_budget_preflight(
             budget,
             stage = "grpo_rollout",
-            planned = list(metric_calls = 1L),
+            planned = list(
+              metric_calls = 1L,
+              provider_calls = 1L,
+              input_tokens = 1L,
+              output_tokens = 1L,
+              total_tokens = 1L
+            ),
             unit_id = unit_id,
             work_unit = "grpo_rollout",
             max_started = 0L
@@ -442,6 +449,9 @@ compile_grpo <- function(
           epoch = g
         )
 
+        row_usage <- optimizer_forward_usage(rollout_prog, run_out)
+        row_usage$metric_calls <- 1L
+
         metric_res <- tryCatch(
           normalize_metric_result(
             invoke_metric(metric, prediction, row_df, prog_trace)
@@ -449,25 +459,27 @@ compile_grpo <- function(
           error = function(e) e
         )
         if (inherits(metric_res, "condition")) {
+          record_optimizer_usage(
+            budget,
+            row_usage,
+            stage = "grpo_rollout",
+            unit_id = unit_id,
+            work_unit = "grpo_rollout",
+            max_started = 1L
+          )
           record_optimizer_outcome(
             budget,
             success = FALSE,
             stage = "grpo_rollout",
             condition = metric_res
           )
+          optimizer_budget_complete_unit(budget, unit_id)
           next
         }
 
         record_optimizer_usage(
           budget,
-          list(
-            metric_calls = 1L,
-            provider_calls = as.integer(row_meta$provider_calls %||% 1L),
-            input_tokens = as.integer(row_meta$input_tokens %||% 0L),
-            output_tokens = as.integer(row_meta$output_tokens %||% 0L),
-            total_tokens = as.integer(row_meta$total_tokens %||% 0L),
-            known_cost = as.numeric(row_meta$cost %||% 0)
-          ),
+          row_usage,
           stage = "grpo_rollout",
           unit_id = unit_id,
           work_unit = "grpo_rollout",
@@ -589,12 +601,17 @@ compile_grpo <- function(
       val_score <- val_eval@mean_score
       if (
         !is.na(val_score) &&
-          (is.na(best_val_score) || val_score >= best_val_score)
+          (!isTRUE(has_validated_best) ||
+            is.na(best_val_score) ||
+            val_score >= best_val_score)
       ) {
         best_val_score <- val_score
+        has_validated_best <- TRUE
+        best_program <- copy_module(working_program)
+      } else if (!isTRUE(has_validated_best)) {
         best_program <- copy_module(working_program)
       }
-    } else if (is.null(valset)) {
+    } else if (!isTRUE(has_validated_best)) {
       best_program <- copy_module(working_program)
     }
 

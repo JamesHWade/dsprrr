@@ -175,3 +175,133 @@ test_that("GRPO respects OptimizerBudget caps and tears down backend on budget s
   expect_identical(res$budget$stop_reason$code, "max_metric_calls")
   expect_identical(stopped_reasons, "budget_stopped")
 })
+
+test_that("GRPO returns updated policy when valset has eval_every = NULL, charges failing metrics, preflights provider caps, and preserves unknown usage", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  # 1. valset supplied with default eval_every = NULL still returns updated policy
+  call_n <- 0L
+  make_chat <- function(model_name) {
+    new_test_chat(
+      model = model_name,
+      chat_structured = function(prompt, type, ...) {
+        call_n <<- call_n + 1L
+        list(answer = if (call_n %% 2L == 1L) "yes" else "no")
+      }
+    )
+  }
+  backend_update <- rl_jsonl_backend(
+    dir = withr::local_tempdir(),
+    chat_factory = function(session, model, template_chat) {
+      make_chat(model)
+    }
+  )
+  mod <- module(signature("question -> answer"))
+  trainset <- data.frame(question = "q1", answer = "yes")
+  valset <- data.frame(question = "v1", answer = "yes")
+
+  compiled_no_eval <- compile(
+    mod,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = backend_update,
+      target_model = "base-m",
+      num_train_steps = 1L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      eval_every = NULL
+    ),
+    trainset = trainset,
+    valset = valset,
+    .llm = make_chat("base-m")
+  )
+  expect_identical(compiled_no_eval$chat$get_model(), "base-m:grpo-step-1")
+
+  # 2. max_provider_calls = 0L stops at preflight before invoking provider
+  provider_invocations <- 0L
+  guarded_chat <- new_test_chat(
+    chat_structured = function(...) {
+      provider_invocations <<- provider_invocations + 1L
+      list(answer = "yes")
+    }
+  )
+  zero_cap <- compile(
+    mod,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = rl_jsonl_backend(dir = withr::local_tempdir()),
+      num_train_steps = 1L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L
+    ),
+    trainset = trainset,
+    .llm = guarded_chat,
+    control = optimizer_control(max_provider_calls = 0L)
+  )
+  expect_identical(provider_invocations, 0L)
+  expect_identical(
+    optimization_result(zero_cap)$budget$stop_reason$code,
+    "max_provider_calls"
+  )
+
+  # 3. Failing reward metric still charges consumed rollout usage and metric_calls
+  metric_calls <- 0L
+  failing_metric <- function(pred, expected) {
+    metric_calls <<- metric_calls + 1L
+    stop("reward metric failed")
+  }
+  failed_res <- compile(
+    mod,
+    GRPO(
+      metric = failing_metric,
+      backend = rl_jsonl_backend(dir = withr::local_tempdir()),
+      num_train_steps = 2L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L
+    ),
+    trainset = trainset,
+    .llm = make_chat("base-m"),
+    control = optimizer_control(max_metric_calls = 1L)
+  )
+  expect_identical(metric_calls, 1L)
+  expect_identical(optimization_result(failed_res)$budget$metric_calls, 1L)
+  expect_identical(
+    optimization_result(failed_res)$budget$stop_reason$code,
+    "max_metric_calls"
+  )
+
+  # 4. PipelineModule omitting input_tokens triggers fail-closed unknown token accounting under max_input_tokens
+  s1 <- module(signature("question -> mid"))
+  s2 <- module(signature("mid -> answer"))
+  pipe <- pipeline(s1, s2)
+  pipe_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      if ("mid" %in% names(type@properties)) {
+        list(mid = "m")
+      } else {
+        list(answer = "yes")
+      }
+    }
+  )
+  pipe_res <- compile(
+    pipe,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = rl_jsonl_backend(dir = withr::local_tempdir()),
+      num_train_steps = 2L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 4L,
+      skip_zero_variance = FALSE
+    ),
+    trainset = trainset,
+    .llm = pipe_chat,
+    control = optimizer_control(max_input_tokens = 100L)
+  )
+  pipe_budget <- optimization_result(pipe_res)$budget
+  expect_identical(optimization_result(pipe_res)$status, "partial")
+  expect_true(is.na(pipe_budget$input_tokens))
+  expect_match(pipe_budget$stop_reason$code, "input_tokens")
+  expect_identical(pipe_budget$metric_calls, 1L)
+})
