@@ -1147,3 +1147,52 @@ test_that("BootstrapFinetune isolates teacher Chat history per training row", {
   expect_identical(seen_turns_before, c(0L, 0L, 0L))
   expect_length(bound_chat$get_turns(), 0L)
 })
+
+test_that("BootstrapFinetune unwraps list-column cells in data-frame array-of-object outputs", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  sig <- signature(
+    inputs = list(input("text")),
+    output_type = ellmer::type_object(
+      items = ellmer::type_array(
+        ellmer::type_object(
+          name = ellmer::type_string(),
+          tags = ellmer::type_array(ellmer::type_string())
+        )
+      )
+    )
+  )
+  df_items <- tibble::tibble(
+    name = c("apple", "pear"),
+    tags = list(c("red", "green"), "yellow")
+  )
+  captured <- NULL
+  cap_be <- finetune_backend(
+    name = "cap_df_arr",
+    start = function(dataset, target_model, train_kwargs, metadata) {
+      captured <<- dataset
+      new_finetune_job(
+        id = "ft-df-arr",
+        backend = "cap_df_arr",
+        status = "succeeded",
+        target_model = target_model,
+        fine_tuned_model = "ft:df-arr"
+      )
+    }
+  )
+  compile(
+    module(sig),
+    BootstrapFinetune(backend = cap_be),
+    data.frame(text = "fruit basket", stringsAsFactors = FALSE),
+    .llm = new_test_chat(chat_structured = function(...) {
+      list(items = df_items)
+    })
+  )
+  asst <- captured[[1L]]$messages[[length(captured[[1L]]$messages)]]$content
+  expect_identical(
+    asst,
+    '{"items":[{"name":"apple","tags":["red","green"]},{"name":"pear","tags":["yellow"]}]}'
+  )
+})

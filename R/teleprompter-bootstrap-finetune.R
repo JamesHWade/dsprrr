@@ -247,6 +247,23 @@ finetune_validate_target_module <- function(predictor, path = "$") {
   finetune_validate_target_adapter(predictor, path = path)
 }
 
+#' Extract one row of a data frame as a named list, unwrapping list-columns
+#' @noRd
+finetune_extract_df_row <- function(df, i) {
+  col_names <- names(df)
+  stats::setNames(
+    lapply(col_names, function(col) {
+      column <- df[[col]]
+      if (is.data.frame(column)) {
+        finetune_extract_df_row(column, i)
+      } else {
+        column[[i]]
+      }
+    }),
+    col_names
+  )
+}
+
 #' Preserve schema-declared array shapes before JSON serialization with auto_unbox = TRUE
 #' @noRd
 finetune_prepare_json_value <- function(value, type_spec) {
@@ -259,7 +276,7 @@ finetune_prepare_json_value <- function(value, type_spec) {
       unname(value)
     } else if (is.data.frame(value)) {
       lapply(seq_len(nrow(value)), function(i) {
-        as.list(value[i, , drop = FALSE])
+        finetune_extract_df_row(value, i)
       })
     } else {
       as.list(unname(value))
