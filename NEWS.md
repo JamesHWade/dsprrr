@@ -5,9 +5,10 @@
   `rl_jsonl_backend()`) with group-relative advantage normalization, zero-variance
   group filtering, `OptimizerBudget` accounting, guaranteed backend teardown,
   and artifact-safe provenance. Validation bypasses the response cache so
-  each score reflects the current policy. When validation is disabled, the
-  recorded trial and score describe the final policy returned by `compile()`
-  (#231).
+  each score reflects the current policy. Backends that update weights in
+  place can use `snapshot_chat` to preserve the winning policy for inference.
+  When validation is disabled, the recorded trial and score describe the
+  final policy returned by `compile()` (#231).
 * Added `BootstrapFinetune()` teleprompter and a provider-neutral fine-tuning
   backend contract (`finetune_backend()`, `finetune_jsonl_backend()`,
   `finetune_openai_backend()`) for distilling teacher traces into fine-tuned

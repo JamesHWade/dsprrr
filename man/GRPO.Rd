@@ -106,6 +106,13 @@ Without a validation score, GRPO returns the final policy. In that case,
 final step and its mean training reward. With validation, they describe
 the highest-scoring validation step, with ties going to the later step.
 Both fields are \code{NA} if no step produced a score.
+
+With validation, a backend that updates weights in place should supply
+\code{snapshot_chat} to \code{\link[=rl_training_backend]{rl_training_backend()}}. GRPO uses the checkpoint Chat
+for the selected program and records its model in the trial and
+\code{best_params}. Training continues on the live policy. If a later update
+reuses the selected model and endpoint, GRPO fails unless a newer
+validation result replaces that selection.
 }
 \examples{
 tp <- GRPO(

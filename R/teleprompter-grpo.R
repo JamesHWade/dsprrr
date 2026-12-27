@@ -34,6 +34,13 @@
 #' the highest-scoring validation step, with ties going to the later step.
 #' Both fields are `NA` if no step produced a score.
 #'
+#' With validation, a backend that updates weights in place should supply
+#' `snapshot_chat` to [rl_training_backend()]. GRPO uses the checkpoint Chat
+#' for the selected program and records its model in the trial and
+#' `best_params`. Training continues on the live policy. If a later update
+#' reuses the selected model and endpoint, GRPO fails unless a newer
+#' validation result replaces that selection.
+#'
 #' @param metric A reward metric function (required), including
 #'   [metric_with_trace()] or [metric_with_feedback()] metrics.
 #' @param metric_threshold Optional threshold stored for consistency with
@@ -294,6 +301,26 @@ grpo_format_rollout_record <- function(
   )
 }
 
+# A Chat clone still reads the same remote weights. Compare the actual
+# destinations, since a backend's step labels need not be serving model IDs.
+grpo_same_policy_endpoint <- function(selected, current) {
+  selected_model <- ellmer_chat_model_name(selected)
+  current_model <- ellmer_chat_model_name(current)
+  if (is.null(selected_model) || is.null(current_model)) {
+    return(TRUE)
+  }
+  if (!identical(selected_model, current_model)) {
+    return(FALSE)
+  }
+  endpoint <- function(chat) {
+    url <- tryCatch(chat$get_provider()@base_url, error = function(e) NULL)
+    if (!is.null(url)) sub("/+$", "", url)
+  }
+  left <- endpoint(selected)
+  right <- endpoint(current)
+  is.null(left) || is.null(right) || identical(left, right)
+}
+
 #' Prepare an isolated rollout Chat with optional sampling temperature
 #' @noRd
 grpo_rollout_chat <- function(chat, temperature = NULL) {
@@ -460,6 +487,7 @@ compile_grpo <- function(
   best_model <- current_model
   best_val_score <- NA_real_
   best_trial <- NULL
+  best_overwritten <- FALSE
 
   fill_missing_leaf_chats <- function(prog, fallback_chat) {
     if (is.null(fallback_chat)) {
@@ -754,6 +782,7 @@ compile_grpo <- function(
     }
 
     # Dispatch policy update step when qualifying rollout records exist
+    policy_updated <- FALSE
     if (length(step_records) > 0L) {
       step_out <- backend$step(
         session = session,
@@ -763,6 +792,7 @@ compile_grpo <- function(
       if (!is.null(step_out$session)) {
         session <- step_out$session
       }
+      policy_updated <- !isFALSE(step_out$policy_updated)
       if (!is.null(step_out$model)) {
         current_model <- as.character(step_out$model)[[1L]]
       }
@@ -803,14 +833,50 @@ compile_grpo <- function(
     }
 
     # Follow the latest policy until a validation score selects a checkpoint.
+    trial_model <- current_model
     if (
       is.na(best_val_score) ||
         (!is.na(val_score) && val_score >= best_val_score)
     ) {
       best_val_score <- val_score
       best_program <- copy_module(working_program)
-      best_model <- current_model
+      if (!is.na(val_score) && !is.null(backend$snapshot_chat)) {
+        snapshot <- backend$snapshot_chat(session, current_model, step)
+        trial_model <- ellmer_chat_model_name(snapshot)
+        if (
+          !is_ellmer_chat(snapshot) ||
+            !rlang::is_string(trial_model) ||
+            !nzchar(trimws(trial_model))
+        ) {
+          cli::cli_abort(
+            "{.arg snapshot_chat} must return an ellmer Chat with a model name",
+            class = "dsprrr_rl_backend_error"
+          )
+        }
+        for (path in target_paths) {
+          target_mod <- graph_target_module(best_program, path)
+          target_mod$chat <- clone_ellmer_chat(
+            snapshot,
+            arg = "snapshot_chat()",
+            reset_turns = FALSE
+          )
+        }
+      }
+      best_model <- trial_model
       best_trial <- as.integer(step)
+      best_overwritten <- FALSE
+    } else if (policy_updated && !best_overwritten) {
+      # Remember reuse even if a later step moves to a different endpoint.
+      best_overwritten <- any(vapply(
+        target_paths,
+        function(path) {
+          grpo_same_policy_endpoint(
+            graph_target_module(best_program, path)$chat %||% policy_chat,
+            graph_target_module(working_program, path)$chat %||% policy_chat
+          )
+        },
+        logical(1)
+      ))
     }
 
     step_rows[[length(step_rows) + 1L]] <- tibble::tibble(
@@ -827,7 +893,7 @@ compile_grpo <- function(
       n_groups_used = as.integer(step_groups_used),
       n_groups_skipped = as.integer(step_groups_skipped),
       n_records_sent = as.integer(length(step_records)),
-      model = as.character(current_model %||% NA_character_)
+      model = as.character(trial_model %||% NA_character_)
     )
     optimizer_budget_count_trial(budget, "grpo_step", step_unit_id)
     optimizer_budget_complete_unit(budget, step_unit_id)
@@ -835,6 +901,17 @@ compile_grpo <- function(
     if (optimizer_budget_stopped(budget)) {
       break
     }
+  }
+
+  if (best_overwritten) {
+    cli::cli_abort(
+      c(
+        "GRPO cannot return the policy selected at validation step {best_trial}",
+        "x" = "A later update reused its model and endpoint.",
+        "i" = "Return versioned Chats or supply {.arg snapshot_chat} to {.fn rl_training_backend}."
+      ),
+      class = "dsprrr_rl_backend_error"
+    )
   }
 
   if (!is_single_root) {

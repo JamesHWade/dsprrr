@@ -24,7 +24,8 @@
 #'   consumes one step's rollout records (each containing `group_id`,
 #'   `predictor_path`, `messages`, `reward`, `advantage`, `group_mean_reward`,
 #'   `group_sd_reward`) and returns a list with optional fields `session`,
-#'   `model`, `chat`, and `metrics`.
+#'   `model`, `chat`, and `metrics`. For an export-only step that leaves
+#'   the policy unchanged, also return `policy_updated = FALSE`.
 #' @param checkpoint Optional function `function(session, path)` to save a
 #'   backend checkpoint.
 #' @param stop Optional function `function(session, reason)` invoked on normal
@@ -33,6 +34,13 @@
 #' @param as_chat Optional function `function(session, model, template_chat)`
 #'   returning an ellmer `Chat` pointing at the updated policy `model`, or
 #'   `NULL`.
+#' @param snapshot_chat Optional function `function(session, model, step_index)`
+#'   that pins the current weights and returns an ellmer Chat for that
+#'   checkpoint. GRPO calls it when a validation score wins or ties. The
+#'   returned Chat must keep serving those weights after later updates and
+#'   session teardown. Give the checkpoint its own model name or endpoint.
+#'   Training continues on the live Chat. Without this callback, Chats from
+#'   `step` or `as_chat` must already refer to immutable policy versions.
 #' @param dir Directory where [rl_jsonl_backend()] writes per-step `.jsonl`
 #'   GRPO batch files.
 #' @param chat_factory Optional function `function(session, model, template_chat)`
@@ -50,7 +58,8 @@ rl_training_backend <- function(
   step,
   checkpoint = NULL,
   stop = NULL,
-  as_chat = NULL
+  as_chat = NULL,
+  snapshot_chat = NULL
 ) {
   if (
     !is.character(name) ||
@@ -93,6 +102,12 @@ rl_training_backend <- function(
       class = "dsprrr_rl_backend_error"
     )
   }
+  if (!is.null(snapshot_chat) && !is.function(snapshot_chat)) {
+    cli::cli_abort(
+      "{.arg snapshot_chat} must be a function or NULL",
+      class = "dsprrr_rl_backend_error"
+    )
+  }
 
   structure(
     list(
@@ -102,7 +117,8 @@ rl_training_backend <- function(
       checkpoint = checkpoint %||% function(session, path) invisible(NULL),
       stop = stop %||% function(session, reason = "completed") invisible(NULL),
       as_chat = as_chat %||%
-        function(session, model, template_chat = NULL) NULL
+        function(session, model, template_chat = NULL) NULL,
+      snapshot_chat = snapshot_chat
     ),
     class = "dsprrr_rl_backend"
   )
@@ -169,6 +185,7 @@ rl_jsonl_backend <- function(
       list(
         session = session,
         model = next_model,
+        policy_updated = !is.null(chat_factory),
         metrics = list(
           step_file = path,
           n_records = length(batch_records)

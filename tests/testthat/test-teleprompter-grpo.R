@@ -176,22 +176,38 @@ test_that("GRPO respects OptimizerBudget caps and tears down backend on budget s
   expect_identical(stopped_reasons, "budget_stopped")
 })
 
-test_that("GRPO validates fresh weights behind an unchanged model name", {
+test_that("GRPO validates live weights and returns the winning checkpoint", {
   local_reset_cache()
   configure_cache(enable_disk = FALSE)
   calls <- new.env(parent = emptyenv())
   calls$n <- 0L
   # Each step makes two rollouts and one validation request. Only the first
   # policy gets the validation question right.
-  answers <- c("yes", "no", "yes", "yes", "no", "no")
+  live_answer <- "no"
+  snapshots <- integer()
   local_cache_openai_backend(calls, response = function(i) {
-    list(answer = answers[[i]])
+    if (i %in% c(1L, 4L)) {
+      return(list(answer = "yes"))
+    }
+    if (i %in% c(2L, 5L)) {
+      return(list(answer = "no"))
+    }
+    list(answer = live_answer)
   })
   backend <- rl_training_backend(
     name = "in_place",
     start = function(model, config) list(model = model),
     step = function(session, batch_records, step_index) {
+      live_answer <<- if (step_index == 1L) "yes" else "no"
       list(model = session$model, chat = cache_real_chat())
+    },
+    snapshot_chat = function(session, model, step_index) {
+      snapshots <<- c(snapshots, step_index)
+      saved_answer <- live_answer
+      new_test_chat(
+        model = paste0(model, "-checkpoint-", step_index),
+        chat_structured = function(...) list(answer = saved_answer)
+      )
     }
   )
   compiled <- compile(
@@ -213,7 +229,117 @@ test_that("GRPO validates fresh weights behind an unchanged model name", {
   expect_identical(calls$n, 6L)
   expect_identical(result$trials$val_score, c(1, 0))
   expect_identical(result$best_trial, 1L)
+  expect_identical(snapshots, 1L)
+  expect_identical(result$best_params$model, "model-a-checkpoint-1")
+  expect_identical(result$trials$model, c("model-a-checkpoint-1", "model-a"))
+  expect_identical(result$lineage$final_model, "model-a")
+  expect_identical(compiled$chat$get_model(), result$best_params$model)
   expect_true(cache_enabled())
+  expect_identical(live_answer, "no")
+  prediction <- run(compiled, question = "validate", .cache = FALSE)
+  expect_identical(prediction$answer, "yes")
+  restored <- restore_module_config(program_artifact(compiled))
+  expect_identical(
+    optimization_result(restored)$best_params$model,
+    "model-a-checkpoint-1"
+  )
+})
+
+test_that("GRPO refuses to return overwritten weights and tears down the session", {
+  stop_reason <- NULL
+  live_answer <- "no"
+  live <- new_test_chat(
+    model = "live",
+    chat_structured = function(...) list(answer = live_answer)
+  )
+  train <- function(
+    snapshot_chat = NULL,
+    second_answer = "no",
+    eval_every = 1L
+  ) {
+    backend <- rl_training_backend(
+      name = "in_place",
+      start = function(model, config) list(),
+      step = function(session, batch_records, step_index) {
+        live_answer <<- if (step_index == 1L) "yes" else second_answer
+        # Distinct training labels can still route to the same live weights.
+        list(model = paste0("step-", step_index), chat = live)
+      },
+      stop = function(session, reason) {
+        stop_reason <<- reason
+      },
+      snapshot_chat = snapshot_chat
+    )
+    compile(
+      module(signature("question -> answer")),
+      GRPO(
+        metric = metric_exact_match(field = "answer"),
+        backend = backend,
+        num_train_steps = 2L,
+        num_dspy_examples_per_grpo_step = 1L,
+        num_rollouts_per_input = 2L,
+        skip_zero_variance = FALSE,
+        eval_every = eval_every
+      ),
+      trainset = data.frame(question = "train", answer = "yes"),
+      valset = data.frame(question = "validate", answer = "yes"),
+      .llm = live
+    )
+  }
+
+  err <- rlang::catch_cnd(train())
+  expect_s3_class(err, "dsprrr_rl_backend_error")
+  expect_match(conditionMessage(err), "snapshot_chat")
+  expect_identical(stop_reason, "error")
+  expect_error(train(function(...) live), class = "dsprrr_rl_backend_error")
+  expect_error(train(function(...) NULL), class = "dsprrr_rl_backend_error")
+  expect_error(train(TRUE), class = "dsprrr_rl_backend_error")
+
+  # A backend can also serve each checkpoint from its own endpoint.
+  pinned <- train(function(session, model, step_index) {
+    saved_answer <- live_answer
+    new_test_chat(
+      model = "live",
+      provider = ellmer::Provider(
+        name = "test",
+        base_url = paste0("https://example.org/", step_index)
+      ),
+      chat_structured = function(...) list(answer = saved_answer)
+    )
+  })
+  expect_identical(
+    run(pinned, question = "validate", .cache = FALSE)$answer,
+    "yes"
+  )
+
+  # No old weights are needed if the last step wins or validation is off.
+  tied <- train(second_answer = "yes")
+  expect_identical(optimization_result(tied)$best_trial, 2L)
+  final <- train(function(...) stop("unexpected snapshot"), eval_every = NULL)
+  expect_identical(optimization_result(final)$best_trial, 2L)
+  expect_identical(stop_reason, "completed")
+})
+
+test_that("exporting a batch leaves the validated policy intact", {
+  data <- data.frame(question = "q", answer = "yes")
+  compiled <- compile(
+    module(signature("question -> answer")),
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = rl_jsonl_backend(dir = withr::local_tempdir()),
+      num_train_steps = 3L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      skip_zero_variance = FALSE,
+      eval_every = 2L
+    ),
+    trainset = data,
+    valset = data,
+    .llm = new_test_chat(chat_structured = function(...) list(answer = "yes"))
+  )
+  result <- optimization_result(compiled)
+  expect_identical(result$best_trial, 2L)
+  expect_identical(result$trials$n_records_sent, rep(2L, 3L))
 })
 
 test_that("GRPO records the final policy when training rewards decline without validation", {
@@ -799,6 +925,10 @@ test_that("GRPO preserves predictor-local Chats over default LM and reports erro
   expect_identical(res_val$best_trial, 1L)
   expect_identical(res_val$best_score, 1)
   expect_identical(res_val$lineage$final_model, "rl-step-2")
+  expect_identical(
+    run(compiled_val, question = "val-q", .cache = FALSE)$answer,
+    "ok"
+  )
 
   # 4. Tied validation steps track the exact selected trial alongside best_program/best_model
   tie_backend <- rl_training_backend(

@@ -11,7 +11,8 @@ rl_training_backend(
   step,
   checkpoint = NULL,
   stop = NULL,
-  as_chat = NULL
+  as_chat = NULL,
+  snapshot_chat = NULL
 )
 
 rl_jsonl_backend(dir = tempfile("dsprrr-grpo-"), chat_factory = NULL)
@@ -26,7 +27,8 @@ session and returns a session handle (list or environment).}
 consumes one step's rollout records (each containing \code{group_id},
 \code{predictor_path}, \code{messages}, \code{reward}, \code{advantage}, \code{group_mean_reward},
 \code{group_sd_reward}) and returns a list with optional fields \code{session},
-\code{model}, \code{chat}, and \code{metrics}.}
+\code{model}, \code{chat}, and \code{metrics}. For an export-only step that leaves
+the policy unchanged, also return \code{policy_updated = FALSE}.}
 
 \item{checkpoint}{Optional function \verb{function(session, path)} to save a
 backend checkpoint.}
@@ -38,6 +40,14 @@ resources.}
 \item{as_chat}{Optional function \verb{function(session, model, template_chat)}
 returning an ellmer \code{Chat} pointing at the updated policy \code{model}, or
 \code{NULL}.}
+
+\item{snapshot_chat}{Optional function \verb{function(session, model, step_index)}
+that pins the current weights and returns an ellmer Chat for that
+checkpoint. GRPO calls it when a validation score wins or ties. The
+returned Chat must keep serving those weights after later updates and
+session teardown. Give the checkpoint its own model name or endpoint.
+Training continues on the live Chat. Without this callback, Chats from
+\code{step} or \code{as_chat} must already refer to immutable policy versions.}
 
 \item{dir}{Directory where \code{\link[=rl_jsonl_backend]{rl_jsonl_backend()}} writes per-step \code{.jsonl}
 GRPO batch files.}
