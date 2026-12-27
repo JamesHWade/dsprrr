@@ -1049,6 +1049,29 @@ optimizer_eval_chunk_records <- function(eval_result, row_indices) {
   })
 }
 
+optimizer_eval_effective_threads <- function(program, .llm, control) {
+  requested <- as.integer(control@num_threads %||% 1L)
+  if (is.na(requested) || requested <= 1L) {
+    return(1L)
+  }
+  runtime_chat <- tryCatch(
+    resolve_dataset_row_chat(program, .llm),
+    error = function(e) .llm
+  )
+  runtime <- tryCatch(
+    normalize_concurrency_runtime(
+      concurrency_control(max_active = requested, max_errors = Inf),
+      .llm = .llm,
+      .chat = runtime_chat
+    ),
+    error = function(e) NULL
+  )
+  if (is.null(runtime)) {
+    return(1L)
+  }
+  as.integer(runtime$effective_workers %||% 1L)
+}
+
 optimizer_eval_rows <- function(
   program,
   dataset,
@@ -1085,7 +1108,7 @@ optimizer_eval_rows <- function(
   }
 
   pending_rows <- setdiff(target_rows, completed_rows)
-  threads <- as.integer(control@num_threads %||% 1L)
+  threads <- optimizer_eval_effective_threads(program, .llm, control)
   pos <- 1L
 
   while (pos <= length(pending_rows)) {
