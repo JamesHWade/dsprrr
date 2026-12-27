@@ -548,7 +548,11 @@ react_run_async <- function(
     metadata$tool_mode <- tool_mode
     metadata$tool_calls <- runtime$tool_calls
     metadata$observed_tool_results <- runtime$observed_tool_results
-    metadata$trajectory <- react_extract_trajectory(turns, runtime$tool_calls)
+    metadata$trajectory <- react_extract_trajectory(
+      turns,
+      runtime$tool_calls,
+      exclude_submit = identical(finalization, "submit")
+    )
     result_calls <- Filter(
       function(call) identical(call$status, "result"),
       metadata$tool_calls

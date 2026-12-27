@@ -735,7 +735,11 @@ ReactModule <- R6::R6Class(
         NULL
       }
 
-      trajectory <- react_extract_trajectory(turns, tool_calls)
+      trajectory <- react_extract_trajectory(
+        turns,
+        tool_calls,
+        exclude_submit = identical(finalization, "submit")
+      )
 
       # Create metadata
       metadata <- list(
@@ -951,7 +955,11 @@ ReactModule <- R6::R6Class(
 
 #' Extract a plain-data ReAct trajectory from native turns and tool calls
 #' @noRd
-react_extract_trajectory <- function(turns = list(), tool_calls = list()) {
+react_extract_trajectory <- function(
+  turns = list(),
+  tool_calls = list(),
+  exclude_submit = FALSE
+) {
   if (!is.list(turns) || length(turns) == 0L) {
     return(list())
   }
@@ -1001,7 +1009,7 @@ react_extract_trajectory <- function(turns = list(), tool_calls = list()) {
     thought_text <- paste(text_parts, collapse = " ")
     for (req in requests) {
       tool_name <- tryCatch(as.character(req@name), error = function(e) "")
-      if (identical(tool_name, "submit")) {
+      if (isTRUE(exclude_submit) && identical(tool_name, "submit")) {
         next
       }
       req_id <- tryCatch(as.character(req@id), error = function(e) "")

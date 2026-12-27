@@ -1952,3 +1952,46 @@ test_that("hard abort immediately rejects pending text-adapter async ReAct", {
   expect_identical(native_chat_calls, 1L)
   expect_no_error(assert_async_chat_available(chat_json))
 })
+
+test_that("react_extract_trajectory preserves user-defined submit tools in structured mode", {
+  turns <- list(
+    ellmer::AssistantTurn(
+      contents = list(
+        ellmer::ContentText("Submitting the form"),
+        ellmer::ContentToolRequest(
+          id = "call_sub",
+          name = "submit",
+          arguments = list(payload = "ticket-1")
+        )
+      )
+    ),
+    ellmer::UserTurn(
+      contents = list(
+        ellmer::ContentToolResult(
+          value = "submitted:ticket-1",
+          request = ellmer::ContentToolRequest(
+            id = "call_sub",
+            name = "submit",
+            arguments = list(payload = "ticket-1")
+          )
+        )
+      )
+    )
+  )
+
+  # Structured mode keeps user-defined submit tool calls in trajectory
+  steps_structured <- dsprrr:::react_extract_trajectory(
+    turns,
+    exclude_submit = FALSE
+  )
+  expect_length(steps_structured, 1L)
+  expect_identical(steps_structured[[1L]]$tool_name, "submit")
+  expect_identical(steps_structured[[1L]]$observation, "submitted:ticket-1")
+
+  # Submit finalization excludes the reserved finalization submit tool
+  steps_submit <- dsprrr:::react_extract_trajectory(
+    turns,
+    exclude_submit = TRUE
+  )
+  expect_length(steps_submit, 0L)
+})
