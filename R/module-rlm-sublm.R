@@ -376,53 +376,99 @@ rlm_process_query_batch_async <- function(
   }
 
   call_counter$count <- call_counter$count + n_queries
+  max_active <- rlm_batch_max_active(n_queries)
 
-  query_promises <- lapply(
-    seq_len(n_queries),
-    function(i) {
-      query <- queries[[i]]
-      context_slice <- if (!is.null(slices)) slices[[i]] else NULL
-      prompt <- rlm_build_query_prompt(query, context_slice)
-      query_llm <- clone_rlm_chat(sub_lm)
-      turns_before <- batch_chat_turns(query_llm)
-      raw_p <- tryCatch(
-        rlm_chat_prompt_async(query_llm, prompt),
+  run_one_query <- function(i) {
+    query <- queries[[i]]
+    context_slice <- if (!is.null(slices)) slices[[i]] else NULL
+    prompt <- rlm_build_query_prompt(query, context_slice)
+    query_llm <- clone_rlm_chat(sub_lm)
+    turns_before <- batch_chat_turns(query_llm)
+    raw_p <- tryCatch(
+      rlm_chat_prompt_async(query_llm, prompt),
+      error = function(e) promises::promise_reject(e)
+    )
+    promises::then(
+      raw_p,
+      onFulfilled = function(response) {
+        text <- normalize_rlm_sub_lm_text(response)
+        list(
+          ok = TRUE,
+          value = text,
+          error = NULL,
+          metadata = chat_usage_metadata(query_llm, turns_before)
+        )
+      },
+      onRejected = function(e) {
+        if (inherits(e, "dsprrr_rlm_sub_lm_response_error")) {
+          resignal_condition(e)
+        }
+        if (!is_rlm_provider_error(e)) {
+          resignal_condition(e)
+        }
+        list(
+          ok = FALSE,
+          value = paste0("Error: ", e$message),
+          error = paste0("Query ", i, ": ", e$message),
+          metadata = c(
+            canonical_usage_metadata(),
+            list(provider_calls = NA_integer_)
+          )
+        )
+      }
+    )
+  }
+
+  batch_promise <- promises::promise(function(resolve, reject) {
+    items <- vector("list", n_queries)
+    state <- new.env(parent = emptyenv())
+    state$next_index <- 1L
+    state$completed <- 0L
+    state$failed <- FALSE
+
+    launch_next <- function() {
+      if (isTRUE(state$failed) || state$next_index > n_queries) {
+        return(invisible(NULL))
+      }
+      idx <- state$next_index
+      state$next_index <- idx + 1L
+      query_p <- tryCatch(
+        run_one_query(idx),
         error = function(e) promises::promise_reject(e)
       )
       promises::then(
-        raw_p,
-        onFulfilled = function(response) {
-          text <- normalize_rlm_sub_lm_text(response)
-          list(
-            ok = TRUE,
-            value = text,
-            error = NULL,
-            metadata = chat_usage_metadata(query_llm, turns_before)
-          )
+        query_p,
+        onFulfilled = function(item) {
+          if (isTRUE(state$failed)) {
+            return(invisible(NULL))
+          }
+          items[[idx]] <<- item
+          state$completed <- state$completed + 1L
+          if (state$completed == n_queries) {
+            resolve(items)
+          } else {
+            launch_next()
+          }
+          invisible(NULL)
         },
         onRejected = function(e) {
-          if (inherits(e, "dsprrr_rlm_sub_lm_response_error")) {
-            resignal_condition(e)
+          if (!isTRUE(state$failed)) {
+            state$failed <- TRUE
+            reject(e)
           }
-          if (!is_rlm_provider_error(e)) {
-            resignal_condition(e)
-          }
-          list(
-            ok = FALSE,
-            value = paste0("Error: ", e$message),
-            error = paste0("Query ", i, ": ", e$message),
-            metadata = c(
-              canonical_usage_metadata(),
-              list(provider_calls = NA_integer_)
-            )
-          )
+          invisible(NULL)
         }
       )
+      invisible(NULL)
     }
-  )
+
+    for (slot in seq_len(max_active)) {
+      launch_next()
+    }
+  })
 
   promises::then(
-    promises::promise_all(.list = query_promises),
+    batch_promise,
     function(items) {
       results <- vapply(
         items,

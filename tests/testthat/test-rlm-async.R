@@ -645,3 +645,79 @@ test_that("run_async RLM fallback extraction honors calibrated with_decisions() 
     "ellmer::TypeObject"
   ))
 })
+
+test_that("run_async RLM llm_query_batch honors dsprrr.rlm_batch_max_active concurrency bound", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  skip_if_not_installed("callr")
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+  withr::local_options(list(dsprrr.rlm_batch_max_active = 2L))
+
+  tracker <- new.env(parent = emptyenv())
+  tracker$active <- 0L
+  tracker$max_active <- 0L
+  tracker$started <- 0L
+
+  sub_chat <- new_test_chat()
+  make_sub_clone <- function() {
+    ch <- new_test_chat(clone = function(deep = TRUE) make_sub_clone())
+    ch$chat_async <- function(prompt, ...) {
+      tracker$active <- tracker$active + 1L
+      tracker$started <- tracker$started + 1L
+      if (tracker$active > tracker$max_active) {
+        tracker$max_active <- tracker$active
+      }
+      # Vary delays so out-of-order completion also verifies order preservation
+      idx <- tracker$started
+      delay <- if (idx %% 2L == 1L) 0.06 else 0.02
+      promises::promise(function(resolve, reject) {
+        later::later(
+          function() {
+            tracker$active <- tracker$active - 1L
+            resolve(paste0("ans:", trimws(prompt)))
+          },
+          delay = delay
+        )
+      })
+    }
+    ch
+  }
+  sub_chat <- make_sub_clone()
+
+  action_step <- 0L
+  main_chat <- rlm_async_mock_chat(function(prompt, type) {
+    action_step <<- action_step + 1L
+    if (action_step == 1L) {
+      list(
+        reasoning = "Run 5 batched sub-LM queries",
+        code = "res <- llm_query_batched(paste0('item', 1:5)); SUBMIT(answer = paste(res, collapse = '|'))"
+      )
+    } else {
+      list(reasoning = "fallback", code = "SUBMIT(answer = 'unexpected')")
+    }
+  })
+
+  mod <- rlm_module(
+    "q -> answer: string",
+    interpreter_factory = function() {
+      r_code_runner(timeout = 10, persistent = TRUE)
+    },
+    sub_lm = sub_chat,
+    max_iterations = 2L,
+    max_llm_calls = 10L
+  )
+
+  outcome <- rlm_async_test_settle(
+    run_async(mod, q = "batch", .llm = main_chat, .return_format = "structured")
+  )
+  expect_null(outcome$error)
+  expect_identical(tracker$started, 5L)
+  expect_lte(tracker$max_active, 2L)
+  expect_gte(tracker$max_active, 2L)
+  expect_identical(
+    outcome$value$output,
+    list(answer = "ans:item1|ans:item2|ans:item3|ans:item4|ans:item5")
+  )
+})
