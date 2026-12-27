@@ -1469,6 +1469,10 @@ react_execute_text_tool <- function(
       }
       observe(value)
     },
+    interrupt = function(condition) {
+      lifecycle_end_span(span, status = "interrupted")
+      resignal_condition(condition)
+    },
     error = failure
   )
 }
