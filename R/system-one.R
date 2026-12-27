@@ -369,23 +369,27 @@ system_one_decode_field <- function(
     }
     threshold <- if (is.list(dec_spec)) dec_spec$threshold %||% 0.5 else 0.5
     value <- isTRUE(prob >= threshold)
-    conf <- if (is.list(raw_answer) && !is.null(raw_answer$confidence)) {
+    conf <- abs(prob - threshold) / max(threshold, 1 - threshold)
+    provider_conf <- if (
+      is.list(raw_answer) && !is.null(raw_answer$confidence)
+    ) {
       as.numeric(raw_answer$confidence)
     } else {
-      abs(prob - threshold) / max(threshold, 1 - threshold)
+      NA_real_
     }
-    return(list(
+    record <- list(
+      kind = "bool",
       value = value,
-      record = list(
-        kind = "bool",
-        value = value,
-        probability = prob,
-        score = NA_real_,
-        level = NA_integer_,
-        confidence = conf,
-        probabilities = c(`FALSE` = 1 - prob, `TRUE` = prob)
-      )
-    ))
+      probability = prob,
+      score = NA_real_,
+      level = NA_integer_,
+      confidence = conf,
+      probabilities = c(`FALSE` = 1 - prob, `TRUE` = prob)
+    )
+    if (!is.na(provider_conf)) {
+      record$provider_confidence <- provider_conf
+    }
+    return(list(value = value, record = record))
   }
 
   # Enum -> choice or ordered score

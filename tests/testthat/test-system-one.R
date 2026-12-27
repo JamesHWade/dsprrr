@@ -547,4 +547,23 @@ test_that("system_one_module() validates probability evidence for unweighted cho
     }
   )
   expect_identical(run(mod_tie, issue = "test")$kind, "bug")
+
+  # Boolean confidence is always threshold-relative even when provider sends confidence
+  sig_bool <- signature("issue -> urgent: bool")
+  mod_bool <- system_one_module(
+    sig_bool,
+    provider = "ollama",
+    decisions = list(urgent = decision_bool(threshold = 0.8)),
+    .transport = function(body, url, headers) {
+      list(
+        answers = list(urgent = list(probability = 0.8, confidence = 0.95)),
+        usage = list(prompt_tokens = 10L, completion_tokens = 0L)
+      )
+    }
+  )
+  res_bool <- run(mod_bool, issue = "edge", .return_format = "structured")
+  ev_bool <- decision_evidence(res_bool)
+  expect_true(isTRUE(res_bool$output$urgent))
+  expect_equal(ev_bool$confidence[[1L]], 0)
+  expect_equal(res_bool$metadata$decisions$urgent$provider_confidence, 0.95)
 })
