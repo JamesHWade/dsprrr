@@ -247,131 +247,6 @@ finetune_validate_target_module <- function(predictor, path = "$") {
   finetune_validate_target_adapter(predictor, path = path)
 }
 
-#' Extract one row of a data frame as a named list, unwrapping list-columns
-#' @noRd
-finetune_extract_df_row <- function(df, i) {
-  col_names <- names(df)
-  stats::setNames(
-    lapply(col_names, function(col) {
-      column <- df[[col]]
-      if (is.data.frame(column)) {
-        finetune_extract_df_row(column, i)
-      } else {
-        column[[i]]
-      }
-    }),
-    col_names
-  )
-}
-
-#' Preserve schema-declared array shapes before JSON serialization with auto_unbox = TRUE
-#' @noRd
-finetune_prepare_json_value <- function(value, type_spec) {
-  if (is.null(value) || is.null(type_spec)) {
-    return(value)
-  }
-  if (inherits(type_spec, "ellmer::TypeArray")) {
-    item_spec <- tryCatch(type_spec@items, error = function(e) NULL)
-    items <- if (is.list(value) && !is.data.frame(value)) {
-      unname(value)
-    } else if (is.data.frame(value)) {
-      lapply(seq_len(nrow(value)), function(i) {
-        finetune_extract_df_row(value, i)
-      })
-    } else {
-      as.list(unname(value))
-    }
-    prepared <- lapply(
-      items,
-      finetune_prepare_json_value,
-      type_spec = item_spec
-    )
-    return(I(prepared))
-  }
-  if (inherits(type_spec, "ellmer::TypeObject") && is.list(value)) {
-    if (length(value) && is.null(names(value))) {
-      return(value)
-    }
-    props <- adapter_output_specs(type_spec)
-    # Retain permitted extra fields, but never export ignored properties.
-    fields <- names(props)
-    if (isTRUE(type_spec@additional_properties)) {
-      fields <- c(fields, setdiff(names(value), names(type_spec@properties)))
-    }
-    out <- value[names(value) %in% fields]
-    if (!length(out)) {
-      return(stats::setNames(list(), character()))
-    }
-    for (nm in intersect(names(out), names(props))) {
-      out[nm] <- list(finetune_prepare_json_value(out[[nm]], props[[nm]]))
-    }
-    return(out)
-  }
-  value
-}
-
-#' Format a single ChatAdapter field value while preserving array/object JSON shapes
-#' @noRd
-finetune_format_chat_adapter_field <- function(value, type_spec) {
-  if (
-    inherits(type_spec, "ellmer::TypeArray") ||
-      inherits(type_spec, "ellmer::TypeObject")
-  ) {
-    prepared <- finetune_prepare_json_value(value, type_spec)
-    return(as.character(jsonlite::toJSON(
-      prepared,
-      auto_unbox = TRUE,
-      null = "null"
-    )))
-  }
-  chat_adapter_format_value(value)
-}
-
-#' Format a structured output value using ChatAdapter marker syntax
-#' @noRd
-finetune_format_chat_adapter_output <- function(output, output_type) {
-  output_specs <- adapter_output_specs(output_type)
-  output_names <- names(output_specs)
-  lines <- character()
-  if (!inherits(output_type, "ellmer::TypeObject")) {
-    val <- if (
-      is.list(output) &&
-        !is.null(names(output)) &&
-        output_names[[1L]] %in% names(output)
-    ) {
-      output[[output_names[[1L]]]]
-    } else {
-      output
-    }
-    lines <- c(
-      paste0("[[ ## ", output_names[[1L]], " ## ]]"),
-      finetune_format_chat_adapter_field(val, output_specs[[1L]])
-    )
-  } else {
-    out_list <- if (is.list(output) && !is.null(names(output))) {
-      output
-    } else if (length(output_names) == 1L) {
-      stats::setNames(list(output), output_names[[1L]])
-    } else {
-      cli::cli_abort(
-        "Cannot format unnamed output for multi-field ChatAdapter signature",
-        class = "dsprrr_optimizer_ineligible_error"
-      )
-    }
-    for (name in intersect(output_names, names(out_list))) {
-      lines <- c(
-        lines,
-        paste0("[[ ## ", name, " ## ]]"),
-        finetune_format_chat_adapter_field(
-          out_list[[name]],
-          output_specs[[name]]
-        )
-      )
-    }
-  }
-  paste(c(lines, "[[ ## completed ## ]]"), collapse = "\n")
-}
-
 #' Serialize one ellmer Content attachment for chat fine-tuning JSONL records
 #' @noRd
 finetune_serialize_content_part <- function(item) {
@@ -463,23 +338,6 @@ finetune_format_chat_record <- function(
   is_chat <- S7::S7_inherits(active_adapter, ChatAdapter)
   is_text_json <- S7::S7_inherits(active_adapter, JSONAdapter) &&
     !isTRUE(active_adapter@use_native_structured_output)
-  # A fieldless object occupies a single answer section in both the
-  # prompt and the target. Keep its JSON intact, including explicit nulls.
-  if (is_chat && !length(adapter_output_specs(req_output_type))) {
-    clean_mod$demos <- lapply(clean_mod$demos, function(demo) {
-      if (!is.null(demo$output)) {
-        demo$output <- list(
-          answer = finetune_format_chat_adapter_field(
-            demo$output,
-            req_output_type
-          )
-        )
-      }
-      demo
-    })
-    target_output <- list(answer = target_output)
-    req_output_type <- ellmer::type_object(answer = req_output_type)
-  }
   user_content <- if (is_chat || is_text_json) {
     adapter_format_request(
       active_adapter,
@@ -494,13 +352,13 @@ finetune_format_chat_record <- function(
   }
 
   if (is_chat) {
-    assistant_content <- finetune_format_chat_adapter_output(
+    assistant_content <- adapter_format_answer(
       target_output,
       req_output_type
     )
   } else if (is_text_json) {
     output_specs <- adapter_output_specs(req_output_type)
-    prepared <- finetune_prepare_json_value(target_output, req_output_type)
+    prepared <- adapter_json_value(target_output, req_output_type)
     out_obj <- if (
       inherits(req_output_type, "ellmer::TypeObject") &&
         is.list(prepared) &&
@@ -523,7 +381,7 @@ finetune_format_chat_record <- function(
     assistant_content <- if (is_plain_scalar_string) {
       target_output
     } else {
-      prepared <- finetune_prepare_json_value(target_output, req_output_type)
+      prepared <- adapter_json_value(target_output, req_output_type)
       as.character(jsonlite::toJSON(
         prepared,
         auto_unbox = TRUE,

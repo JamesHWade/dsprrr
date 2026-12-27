@@ -499,18 +499,32 @@ validate_ellmer_output_value <- function(value, type, field) {
         "x" = "{.field {field}} must be an array or list"
       ))
     }
-    invisible(lapply(
-      value,
-      validate_ellmer_output_value,
-      type = type@items,
-      field = field
-    ))
+    for (i in seq_along(value)) {
+      validate_ellmer_output_value(
+        value[[i]],
+        type@items,
+        paste0(field, "[[", i, "]]")
+      )
+    }
   } else if (inherits(type, "ellmer::TypeObject")) {
     if (!is.list(value)) {
       cli::cli_abort(c(
         "Callable module result has the wrong type",
         "x" = "{.field {field}} must be an object/list"
       ))
+    }
+    schema <- ellmer_object_fields(type, names(value))
+    if (length(schema$missing)) {
+      cli::cli_abort(
+        "Callable module field {.field {field}} is missing required fields {.field {schema$missing}}."
+      )
+    }
+    for (name in schema$present) {
+      validate_ellmer_output_value(
+        value[[name]],
+        schema$properties[[name]],
+        paste0(field, "$", name)
+      )
     }
   }
 

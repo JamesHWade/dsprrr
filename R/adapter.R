@@ -7,6 +7,9 @@
 #' rendered for a language model and how responses are parsed back into typed R
 #' values (analogous to DSPy's `Adapter` layer).
 #'
+#' Adapter demonstrations show the input and final answer. Intermediate
+#' tool trajectories are included only by the native prompt formatter.
+#'
 #' Custom subclasses of Adapter must implement both [adapter_format()] and
 #' [adapter_parse()]. Formatting returns one prompt string and accepts
 #' `template_prompt` through `...`. When `include_instructions = FALSE` is
@@ -221,9 +224,7 @@ adapter_parse <- S7::new_generic(
 #' @noRd
 adapter_output_specs <- function(output_type) {
   if (inherits(output_type, "ellmer::TypeObject")) {
-    props <- output_type@properties
-    keep <- !vapply(props, inherits, logical(1), what = "ellmer::TypeIgnore")
-    return(props[keep])
+    return(ellmer_object_fields(output_type, character())$properties)
   }
   list(output = output_type)
 }
@@ -271,6 +272,20 @@ adapter_type_label <- function(type_spec) {
 
 #' Convert an adapter-parsed value into the signature output contract
 #' @noRd
+adapter_coerce_value <- function(value, spec, path) {
+  coerce_ellmer_value(
+    value,
+    spec,
+    path,
+    abort = function(path, expected, value) {
+      cli::cli_abort(
+        "Adapter output field {.field {path}} must be {expected}.",
+        class = "dsprrr_adapter_parse_error"
+      )
+    }
+  )
+}
+
 adapter_coerce_output <- function(parsed, output_type) {
   is_object <- inherits(output_type, "ellmer::TypeObject")
   specs <- adapter_output_specs(output_type)
@@ -288,7 +303,7 @@ adapter_coerce_output <- function(parsed, output_type) {
       parsed
     }
     return(tryCatch(
-      rlm_coerce_value_to_type(val, output_type, path = "output"),
+      adapter_coerce_value(val, output_type, path = "output"),
       error = function(e) {
         cli::cli_abort(
           c(
@@ -335,7 +350,7 @@ adapter_coerce_output <- function(parsed, output_type) {
   }
   for (field in present) {
     value <- tryCatch(
-      rlm_coerce_value_to_type(parsed[[field]], specs[[field]], path = field),
+      adapter_coerce_value(parsed[[field]], specs[[field]], path = field),
       error = function(e) {
         cli::cli_abort(
           c(
@@ -359,7 +374,144 @@ adapter_format_whole_object <- function(value, output_type) {
     return("{}")
   }
   value <- adapter_coerce_output(value, output_type)
-  as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null"))
+  as.character(jsonlite::toJSON(
+    adapter_json_value(value, output_type),
+    auto_unbox = TRUE,
+    null = "null"
+  ))
+}
+
+#' Extract one row of a data frame as a named list, unwrapping list-columns
+#' @noRd
+adapter_data_frame_row <- function(df, i) {
+  col_names <- names(df)
+  stats::setNames(
+    lapply(col_names, function(col) {
+      column <- df[[col]]
+      if (is.data.frame(column)) {
+        adapter_data_frame_row(column, i)
+      } else {
+        column[[i]]
+      }
+    }),
+    col_names
+  )
+}
+
+#' Preserve schema-declared array shapes before JSON serialization with auto_unbox = TRUE
+#' @noRd
+adapter_json_value <- function(value, type_spec) {
+  if (is.null(value) || is.null(type_spec)) {
+    return(value)
+  }
+  if (inherits(type_spec, "ellmer::TypeArray")) {
+    item_spec <- tryCatch(type_spec@items, error = function(e) NULL)
+    items <- if (is.list(value) && !is.data.frame(value)) {
+      unname(value)
+    } else if (is.data.frame(value)) {
+      lapply(seq_len(nrow(value)), function(i) {
+        adapter_data_frame_row(value, i)
+      })
+    } else {
+      as.list(unname(value))
+    }
+    prepared <- lapply(
+      items,
+      adapter_json_value,
+      type_spec = item_spec
+    )
+    return(I(prepared))
+  }
+  if (inherits(type_spec, "ellmer::TypeObject") && is.list(value)) {
+    if (length(value) && is.null(names(value))) {
+      return(value)
+    }
+    props <- adapter_output_specs(type_spec)
+    # Retain permitted extra fields, but never export ignored properties.
+    fields <- names(props)
+    if (isTRUE(type_spec@additional_properties)) {
+      fields <- c(fields, setdiff(names(value), names(type_spec@properties)))
+    }
+    out <- value[names(value) %in% fields]
+    if (!length(out)) {
+      return(stats::setNames(list(), character()))
+    }
+    for (nm in intersect(names(out), names(props))) {
+      out[nm] <- list(adapter_json_value(out[[nm]], props[[nm]]))
+    }
+    return(out)
+  }
+  value
+}
+
+#' Format a single ChatAdapter field value while preserving array/object JSON shapes
+#' @noRd
+adapter_format_field <- function(value, type_spec) {
+  if (
+    inherits(type_spec, "ellmer::TypeArray") ||
+      inherits(type_spec, "ellmer::TypeObject")
+  ) {
+    prepared <- adapter_json_value(value, type_spec)
+    return(as.character(jsonlite::toJSON(
+      prepared,
+      auto_unbox = TRUE,
+      null = "null"
+    )))
+  }
+  chat_adapter_format_value(value)
+}
+
+#' Format a structured output value using ChatAdapter marker syntax
+#' @noRd
+adapter_format_answer <- function(output, output_type) {
+  output_specs <- adapter_output_specs(output_type)
+  output_names <- names(output_specs)
+  if (!length(output_specs)) {
+    return(paste(
+      "[[ ## answer ## ]]",
+      adapter_format_whole_object(output, output_type),
+      "[[ ## completed ## ]]",
+      sep = "\n"
+    ))
+  }
+  lines <- character()
+  if (!inherits(output_type, "ellmer::TypeObject")) {
+    val <- if (
+      is.list(output) &&
+        !is.null(names(output)) &&
+        output_names[[1L]] %in% names(output)
+    ) {
+      output[[output_names[[1L]]]]
+    } else {
+      output
+    }
+    lines <- c(
+      paste0("[[ ## ", output_names[[1L]], " ## ]]"),
+      adapter_format_field(val, output_specs[[1L]])
+    )
+  } else {
+    out_list <- if (is.list(output) && !is.null(names(output))) {
+      output
+    } else if (length(output_names) == 1L) {
+      stats::setNames(list(output), output_names[[1L]])
+    } else {
+      cli::cli_abort(
+        "Cannot format unnamed output for multi-field ChatAdapter signature",
+        class = "dsprrr_optimizer_ineligible_error"
+      )
+    }
+    for (name in intersect(output_names, names(out_list))) {
+      lines <- c(
+        lines,
+        paste0("[[ ## ", name, " ## ]]"),
+        adapter_format_field(
+          out_list[[name]],
+          output_specs[[name]]
+        )
+      )
+    }
+  }
+  paste(c(lines, "[[ ## completed ## ]]"), collapse = "\n")
 }
 
 # ChatAdapter format & parse ----------------------------------------------
@@ -510,31 +662,14 @@ S7::method(adapter_format, ChatAdapter) <- function(
             )
           }
         }
-        out <- demo$output
-        if (!is.null(out)) {
-          if (whole_object) {
-            block <- c(
-              block,
-              "[[ ## answer ## ]]",
-              adapter_format_whole_object(out, signature@output_type)
-            )
-          } else if (length(output_names) == 1L && !is.list(out)) {
-            block <- c(
-              block,
-              paste0("[[ ## ", output_names[[1L]], " ## ]]"),
-              chat_adapter_format_value(out)
-            )
-          } else if (is.list(out) && !is.null(names(out))) {
-            for (name in intersect(output_names, names(out))) {
-              block <- c(
-                block,
-                paste0("[[ ## ", name, " ## ]]"),
-                chat_adapter_format_value(out[[name]])
-              )
-            }
+        block <- c(
+          block,
+          if (!is.null(demo$output)) {
+            adapter_format_answer(demo$output, signature@output_type)
+          } else {
+            "[[ ## completed ## ]]"
           }
-        }
-        block <- c(block, "[[ ## completed ## ]]")
+        )
         paste(block, collapse = "\n")
       },
       character(1)
@@ -881,6 +1016,19 @@ S7::method(adapter_format, JSONAdapter) <- function(
             out
           } else {
             stats::setNames(list(out), output_names[[1L]])
+          }
+          for (name in intersect(names(out_obj), output_names)) {
+            out_obj[name] <- list(adapter_json_value(
+              out_obj[[name]],
+              output_specs[[name]]
+            ))
+          }
+          if (inherits(signature@output_type, "ellmer::TypeObject")) {
+            ignored <- setdiff(
+              names(signature@output_type@properties),
+              output_names
+            )
+            out_obj <- out_obj[!names(out_obj) %in% ignored]
           }
           as.character(jsonlite::toJSON(
             out_obj,

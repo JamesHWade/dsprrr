@@ -359,28 +359,16 @@ flex_validate_runtime_value <- function(
     if (!all(nzchar(fields)) || anyDuplicated(fields)) {
       abort_value("{context} must have unique, non-empty field names")
     }
-    properties <- as.list(type@properties)
-    properties <- properties[
-      !vapply(
-        properties,
-        inherits,
-        logical(1),
-        "ellmer::TypeIgnore"
-      )
-    ]
-    required_fields <- names(properties)[vapply(
-      properties,
-      function(property) isTRUE(property@required),
-      logical(1)
-    )]
-    missing <- setdiff(required_fields, fields)
+    schema <- ellmer_object_fields(type, fields)
+    properties <- schema$properties
+    missing <- schema$missing
     if (length(missing) > 0L) {
       abort_value(
         "{context} omitted required fields: {.field {missing}}",
         missing = missing
       )
     }
-    extra <- setdiff(fields, names(properties))
+    extra <- schema$extra
     if (length(extra) > 0L && !isTRUE(type@additional_properties)) {
       abort_value(
         "{context} included unknown fields: {.field {extra}}",
@@ -477,4 +465,176 @@ flex_output_record <- function(value, output_types, step_name, output_type) {
     class = "dsprrr_flex_step_output_error",
     scalar = !inherits(output_type, "ellmer::TypeObject")
   )
+}
+
+
+ellmer_object_fields <- function(type, fields) {
+  props <- type@properties
+  props <- props[!vapply(props, inherits, logical(1), "ellmer::TypeIgnore")]
+  required <- names(props)[vapply(
+    props,
+    function(spec) isTRUE(spec@required),
+    logical(1)
+  )]
+  list(
+    properties = props,
+    missing = setdiff(required, fields),
+    present = intersect(names(props), fields),
+    extra = setdiff(fields, names(props))
+  )
+}
+
+#' Coerce a value to an ellmer type when practical
+#' @noRd
+coerce_ellmer_value <- function(value, type_spec, path, abort) {
+  if (is.null(type_spec)) {
+    return(value)
+  }
+
+  required <- tryCatch(isTRUE(type_spec@required), error = function(e) TRUE)
+  if (is.null(value)) {
+    if (!required) {
+      return(NULL)
+    }
+    abort(path, "a non-null value", value)
+  }
+
+  if (inherits(type_spec, "ellmer::TypeBasic")) {
+    type_name <- type_spec@type
+    if (identical(type_name, "string")) {
+      if (!is.atomic(value) || length(value) != 1L || is.na(value)) {
+        abort(path, "one string", value)
+      }
+      return(as.character(value))
+    }
+    if (identical(type_name, "number")) {
+      if (!is.atomic(value) || is.logical(value) || length(value) != 1L) {
+        abort(path, "one finite number", value)
+      }
+      candidate <- suppressWarnings(as.numeric(value))
+      if (
+        length(candidate) != 1L || is.na(candidate) || !is.finite(candidate)
+      ) {
+        abort(path, "one finite number", value)
+      }
+      return(candidate)
+    }
+    if (identical(type_name, "integer")) {
+      if (!is.atomic(value) || is.logical(value) || length(value) != 1L) {
+        abort(path, "one integer", value)
+      }
+      candidate <- suppressWarnings(as.numeric(value))
+      valid <- length(candidate) == 1L &&
+        !is.na(candidate) &&
+        is.finite(candidate) &&
+        candidate == floor(candidate) &&
+        abs(candidate) <= .Machine$integer.max
+      if (!valid) {
+        abort(path, "one integer", value)
+      }
+      return(as.integer(candidate))
+    }
+    if (identical(type_name, "boolean")) {
+      if (is.logical(value) && length(value) == 1L && !is.na(value)) {
+        return(value)
+      }
+      if (is.character(value) && length(value) == 1L && !is.na(value)) {
+        candidate <- tolower(value)
+        if (candidate %in% c("true", "false")) {
+          return(identical(candidate, "true"))
+        }
+      }
+      abort(path, "TRUE or FALSE", value)
+    }
+    return(value)
+  }
+
+  if (inherits(type_spec, "ellmer::TypeEnum")) {
+    allowed <- as.character(type_spec@values)
+    if (!is.atomic(value) || length(value) != 1L || is.na(value)) {
+      abort(path, "one allowed enum value", value)
+    }
+    candidate <- as.character(value)
+    if (candidate %in% allowed) {
+      return(candidate)
+    }
+    case_match <- match(tolower(candidate), tolower(allowed))
+    if (!is.na(case_match)) {
+      return(allowed[[case_match]])
+    }
+    abort(
+      path,
+      paste0("one of ", paste(allowed, collapse = ", ")),
+      value
+    )
+  } else if (inherits(type_spec, "ellmer::TypeArray")) {
+    items <- if (is.list(value)) value else as.list(value)
+    if (length(items) == 0L) {
+      return(items)
+    }
+    coerced <- lapply(
+      seq_along(items),
+      function(index) {
+        coerce_ellmer_value(
+          items[[index]],
+          type_spec@items,
+          path = paste0(path, "[[", index, "]]"),
+          abort = abort
+        )
+      }
+    )
+
+    if (
+      all(vapply(
+        coerced,
+        function(x) is.atomic(x) && length(x) == 1,
+        logical(1)
+      ))
+    ) {
+      return(unlist(coerced, use.names = FALSE))
+    }
+    coerced
+  } else if (inherits(type_spec, "ellmer::TypeObject")) {
+    if (
+      !is.list(value) ||
+        (length(value) > 0L &&
+          (is.null(names(value)) || !all(nzchar(names(value)))))
+    ) {
+      abort(path, "a named object", value)
+    }
+    fields <- ellmer_object_fields(type_spec, names(value))
+    properties <- fields$properties
+    missing <- fields$missing
+    extra <- fields$extra
+    if (length(missing) > 0L) {
+      abort(
+        path,
+        paste0("an object containing ", paste(missing, collapse = ", ")),
+        value
+      )
+    }
+    if (length(extra) > 0L && !isTRUE(type_spec@additional_properties)) {
+      abort(
+        path,
+        paste0(
+          "an object without extra fields: ",
+          paste(extra, collapse = ", ")
+        ),
+        value
+      )
+    }
+    normalized <- value
+    for (name in intersect(names(properties), names(value))) {
+      field <- coerce_ellmer_value(
+        value[[name]],
+        properties[[name]],
+        path = paste0(path, "$", name),
+        abort = abort
+      )
+      normalized[name] <- list(field)
+    }
+    normalized
+  } else {
+    value
+  }
 }

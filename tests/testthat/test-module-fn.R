@@ -259,3 +259,27 @@ test_that("function modules keep uncertain and explicit provider usage", {
     )
   }
 })
+
+test_that("callable modules validate nested required fields and preserve native types", {
+  schema <- ellmer::type_object(
+    rows = ellmer::type_array(
+      items = ellmer::type_object(
+        ok = ellmer::type_boolean(),
+        note = ellmer::type_string(required = FALSE)
+      )
+    )
+  )
+  s <- signature(inputs = list(input("q")), output_type = schema)
+  m <- module_fn(s, function(q) {
+    row <- switch(
+      q,
+      missing = list(bad = 42),
+      wrong = list(ok = "true"),
+      list(ok = TRUE, note = NULL)
+    )
+    list(rows = list(row))
+  })
+  expect_error(run(m, q = "missing"), "missing required")
+  expect_error(run(m, q = "wrong"), "wrong type")
+  expect_identical(run(m, q = "ok")$rows, list(list(ok = TRUE, note = NULL)))
+})
