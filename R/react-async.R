@@ -1288,3 +1288,592 @@ react_async_prepare_tools <- function(
   prepared <- TRUE
   list(original_tools = original_tools, submit_runtime = NULL)
 }
+
+#' Execute ReactModule asynchronously using text-based tool calling
+#' @noRd
+react_run_async_text_tools <- function(
+  module,
+  inputs,
+  llm = NULL,
+  adapter,
+  return_format = c("simple", "structured"),
+  trace_fields = list(),
+  control = NULL,
+  history = NULL
+) {
+  return_format <- match.arg(return_format)
+  assert_react_text_tools_finalization(module)
+  validate_react_tools(module$tools)
+  request <- build_module_request(module, inputs)
+  reserved_llm <- resolve_module_llm(module, .llm = llm)
+  chat_async_fn <- tryCatch(reserved_llm[["chat_async"]], error = function(e) {
+    NULL
+  })
+  if (!is.function(chat_async_fn)) {
+    cli::cli_abort(
+      "Async text-based ReAct execution requires {.code chat_async()} on the Chat",
+      class = "dsprrr_async_chat_method_unsupported"
+    )
+  }
+
+  reservation <- reserve_async_chat(
+    reserved_llm,
+    operation = "run_async (ReAct)"
+  )
+  cleaned <- new.env(parent = emptyenv())
+  cleaned$done <- FALSE
+  restore_tools <- function() invisible(NULL)
+  cleanup <- function() {
+    if (isTRUE(cleaned$done)) {
+      return(invisible(NULL))
+    }
+    cleaned$done <- TRUE
+    tryCatch(restore_tools(), error = function(e) NULL)
+    tryCatch(
+      release_async_chat(reserved_llm, reservation),
+      error = function(e) NULL
+    )
+    if (!is.null(control)) {
+      tryCatch(control$.settle(), error = function(e) NULL)
+    }
+    invisible(NULL)
+  }
+
+  llm <- tryCatch(
+    {
+      prepared_llm <- reserved_llm
+      if (!is.null(history)) {
+        prepared_llm <- react_history_prepare(prepared_llm, history)
+      }
+      prepared_llm <- prepare_chat_for_request(prepared_llm, request)
+      restore_tools <- adapter_suspend_native_tools(prepared_llm)
+      prepared_llm
+    },
+    error = function(error) {
+      cleanup()
+      rlang::cnd_signal(error)
+    }
+  )
+
+  start_time <- Sys.time()
+  turns_before <- batch_chat_turns(llm)
+  tool_map <- stats::setNames(
+    module$tools,
+    vapply(module$tools, function(t) t@name, character(1))
+  )
+
+  tool_instructions <- paste(
+    c(
+      request$full_prompt,
+      "",
+      "Available tools:",
+      adapter_format_react_tools(module$tools),
+      "",
+      "On each step, respond using:",
+      "Thought: <your reasoning>",
+      "Action: <tool_name or finish>",
+      "Action Input: <JSON object of tool arguments, or {}>"
+    ),
+    collapse = "\n"
+  )
+
+  state <- new.env(parent = emptyenv())
+  state$trajectory <- list()
+  state$iterations <- 0L
+  state$request_index <- 0L
+  state$phase <- "provider"
+  settled <- new.env(parent = emptyenv())
+  settled$done <- FALSE
+  trace_recorded <- new.env(parent = emptyenv())
+  trace_recorded$done <- FALSE
+  lifecycle <- react_async_start_lifecycle(
+    module,
+    inputs,
+    return_format,
+    trace_fields
+  )
+  invocation_context <- lifecycle$context
+  module_span <- lifecycle$span
+  with_context <- function(code) {
+    with_dsprrr_context_sync(invocation_context, code())
+  }
+
+  record_failure <- function(error, stage) {
+    with_context(function() {
+      lifecycle_error_span(
+        module_span,
+        error = error,
+        attributes = list(error_stage = stage)
+      )
+    })
+    if (isTRUE(trace_recorded$done)) {
+      return(invisible(NULL))
+    }
+    trace_recorded$done <- TRUE
+    with_context(function() {
+      end_time <- Sys.time()
+      latency_ms <- as.numeric(difftime(
+        end_time,
+        start_time,
+        units = "secs"
+      )) *
+        1000
+      usage <- tryCatch(
+        chat_usage_metadata(llm, turns_before = turns_before),
+        error = function(e) {
+          list(
+            input_tokens = NA_integer_,
+            output_tokens = NA_integer_,
+            cached_input_tokens = NA_integer_,
+            total_tokens = NA_integer_,
+            cost = NA_real_
+          )
+        }
+      )
+      turns <- tryCatch(
+        verified_chat_turn_delta(llm, turns_before) %||% list(),
+        error = function(e) list()
+      )
+      model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
+      trace_entry <- trace_context_annotate_event(
+        list(
+          timestamp = end_time,
+          inputs = inputs,
+          output = NA,
+          prompt = request$full_prompt,
+          instructions = module$signature@instructions,
+          iterations = state$iterations,
+          trajectory = state$trajectory,
+          turns = turns,
+          adapter = class(adapter)[1L],
+          latency_ms = latency_ms,
+          tokens = usage,
+          cost = usage$cost,
+          model = model,
+          error = conditionMessage(error),
+          metadata = list(
+            error = conditionMessage(error),
+            error_stage = stage,
+            error_message = conditionMessage(error),
+            termination_reason = NA_character_,
+            native_function_calling = FALSE,
+            iterations = state$iterations,
+            trajectory = state$trajectory,
+            history = turns
+          )
+        ),
+        fields = trace_fields
+      )
+      module$state$traces <- append(module$state$traces, list(trace_entry))
+      add_to_global_history(trace_entry, source = "ReactModule")
+    })
+    invisible(NULL)
+  }
+
+  error_stage <- function(error) {
+    if (inherits(error, "dsprrr_react_async_cancelled")) {
+      "cancelled"
+    } else if (inherits(error, "dsprrr_react_iteration_limit")) {
+      "tool_loop"
+    } else {
+      state$phase %||% "provider"
+    }
+  }
+
+  emit <- function(type, fields = list(), cancel_stage = NULL) {
+    if (is.null(control)) {
+      return(invisible(NULL))
+    }
+    event <- c(
+      list(
+        type = type,
+        trace_context = trace_fields$trace_context,
+        program_artifact_id = trace_fields$program_artifact_id
+      ),
+      fields
+    )
+    control$.emit(event)
+    if (!is.null(cancel_stage)) {
+      react_async_check_cancelled(control, cancel_stage, trace_fields)
+    }
+    invisible(NULL)
+  }
+
+  call_chat_async <- function(payload) {
+    fn <- tryCatch(llm[["chat_async"]], error = function(e) NULL)
+    if (!is.function(fn)) {
+      cli::cli_abort(
+        "Async text-based ReAct execution requires {.code chat_async()} on the Chat",
+        class = "dsprrr_async_chat_method_unsupported"
+      )
+    }
+    with_async_provider_span(
+      llm,
+      "chat_async",
+      payload,
+      do.call(fn, prompt_parts(payload))
+    )
+  }
+
+  finalize_async <- function() {
+    if (isTRUE(settled$done)) {
+      return(promises::promise_resolve(NULL))
+    }
+    state$phase <- "finalization"
+    if (!is.null(control)) {
+      react_async_check_cancelled(control, "finalization", trace_fields)
+    }
+    emit("finalization_start", list(finalization = "adapter"), "finalization")
+    state$request_index <- state$request_index + 1L
+    req_idx <- state$request_index
+    emit(
+      "provider_request_start",
+      list(request_index = req_idx, phase = "finalization"),
+      "finalization"
+    )
+    final_request <- build_prompt_request(
+      prompt = "Based on the trajectory above, provide the final structured answer.",
+      instructions = module$signature@instructions %||% "",
+      inputs = inputs
+    )
+    promises::then(
+      adapter_call_llm_async(
+        adapter = adapter,
+        module = module,
+        llm = llm,
+        inputs = inputs,
+        request = final_request,
+        output_type = module$signature@output_type,
+        .cache = FALSE,
+        use_template = FALSE,
+        is_cancelled = function() {
+          isTRUE(settled$done) ||
+            (!is.null(control) && isTRUE(control$is_cancelled()))
+        }
+      ),
+      function(final_res) {
+        if (isTRUE(settled$done)) {
+          return(invisible(NULL))
+        }
+        with_context(function() {
+          state$phase <- "completion"
+          emit(
+            "provider_request_end",
+            list(
+              request_index = req_idx,
+              phase = "finalization",
+              tool_request_count = 0L
+            ),
+            "completion"
+          )
+          end_time <- Sys.time()
+          latency_ms <- as.numeric(difftime(
+            end_time,
+            start_time,
+            units = "secs"
+          )) *
+            1000
+          usage <- chat_usage_metadata(llm, turns_before = turns_before)
+          turns <- tryCatch(
+            verified_chat_turn_delta(llm, turns_before) %||% list(),
+            error = function(e) list()
+          )
+          model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
+          conversation_history <- if (!is.null(history)) {
+            react_history_finish(llm, history)
+          } else {
+            NULL
+          }
+
+          metadata <- list(
+            timestamp = end_time,
+            model = model,
+            prompt = request$prompt,
+            instructions = module$signature@instructions,
+            iterations = state$iterations,
+            trajectory = state$trajectory,
+            history = turns,
+            native_function_calling = FALSE,
+            adapter = final_res$adapter,
+            adapter_fallback = isTRUE(final_res$fallback),
+            input_tokens = usage$input_tokens,
+            output_tokens = usage$output_tokens,
+            cached_input_tokens = usage$cached_input_tokens,
+            total_tokens = usage$total_tokens,
+            cost = usage$cost,
+            latency_ms = latency_ms
+          )
+          if (!is.null(history)) {
+            metadata$conversation_history <- conversation_history
+          }
+          metadata <- trace_context_annotate_metadata(
+            metadata,
+            fields = trace_fields
+          )
+
+          trace_entry <- trace_context_annotate_event(
+            list(
+              timestamp = end_time,
+              inputs = inputs,
+              output = final_res$output,
+              prompt = request$full_prompt,
+              instructions = module$signature@instructions,
+              iterations = state$iterations,
+              trajectory = state$trajectory,
+              turns = turns,
+              adapter = final_res$adapter,
+              latency_ms = latency_ms,
+              tokens = usage,
+              cost = usage$cost,
+              model = model
+            ),
+            fields = trace_fields
+          )
+          emit("complete", list(termination_reason = "adapter"), "completion")
+          trace_recorded$done <- TRUE
+          module$state$traces <- append(module$state$traces, list(trace_entry))
+          add_to_global_history(trace_entry, source = "ReactModule")
+          lifecycle_end_span(
+            module_span,
+            usage = lifecycle_build_usage(metadata = usage, chat = llm),
+            attributes = list(termination_reason = "adapter"),
+            payload = list(output = final_res$output)
+          )
+
+          if (identical(return_format, "structured")) {
+            structure(
+              list(output = final_res$output, chat = llm, metadata = metadata),
+              class = "dsprrr_result"
+            )
+          } else {
+            final_res$output
+          }
+        })
+      }
+    )
+  }
+
+  run_step <- function(step, current_prompt) {
+    if (isTRUE(settled$done)) {
+      return(promises::promise_resolve(NULL))
+    }
+    state$phase <- "provider"
+    if (!is.null(control)) {
+      react_async_check_cancelled(control, "provider request", trace_fields)
+    }
+    state$request_index <- state$request_index + 1L
+    req_idx <- state$request_index
+    emit(
+      "provider_request_start",
+      list(request_index = req_idx, phase = "tool_loop"),
+      "provider request"
+    )
+    promises::then(
+      call_chat_async(current_prompt),
+      function(reply) {
+        if (isTRUE(settled$done)) {
+          return(invisible(NULL))
+        }
+        with_context(function() {
+          parsed <- adapter_parse_react_action(reply)
+          action_name <- trimws(parsed$action %||% "finish")
+          is_finish <- identical(tolower(action_name), "finish") ||
+            !nzchar(action_name) ||
+            length(tool_map) == 0L
+          emit(
+            "provider_request_end",
+            list(
+              request_index = req_idx,
+              phase = "tool_loop",
+              tool_request_count = if (is_finish) 0L else 1L
+            ),
+            "provider response"
+          )
+
+          if (is_finish) {
+            state$trajectory <- append(
+              state$trajectory,
+              list(list(
+                iteration = step,
+                thought = parsed$thought,
+                action = "finish",
+                observation = NULL
+              ))
+            )
+            return(finalize_async())
+          }
+
+          state$iterations <- state$iterations + 1L
+          if (state$iterations > module$max_iterations) {
+            cli::cli_abort(
+              "ReAct exceeded max_iterations ({module$max_iterations})",
+              class = "dsprrr_react_iteration_limit"
+            )
+          }
+
+          state$phase <- "tool"
+          if (!is.null(control)) {
+            react_async_check_cancelled(control, "tool execution", trace_fields)
+          }
+          emit(
+            "tool_start",
+            list(iteration = state$iterations, tool_name = action_name),
+            "tool execution"
+          )
+
+          pending <- react_execute_text_tool(
+            tool_map,
+            action_name,
+            parsed$action_input,
+            iteration = state$iterations,
+            request_index = req_idx,
+            async_state = state
+          )
+
+          promises::then(
+            promises::promise_resolve(pending),
+            function(observation) {
+              if (settled$done) {
+                return(NULL)
+              }
+              with_context(function() {
+                state$trajectory <- append(
+                  state$trajectory,
+                  list(list(
+                    iteration = step,
+                    thought = parsed$thought,
+                    action = action_name,
+                    action_input = parsed$action_input,
+                    observation = observation
+                  ))
+                )
+
+                emit(
+                  "tool_end",
+                  list(iteration = state$iterations, tool_name = action_name),
+                  "tool result"
+                )
+
+                if (step >= module$max_iterations + 1L) {
+                  return(finalize_async())
+                }
+
+                next_prompt <- paste0(
+                  "Observation: ",
+                  observation,
+                  "\nContinue with Thought / Action / Action Input (use Action: finish when ready)."
+                )
+                run_step(step + 1L, next_prompt)
+              })
+            }
+          )
+        })
+      }
+    )
+  }
+
+  flow <- tryCatch(
+    with_dsprrr_context(invocation_context, {
+      initial_payload <- adapter_build_payload(tool_instructions, inputs)
+      if (!is.null(control)) {
+        react_async_check_cancelled(control, "provider request", trace_fields)
+      }
+      emit("run_start", list(module = "ReactModule"), "provider request")
+      run_step(1L, initial_payload)
+    }),
+    error = function(e) promises::promise_reject(e)
+  )
+  result <- promises::promise(function(resolve, reject) {
+    settle_resolve <- function(value) {
+      if (isTRUE(settled$done)) {
+        return(invisible(NULL))
+      }
+      settled$done <- TRUE
+      resolve(value)
+    }
+    settle_reject <- function(error) {
+      if (isTRUE(settled$done)) {
+        return(invisible(NULL))
+      }
+      settled$done <- TRUE
+      reject(error)
+    }
+
+    if (!is.null(control) && is.function(control$.set_hard_abort_trigger)) {
+      control$.set_hard_abort_trigger(function(reason) {
+        if (isTRUE(settled$done)) {
+          return(invisible(NULL))
+        }
+        abort_stage <- state$phase %||% "provider"
+        tryCatch(
+          control$.emit(list(
+            type = "cancelled",
+            stage = abort_stage,
+            reason = reason,
+            hard = TRUE,
+            trace_context = trace_fields$trace_context,
+            program_artifact_id = trace_fields$program_artifact_id
+          )),
+          error = function(e) NULL
+        )
+        cancel_fn <- tryCatch(llm$cancel, error = function(e) NULL)
+        cancel_confirmed <- FALSE
+        if (is.function(cancel_fn)) {
+          cancel_res <- tryCatch(cancel_fn(reason), error = function(e) e)
+          if (!inherits(cancel_res, "condition") && !isFALSE(cancel_res)) {
+            cancel_confirmed <- TRUE
+          }
+        }
+        abort_err <- rlang::error_cnd(
+          class = c(
+            "dsprrr_react_async_aborted",
+            "dsprrr_react_async_cancelled"
+          ),
+          message = sprintf(
+            "Async ReAct execution aborted during %s: %s",
+            abort_stage,
+            reason
+          ),
+          cancellation_reason = reason,
+          stage = abort_stage,
+          hard = TRUE
+        )
+        lifecycle_error_span(state$tool_span, abort_err)
+        tryCatch(
+          record_failure(abort_err, "cancelled"),
+          error = function(e) NULL
+        )
+        if (isTRUE(cancel_confirmed) || identical(abort_stage, "tool")) {
+          tryCatch(cleanup(), error = function(e) NULL)
+        }
+        settle_reject(abort_err)
+      })
+    }
+
+    promises::then(
+      flow,
+      onFulfilled = function(value) {
+        if (isTRUE(settled$done)) {
+          tryCatch(cleanup(), error = function(e) NULL)
+          return(invisible(NULL))
+        }
+        cleanup()
+        settle_resolve(value)
+      },
+      onRejected = function(error) {
+        if (isTRUE(settled$done)) {
+          tryCatch(cleanup(), error = function(e) NULL)
+          return(invisible(NULL))
+        }
+        tryCatch(
+          record_failure(error, error_stage(error)),
+          error = function(e) NULL
+        )
+        cleanup()
+        settle_reject(error)
+      }
+    )
+  })
+  attr(result, "dsprrr_trace_context") <- trace_fields
+  result
+}
