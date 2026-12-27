@@ -231,12 +231,6 @@ FnModule <- R6::R6Class(
 
       new_module$state <- lapply(self$state, function(x) x)
 
-      spec <- attr(self, "dsprrr_system_one_spec", exact = TRUE)
-      if (!is.null(spec)) {
-        attr(new_module, "dsprrr_system_one_spec") <- spec
-        class(new_module) <- class(self)
-      }
-
       artifact_copy_runtime(self, new_module)
     },
 
@@ -250,11 +244,6 @@ FnModule <- R6::R6Class(
         chat = self$chat,
         config = list()
       )
-      spec <- attr(self, "dsprrr_system_one_spec", exact = TRUE)
-      if (!is.null(spec)) {
-        attr(new_module, "dsprrr_system_one_spec") <- spec
-        class(new_module) <- class(self)
-      }
       artifact_copy_runtime(self, new_module)
     },
 
