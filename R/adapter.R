@@ -1863,6 +1863,8 @@ react_run_async_text_tools <- function(
   state$iterations <- 0L
   state$request_index <- 0L
   state$phase <- "provider"
+  settled <- new.env(parent = emptyenv())
+  settled$done <- FALSE
   trace_recorded <- new.env(parent = emptyenv())
   trace_recorded$done <- FALSE
   lifecycle <- react_async_start_lifecycle(
@@ -1995,6 +1997,9 @@ react_run_async_text_tools <- function(
   }
 
   finalize_async <- function() {
+    if (isTRUE(settled$done)) {
+      return(promises::promise_resolve(NULL))
+    }
     state$phase <- "finalization"
     if (!is.null(control)) {
       react_async_check_cancelled(control, "finalization", trace_fields)
@@ -2024,6 +2029,9 @@ react_run_async_text_tools <- function(
         use_template = FALSE
       ),
       function(final_res) {
+        if (isTRUE(settled$done)) {
+          return(invisible(NULL))
+        }
         with_context(function() {
           state$phase <- "completion"
           emit(
@@ -2123,6 +2131,9 @@ react_run_async_text_tools <- function(
   }
 
   run_step <- function(step, current_prompt) {
+    if (isTRUE(settled$done)) {
+      return(promises::promise_resolve(NULL))
+    }
     state$phase <- "provider"
     if (!is.null(control)) {
       react_async_check_cancelled(control, "provider request", trace_fields)
@@ -2137,6 +2148,9 @@ react_run_async_text_tools <- function(
     promises::then(
       call_chat_async(current_prompt),
       function(reply) {
+        if (isTRUE(settled$done)) {
+          return(invisible(NULL))
+        }
         with_context(function() {
           parsed <- adapter_parse_react_action(reply)
           action_name <- trimws(parsed$action %||% "finish")
@@ -2235,25 +2249,96 @@ react_run_async_text_tools <- function(
     }),
     error = function(e) promises::promise_reject(e)
   )
-  result <- promises::then(
-    flow,
-    onFulfilled = function(value) {
-      with_context(function() {
-        cleanup()
-        value
+  result <- promises::promise(function(resolve, reject) {
+    settle_resolve <- function(value) {
+      if (isTRUE(settled$done)) {
+        return(invisible(NULL))
+      }
+      settled$done <- TRUE
+      resolve(value)
+    }
+    settle_reject <- function(error) {
+      if (isTRUE(settled$done)) {
+        return(invisible(NULL))
+      }
+      settled$done <- TRUE
+      reject(error)
+    }
+
+    if (!is.null(control) && is.function(control$.set_hard_abort_trigger)) {
+      control$.set_hard_abort_trigger(function(reason) {
+        if (isTRUE(settled$done)) {
+          return(invisible(NULL))
+        }
+        abort_stage <- state$phase %||% "provider"
+        tryCatch(
+          control$.emit(list(
+            type = "cancelled",
+            stage = abort_stage,
+            reason = reason,
+            hard = TRUE,
+            trace_context = trace_fields$trace_context,
+            program_artifact_id = trace_fields$program_artifact_id
+          )),
+          error = function(e) NULL
+        )
+        cancel_fn <- tryCatch(llm$cancel, error = function(e) NULL)
+        cancel_confirmed <- FALSE
+        if (is.function(cancel_fn)) {
+          cancel_res <- tryCatch(cancel_fn(reason), error = function(e) e)
+          if (!inherits(cancel_res, "condition") && !isFALSE(cancel_res)) {
+            cancel_confirmed <- TRUE
+          }
+        }
+        abort_err <- rlang::error_cnd(
+          class = c(
+            "dsprrr_react_async_aborted",
+            "dsprrr_react_async_cancelled"
+          ),
+          message = sprintf(
+            "Async ReAct execution aborted during %s: %s",
+            abort_stage,
+            reason
+          ),
+          cancellation_reason = reason,
+          stage = abort_stage,
+          hard = TRUE
+        )
+        tryCatch(
+          record_failure(abort_err, "cancelled"),
+          error = function(e) NULL
+        )
+        if (isTRUE(cancel_confirmed)) {
+          tryCatch(cleanup(), error = function(e) NULL)
+        }
+        settle_reject(abort_err)
       })
-    },
-    onRejected = function(error) {
-      with_context(function() {
+    }
+
+    promises::then(
+      flow,
+      onFulfilled = function(value) {
+        if (isTRUE(settled$done)) {
+          tryCatch(cleanup(), error = function(e) NULL)
+          return(invisible(NULL))
+        }
+        cleanup()
+        settle_resolve(value)
+      },
+      onRejected = function(error) {
+        if (isTRUE(settled$done)) {
+          tryCatch(cleanup(), error = function(e) NULL)
+          return(invisible(NULL))
+        }
         tryCatch(
           record_failure(error, error_stage(error)),
           error = function(e) NULL
         )
         cleanup()
-        rlang::cnd_signal(error)
-      })
-    }
-  )
+        settle_reject(error)
+      }
+    )
+  })
   attr(result, "dsprrr_trace_context") <- trace_fields
   result
 }

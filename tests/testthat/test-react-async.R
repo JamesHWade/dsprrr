@@ -1736,3 +1736,115 @@ test_that("text-adapter ReAct trajectories are normalized in BootstrapFewShot an
   inline <- dsprrr:::react_format_trajectory_inline(raw_text_traj)
   expect_identical(inline, 'multiply({"a": 6, "b": 7}) -> 42')
 })
+
+test_that("hard abort immediately rejects pending text-adapter async ReAct", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  late_settled <- new.env(parent = emptyenv())
+  late_settled$done <- FALSE
+  tool_called <- FALSE
+  calc_tool <- ellmer::tool(
+    function(x) {
+      tool_called <<- TRUE
+      as.character(x)
+    },
+    name = "echo_tool",
+    description = "Echo value",
+    arguments = list(x = ellmer::type_string())
+  )
+
+  chat <- new_test_chat()
+  chat$chat_async <- function(...) {
+    promises::promise(function(resolve, reject) {
+      later::later(
+        function() {
+          late_settled$done <- TRUE
+          resolve(
+            'Thought: use tool\nAction: echo_tool\nAction Input: {"x": "late"}'
+          )
+        },
+        delay = 0.25
+      )
+    })
+  }
+
+  mod <- react(
+    "question -> answer",
+    tools = list(calc_tool),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+
+  teardown_reasons <- character()
+  events <- list()
+  control <- react_async_control(
+    on_progress = function(ev) {
+      events[[length(events) + 1L]] <<- ev
+    },
+    abort_mode = "hard"
+  )
+  control$on_abort(function(reason) {
+    teardown_reasons <<- c(teardown_reasons, reason)
+  })
+
+  p <- run_async(
+    mod,
+    question = "Stalled text-adapter provider",
+    .llm = chat,
+    .control = control,
+    .return_format = "structured"
+  )
+
+  later::later(function() control$cancel("stop text react"), delay = 0.02)
+  outcome <- react_async_test_settle(p)
+
+  expect_s3_class(outcome$error, "dsprrr_react_async_aborted")
+  expect_s3_class(outcome$error, "dsprrr_react_async_cancelled")
+  expect_false(late_settled$done)
+  expect_true(control$is_aborted())
+  expect_identical(teardown_reasons, "stop text react")
+  expect_error(assert_async_chat_available(chat), class = "dsprrr_chat_busy")
+  expect_length(mod$state$traces, 1L)
+  expect_identical(mod$state$traces[[1L]]$metadata$error_stage, "cancelled")
+
+  deadline <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline) {
+    later::run_now(0.05)
+  }
+  expect_true(late_settled$done)
+  expect_false(tool_called)
+  expect_no_error(assert_async_chat_available(chat))
+  expect_length(mod$state$traces, 1L)
+
+  # Confirming Chat$cancel() releases reservation immediately
+  cancelled_with <- NULL
+  chat_cancel <- new_test_chat()
+  chat_cancel$cancel <- function(reason = NULL) {
+    cancelled_with <<- reason
+    TRUE
+  }
+  chat_cancel$chat_async <- function(...) {
+    promises::promise(function(resolve, reject) {
+      later::later(
+        function() resolve("Thought: done\nAction: finish"),
+        delay = 0.25
+      )
+    })
+  }
+  control2 <- react_async_control()
+  p2 <- run_async(
+    mod,
+    question = "Abort via $abort()",
+    .llm = chat_cancel,
+    .control = control2
+  )
+  later::later(function() control2$abort("explicit hard abort"), delay = 0.02)
+  outcome2 <- react_async_test_settle(p2)
+  expect_s3_class(outcome2$error, "dsprrr_react_async_aborted")
+  expect_identical(cancelled_with, "explicit hard abort")
+  expect_no_error(assert_async_chat_available(chat_cancel))
+  deadline2 <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline2) {
+    later::run_now(0.05)
+  }
+})
