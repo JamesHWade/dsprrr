@@ -1076,6 +1076,38 @@ test_that("GEPA minibatch_size screens out worse children and promotes winners w
   expect_identical(ext_promote$minibatch_size, 2L)
   expect_identical(ext_promote$minibatch_rejections, 0L)
   expect_identical(compiled_promote$signature@instructions, "Better child")
+
+  # Case 3: max_trials = 2 allows a passing child to finish promotion instead
+  # of stopping immediately after minibatch screening
+  calls_limit <- 0L
+  chat_limit <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      calls_limit <<- calls_limit + 1L
+      if (grepl("Better child", prompt, fixed = TRUE)) {
+        list(answer = "good")
+      } else {
+        list(answer = "bad")
+      }
+    }
+  )
+  compiled_limit <- compile(
+    module(signature("question -> answer", instructions = "Weak baseline")),
+    GEPA(
+      metric = metric_exact_match(field = "answer"),
+      population_size = 3L,
+      generations = 1L,
+      minibatch_size = 2L,
+      seed = 19L,
+      verbose = FALSE
+    ),
+    valset,
+    .llm = chat_limit,
+    .reflection_llm = gepa_test_reflection_chat("Better child"),
+    control = optimizer_control(max_trials = 2L)
+  )
+  expect_identical(calls_limit, 12L)
+  expect_identical(compiled_limit$signature@instructions, "Better child")
+  expect_identical(optimization_result(compiled_limit)$budget$trials, 2L)
 })
 
 test_that("GEPA minibatch_size subsamples separate discovery trainset with accurate row mapping", {

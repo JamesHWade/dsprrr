@@ -2061,3 +2061,67 @@ test_that("checkpointed GEPA screens children on validation minibatches and resu
     optimizer_checkpoint_read(full_path)$progress$search_state$all_records
   )
 })
+
+test_that("checkpointed GEPA defers max_trials exhaustion until minibatch promotion finishes", {
+  dir <- local_private_storage_dir()
+  path <- file.path(dir, "gepa-val-promote-max-trials.rds")
+
+  valset <- data.frame(
+    question = paste0("q", seq_len(4L)),
+    answer = paste0("v", seq_len(4L)),
+    stringsAsFactors = FALSE
+  )
+
+  eval_calls <- new.env(parent = emptyenv())
+  eval_calls$n <- 0L
+  mocks <- gepa_resume_test_mocks()
+  testthat::local_mocked_bindings(
+    eval_program = function(program, dataset, metric, .llm = NULL, ...) {
+      eval_calls$n <- eval_calls$n + 1L
+      is_child <- grepl("Mutated", program$signature@instructions, fixed = TRUE)
+      score <- if (is_child) 1 else 0
+      EvalResult(
+        examples = data.frame(
+          score = score,
+          error = NA_character_,
+          predicted = if (is_child) {
+            as.character(dataset$answer[[1L]])
+          } else {
+            "wrong"
+          },
+          feedback = NA_character_
+        ),
+        mean_score = score,
+        n_evaluated = 1L,
+        n_errors = 0L,
+        provider_calls = 0L,
+        metric_calls = 1L,
+        provider_usage_unknown = FALSE,
+        token_usage_unknown = FALSE
+      )
+    },
+    gepa_propose_component_instructions = mocks$propose,
+    .package = "dsprrr"
+  )
+
+  teleprompter <- GEPA(
+    metric = gepa_resume_test_metrics()[[1L]],
+    population_size = 3L,
+    generations = 1L,
+    minibatch_size = 2L,
+    seed = 99L,
+    verbose = FALSE
+  )
+
+  compiled <- gepa_resume_test_compile(
+    path,
+    control_args = list(max_trials = 2L),
+    teleprompter = teleprompter,
+    trainset = valset,
+    valset = valset
+  )
+  # 4 baseline rows + 2 screening rows + 2 remaining promoted rows = 8 calls
+  expect_identical(eval_calls$n, 8L)
+  expect_match(compiled$signature@instructions, "Mutated", fixed = TRUE)
+  expect_identical(optimization_result(compiled)$budget$trials, 2L)
+})

@@ -1998,6 +1998,13 @@ compile_gepa_components <- function(
               )
             )
             if (optimizer_budget_stopped(budget)) {
+              if (length(mb_records) > 0L) {
+                optimizer_budget_count_trial(
+                  budget,
+                  "gepa_minibatch_screen",
+                  metric_unit_ids[[1L]]
+                )
+              }
               break
             }
             mb_score <- mb_eval@mean_score
@@ -2005,6 +2012,11 @@ compile_gepa_components <- function(
               !is.na(parent_threshold) &&
                 (is.na(mb_score) || mb_score < parent_threshold)
             ) {
+              optimizer_budget_count_trial(
+                budget,
+                "gepa_minibatch_screen",
+                metric_unit_ids[[1L]]
+              )
               minibatch_rejections <- minibatch_rejections + 1L
               screened_out <- TRUE
             } else {

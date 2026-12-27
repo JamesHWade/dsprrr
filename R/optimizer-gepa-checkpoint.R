@@ -1521,6 +1521,11 @@ compile_gepa_checkpointed <- function(
                   !is.na(parent_threshold) &&
                   (is.na(mb_score) || mb_score < parent_threshold)
               ) {
+                optimizer_budget_count_trial(
+                  budget,
+                  "gepa_minibatch_screen",
+                  mb_unit_id
+                )
                 state$minibatch_rejections <- as.integer(
                   state$minibatch_rejections + 1L
                 )
@@ -1653,10 +1658,7 @@ compile_gepa_checkpointed <- function(
           save_checkpoint()
         }
 
-        if (
-          optimizer_budget_stopped(budget) ||
-            state$active_candidate$completed_metrics < length(metrics)
-        ) {
+        if (state$active_candidate$completed_metrics < length(metrics)) {
           break
         }
         if (!isTRUE(state$active_candidate$candidate_valid)) {

@@ -1109,7 +1109,7 @@ optimizer_eval_finish <- function(
   complete_unit = TRUE
 ) {
   result <- optimizer_combine_eval_records(records, dataset)
-  if (length(records) > 0L) {
+  if (isTRUE(complete_unit) && length(records) > 0L) {
     optimizer_budget_count_trial(budget, stage, unit_id)
   }
   target_rows <- if (is.null(row_indices)) {
