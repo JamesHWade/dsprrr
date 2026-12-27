@@ -221,11 +221,12 @@ rlm_coerce_value_to_type <- function(value, type_spec, path = "value") {
     }
     normalized <- value
     for (name in intersect(names(properties), names(value))) {
-      normalized[[name]] <- rlm_coerce_value_to_type(
+      field <- rlm_coerce_value_to_type(
         value[[name]],
         properties[[name]],
         path = paste0(path, "$", name)
       )
+      normalized[name] <- list(field)
     }
     normalized
   } else {

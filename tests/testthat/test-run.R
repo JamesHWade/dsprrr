@@ -896,6 +896,19 @@ test_that("chat usage aggregates every verified assistant turn", {
   expect_equal(usage$cost, 0.33)
   expect_equal(usage$duration_s, 1)
 
+  replay <- dsprrr:::cache_replay_turn(turns[[4L]])
+  with_replay <- new_test_chat(turns = c(turns, list(replay)))
+  paid <- dsprrr:::extract_call_usage_metadata(
+    with_replay,
+    turns_before = list(prior),
+    cache_status = "bypass",
+    turns_before_replay = turns
+  )
+  expect_identical(paid$turns, c(turns[-1L], list(replay)))
+  expect_identical(paid$provider_calls, 2L)
+  expect_equal(paid$cost, 0.33)
+  expect_equal(paid$duration_s, 1)
+
   unknown <- dsprrr:::chat_usage_metadata(chat, turns_before = list("wrong"))
   expect_true(is.na(unknown$provider_calls))
   expect_true(is.na(unknown$total_tokens))

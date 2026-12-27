@@ -237,7 +237,8 @@ run_async <- function(
   inputs <- list(...)
   request <- build_module_request(module, inputs)
   reserved_llm <- resolve_module_llm(module, .llm = .llm)
-  assert_async_chat_method_supported(reserved_llm)
+  active_adapter <- resolve_module_adapter(module)
+  assert_async_chat_method_supported(reserved_llm, adapter = active_adapter)
   reservation <- reserve_async_chat(reserved_llm, operation = "run_async")
   released <- FALSE
   release <- function() {
@@ -264,6 +265,7 @@ run_async <- function(
   run_before <- chat_last_run_id(llm)
   started_at <- Sys.time()
   lookup <- list(status = "bypass")
+  adapter_meta <- new.env(parent = emptyenv())
   trace_recorded <- new.env(parent = emptyenv())
   trace_recorded$value <- FALSE
   trace_recorded$local_only <- FALSE
@@ -288,8 +290,6 @@ run_async <- function(
   if (length(module_span$listeners) > 0L) {
     invocation_context$lifecycle_listeners <- module_span$listeners
   }
-  provider_span <- NULL
-
   commit_async_trace <- function(trace, keep_local_on_error = FALSE) {
     trace_result <- commit_async_trace_transaction(
       module,
@@ -310,10 +310,12 @@ run_async <- function(
     decision_records = NULL
   ) {
     # Replayed assistant turns do not represent new provider usage.
-    usage <- if (identical(lookup$status, "hit")) {
+    usage <- if (
+      identical(lookup$status, "hit") && !isTRUE(adapter_meta$adapter_fallback)
+    ) {
       list(provider_calls = 0L)
     } else {
-      chat_usage_metadata(llm, turns_before = turns_before)
+      chat_usage_metadata(llm, turns_before, adapter_meta$turns_before_replay)
     }
     metadata <- canonical_run_metadata(
       request = request,
@@ -333,6 +335,10 @@ run_async <- function(
     if (!is.null(decision_records)) {
       metadata$decisions <- decision_records
     }
+    if (!is.null(adapter_meta$adapter)) {
+      metadata$adapter <- adapter_meta$adapter
+      metadata$adapter_fallback <- isTRUE(adapter_meta$adapter_fallback)
+    }
     if (!is.null(reasoning_mode) && !identical(reasoning_mode, "rationale")) {
       metadata$reasoning_mode <- reasoning_mode
     }
@@ -351,16 +357,11 @@ run_async <- function(
   record_failure <- function(error, error_stage) {
     with_dsprrr_context_sync(
       invocation_context,
-      {
-        if (!is.null(provider_span)) {
-          lifecycle_error_span(provider_span, error = error)
-        }
-        lifecycle_error_span(
-          module_span,
-          error = error,
-          attributes = list(error_stage = error_stage)
-        )
-      }
+      lifecycle_error_span(
+        module_span,
+        error = error,
+        attributes = list(error_stage = error_stage)
+      )
     )
     if (isTRUE(trace_recorded$value)) {
       return(invisible(NULL))
@@ -398,43 +399,51 @@ run_async <- function(
   type <- decision_request_type(module$signature@output_type, decisions)
   provider_result <- tryCatch(
     with_dsprrr_context(invocation_context, {
-      lookup <- cache_structured_lookup(
-        llm,
-        request$payload,
-        type,
-        .cache = .cache,
-        async = TRUE
-      )
-      if (identical(lookup$status, "hit")) {
-        lookup$result
-      } else {
-        provider_span <- lifecycle_start_span(
-          component_kind = "provider",
-          component_name = "chat_structured_async",
-          attributes = list(
-            model = tryCatch(llm$get_model(), error = function(e) {
-              NA_character_
-            }),
-            provider = tryCatch(
-              detect_provider_name(llm),
-              error = function(e) NA_character_
-            ),
-            backend = "async"
+      if (!is.null(active_adapter)) {
+        promises::then(
+          adapter_call_llm_async(
+            adapter = active_adapter,
+            module = module,
+            llm = llm,
+            inputs = inputs,
+            request = request,
+            output_type = type,
+            .cache = .cache
           ),
-          payload = list(prompt = request$payload),
-          parent_id = module_span$call_id,
-          listeners = module_span$listeners
+          function(adapter_res) {
+            adapter_meta$adapter <- adapter_res$adapter
+            adapter_meta$adapter_fallback <- isTRUE(adapter_res$fallback)
+            adapter_meta$turns_before_replay <- adapter_res$turns_before_replay
+            if (!is.null(adapter_res$lookup)) {
+              lookup <<- adapter_res$lookup
+            }
+            adapter_res$output
+          }
         )
-        args <- c(prompt_parts(request$payload), list(type = type))
-        run_context <- chat_run_context(llm, "chat_structured_async")
-        if (!is.null(run_context)) {
-          args$run_context <- run_context
+      } else {
+        lookup <- cache_structured_lookup(
+          llm,
+          request$payload,
+          type,
+          .cache = .cache,
+          async = TRUE
+        )
+        if (identical(lookup$status, "hit")) {
+          lookup$result
+        } else {
+          args <- c(prompt_parts(request$payload), list(type = type))
+          run_context <- chat_run_context(llm, "chat_structured_async")
+          if (!is.null(run_context)) {
+            args$run_context <- run_context
+          }
+          with_async_provider_span(
+            llm,
+            "chat_structured_async",
+            request$payload,
+            do.call(llm$chat_structured_async, args),
+            turns_before = turns_before
+          )
         }
-        with_dsprrr_otel_parent(
-          module_span$call_id,
-          do.call(llm$chat_structured_async, args),
-          listeners = module_span$listeners
-        )
       }
     }),
     interrupt = function(error) {
@@ -468,23 +477,6 @@ run_async <- function(
       promises::then(
         provider_promise,
         onFulfilled = function(response) {
-          if (!is.null(provider_span)) {
-            provider_usage <- tryCatch(
-              lifecycle_build_usage(
-                metadata = chat_usage_metadata(
-                  llm,
-                  turns_before = turns_before
-                ),
-                chat = llm
-              ),
-              error = function(e) NULL
-            )
-            lifecycle_end_span(
-              provider_span,
-              usage = provider_usage,
-              payload = list(response = response)
-            )
-          }
           tryCatch(
             with_dsprrr_context_sync(invocation_context, {
               decoded <- tryCatch(
@@ -568,6 +560,67 @@ run_async <- function(
 }
 
 
+# Scope one span to the actual request, before parsing or starting a fallback.
+with_async_provider_span <- function(
+  llm,
+  method,
+  payload,
+  expr,
+  turns_before = batch_chat_turns(llm)
+) {
+  force(turns_before)
+  span <- lifecycle_start_span(
+    component_kind = "provider",
+    component_name = method,
+    attributes = list(
+      model = tryCatch(llm$get_model(), error = function(e) NA_character_),
+      provider = tryCatch(detect_provider_name(llm), error = function(e) {
+        NA_character_
+      }),
+      backend = "async"
+    ),
+    payload = list(prompt = payload)
+  )
+  fail <- function(error) lifecycle_error_span(span, error = error)
+  withCallingHandlers(
+    {
+      result <- with_dsprrr_otel_parent(
+        span$parent_id,
+        expr,
+        listeners = span$listeners
+      )
+      if (!inherits(result, "promise")) {
+        result <- promises::promise_resolve(result)
+      }
+      promises::then(
+        result,
+        onFulfilled = function(response) {
+          usage <- tryCatch(
+            lifecycle_build_usage(
+              metadata = chat_usage_metadata(llm, turns_before = turns_before),
+              chat = llm
+            ),
+            error = function(e) NULL
+          )
+          lifecycle_end_span(
+            span,
+            usage = usage,
+            payload = list(response = response)
+          )
+          response
+        },
+        onRejected = function(error) {
+          fail(error)
+          resignal_condition(error)
+        }
+      )
+    },
+    error = fail,
+    interrupt = fail
+  )
+}
+
+
 capture_async_trace_context <- function(module, value, supplied) {
   context <- trace_context_resolve(value, supplied = supplied)
   previous <- trace_context_enter(
@@ -643,11 +696,52 @@ release_async_chat <- function(chat, token) {
 }
 
 
-assert_async_chat_method_supported <- function(chat) {
-  method <- tryCatch(chat[["chat_structured_async"]], error = function(e) NULL)
-  if (!is.function(method)) {
+assert_async_chat_method_supported <- function(chat, adapter = NULL) {
+  has_method <- function(name) {
+    is.function(tryCatch(chat[[name]], error = function(e) NULL))
+  }
+
+  if (is.null(adapter)) {
+    if (!has_method("chat_structured_async")) {
+      cli::cli_abort(
+        "The resolved Chat does not support `chat_structured_async()`",
+        class = "dsprrr_async_chat_method_unsupported"
+      )
+    }
+    return(invisible(chat))
+  }
+
+  if (S7::S7_inherits(adapter, JSONAdapter)) {
+    if (isTRUE(adapter@use_native_structured_output)) {
+      if (!isTRUE(adapter@fallback)) {
+        if (!has_method("chat_structured_async")) {
+          cli::cli_abort(
+            "The resolved Chat does not support `chat_structured_async()`",
+            class = "dsprrr_async_chat_method_unsupported"
+          )
+        }
+        return(invisible(chat))
+      }
+      if (!has_method("chat_structured_async") && !has_method("chat_async")) {
+        cli::cli_abort(
+          "The resolved Chat supports neither `chat_structured_async()` nor `chat_async()`",
+          class = "dsprrr_async_chat_method_unsupported"
+        )
+      }
+      return(invisible(chat))
+    }
+    if (!has_method("chat_async")) {
+      cli::cli_abort(
+        "The resolved Chat does not support `chat_async()`",
+        class = "dsprrr_async_chat_method_unsupported"
+      )
+    }
+    return(invisible(chat))
+  }
+
+  if (!has_method("chat_async")) {
     cli::cli_abort(
-      "The resolved Chat does not support `chat_structured_async()`",
+      "The resolved Chat does not support `chat_async()`",
       class = "dsprrr_async_chat_method_unsupported"
     )
   }

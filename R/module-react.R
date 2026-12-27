@@ -189,6 +189,22 @@ ReactModule <- R6::R6Class(
         llm <- react_history_prepare(llm, .history)
       }
       llm <- prepare_chat_for_request(llm, request)
+      active_adapter <- resolve_module_adapter(self)
+      if (
+        !is.null(active_adapter) &&
+          isFALSE(active_adapter@use_native_function_calling)
+      ) {
+        validate_react_tools(self$tools)
+        return(react_forward_text_tools(
+          module = self,
+          inputs = inputs,
+          request = request,
+          llm = llm,
+          adapter = active_adapter,
+          trace = trace,
+          .history = .history
+        ))
+      }
       finalization <- validate_react_finalization(
         self$config$.react_finalization %||% "structured"
       )
@@ -575,6 +591,33 @@ ReactModule <- R6::R6Class(
 
       result <- if (!is.null(submit_completion)) {
         submit_completion$value
+      } else if (!is.null(active_adapter)) {
+        tryCatch(
+          {
+            final_request <- build_prompt_request(
+              prompt = "Based on the conversation above, provide your final answer.",
+              instructions = self$signature@instructions %||% "",
+              inputs = inputs
+            )
+            adapter_res <- adapter_call_llm(
+              adapter = active_adapter,
+              module = self,
+              llm = llm,
+              inputs = inputs,
+              request = final_request,
+              output_type = self$signature@output_type,
+              .cache = FALSE,
+              use_template = FALSE
+            )
+            adapter_res$output
+          },
+          error = function(e) {
+            cli::cli_abort(
+              "Failed to get structured output: {e$message}",
+              parent = e
+            )
+          }
+        )
       } else {
         tryCatch(
           {
@@ -591,6 +634,22 @@ ReactModule <- R6::R6Class(
             )
           }
         )
+      }
+
+      # Capture every assistant turn added during finalization (including any
+      # fallback attempts made by an active adapter) so usage totals and traces
+      # account for all finalization provider calls.
+      if (is.null(submit_completion)) {
+        post_final_turns <- get_turns_safe(llm)
+        if (length(post_final_turns) > n_turns_after) {
+          finalization_turns <- Filter(
+            function(turn) identical(turn@role, "assistant"),
+            post_final_turns[seq(n_turns_after + 1L, length(post_final_turns))]
+          )
+          if (length(finalization_turns) > 0L) {
+            all_turns <- c(all_turns, finalization_turns)
+          }
+        }
       }
 
       # Calculate metrics

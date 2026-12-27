@@ -88,19 +88,42 @@ PredictModule <- R6::R6Class(
 
       # Make LLM call (pass inputs for multimodal support)
       decisions <- module_decisions(self)
+      active_adapter <- resolve_module_adapter(self)
+      adapter_meta <- NULL
       result <- tryCatch(
         {
-          private$call_llm(
-            llm = llm,
-            request = request,
-            output_type = decision_request_type(
-              self$signature@output_type,
-              decisions
-            ),
-            .cache = .cache,
-            rollout_id = rollout_id,
-            .observer = cache_observer
+          req_output_type <- decision_request_type(
+            self$signature@output_type,
+            decisions
           )
+          if (!is.null(active_adapter)) {
+            adapter_res <- adapter_call_llm(
+              adapter = active_adapter,
+              module = self,
+              llm = llm,
+              inputs = inputs,
+              request = request,
+              output_type = req_output_type,
+              .cache = .cache,
+              rollout_id = rollout_id,
+              .observer = cache_observer
+            )
+            adapter_meta <- list(
+              adapter = adapter_res$adapter,
+              adapter_fallback = isTRUE(adapter_res$fallback),
+              turns_before_replay = adapter_res$turns_before_replay
+            )
+            adapter_res$output
+          } else {
+            private$call_llm(
+              llm = llm,
+              request = request,
+              output_type = req_output_type,
+              .cache = .cache,
+              rollout_id = rollout_id,
+              .observer = cache_observer
+            )
+          }
         },
         error = function(e) {
           cli::cli_abort(
@@ -123,7 +146,8 @@ PredictModule <- R6::R6Class(
       usage <- extract_call_usage_metadata(
         llm = llm,
         turns_before = turns_before,
-        cache_status = cache_state$status
+        cache_status = cache_state$status,
+        turns_before_replay = adapter_meta$turns_before_replay
       )
       assistant_turn <- usage$assistant_turn
       user_turn <- usage$user_turn
@@ -161,6 +185,10 @@ PredictModule <- R6::R6Class(
       }
       if (!is.null(decoded$decisions)) {
         metadata$decisions <- decoded$decisions
+      }
+      if (!is.null(adapter_meta)) {
+        metadata$adapter <- adapter_meta$adapter
+        metadata$adapter_fallback <- adapter_meta$adapter_fallback
       }
       # A chat that records runs, such as a deputy Agent, made this call as one
       # of its runs.
@@ -371,6 +399,12 @@ PredictModule <- R6::R6Class(
 
       if (!is.null(params$prompt_style) && !is.na(params$prompt_style)) {
         self$config$prompt_style <- params$prompt_style
+      }
+
+      if (
+        !is.null(params$adapter) && S7::S7_inherits(params$adapter, Adapter)
+      ) {
+        self$config$adapter <- params$adapter
       }
 
       invisible(self)

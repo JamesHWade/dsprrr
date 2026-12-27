@@ -92,6 +92,37 @@ react_async_control <- function(on_progress = NULL) {
   control
 }
 
+# Native and text tool loops share the same module parent across callbacks.
+react_async_start_lifecycle <- function(
+  module,
+  inputs,
+  return_format,
+  trace_fields
+) {
+  context <- capture_async_execution_context(trace_fields, module = module)
+  span <- with_dsprrr_context_sync(
+    context,
+    lifecycle_start_span(
+      component_kind = "module",
+      component_name = class(module)[1L],
+      attributes = list(
+        module_class = class(module)[1L],
+        return_format = return_format,
+        backend = "async"
+      ),
+      payload = list(inputs = inputs),
+      module = module,
+      parent_id = context$lifecycle_call_id %||% NA_character_,
+      listeners = context$lifecycle_listeners %||% list()
+    )
+  )
+  context$lifecycle_call_id <- span$call_id
+  if (length(span$listeners) > 0L) {
+    context$lifecycle_listeners <- span$listeners
+  }
+  list(context = context, span = span)
+}
+
 #' Run a ReAct module through ellmer's asynchronous tool loop
 #' @noRd
 react_run_async <- function(
@@ -118,9 +149,28 @@ react_run_async <- function(
   control$.claim()
   rlang::check_installed("promises", reason = "for asynchronous execution")
 
+  active_adapter <- resolve_module_adapter(module)
+  if (
+    !is.null(active_adapter) &&
+      isFALSE(active_adapter@use_native_function_calling)
+  ) {
+    return(react_run_async_text_tools(
+      module = module,
+      inputs = inputs,
+      llm = llm,
+      adapter = active_adapter,
+      return_format = return_format,
+      trace_fields = trace_fields,
+      control = control
+    ))
+  }
+
   request <- build_module_request(module, inputs)
   reserved_llm <- resolve_module_llm(module, .llm = llm)
-  react_async_assert_chat(reserved_llm)
+  react_async_assert_chat(
+    reserved_llm,
+    require_structured = is.null(active_adapter)
+  )
   reservation <- reserve_async_chat(
     reserved_llm,
     operation = "run_async (ReAct)"
@@ -232,30 +282,14 @@ react_run_async <- function(
     }
     invisible(NULL)
   }
-  invocation_context <- capture_async_execution_context(
-    trace_fields,
-    module = module
+  lifecycle <- react_async_start_lifecycle(
+    module,
+    inputs,
+    return_format,
+    trace_fields
   )
-  module_span <- with_dsprrr_context_sync(
-    invocation_context,
-    lifecycle_start_span(
-      component_kind = "module",
-      component_name = class(module)[1L],
-      attributes = list(
-        module_class = class(module)[1L],
-        return_format = return_format,
-        backend = "async"
-      ),
-      payload = list(inputs = inputs),
-      module = module,
-      parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
-      listeners = invocation_context$lifecycle_listeners %||% list()
-    )
-  )
-  invocation_context$lifecycle_call_id <- module_span$call_id
-  if (length(module_span$listeners) > 0L) {
-    invocation_context$lifecycle_listeners <- module_span$listeners
-  }
+  invocation_context <- lifecycle$context
+  module_span <- lifecycle$span
   active_tool_spans <- new.env(parent = emptyenv())
   with_context <- function(code) {
     with_dsprrr_context_sync(invocation_context, code())
@@ -831,24 +865,49 @@ react_run_async <- function(
     )
     runtime$phase <- "structured_followup"
     type <- module$signature@output_type
-    args <- c(
-      list("Based on the conversation above, provide your final answer."),
-      list(type = type, echo = "none")
-    )
-    run_context <- chat_run_context(llm, "chat_structured_async")
-    if (!is.null(run_context)) {
-      args$run_context <- run_context
-    }
     with_dsprrr_context(invocation_context, {
-      response <- with_dsprrr_otel_parent(
-        module_span$call_id,
-        do.call(llm$chat_structured_async, args),
-        listeners = module_span$listeners
-      )
-      response_promise <- if (inherits(response, "promise")) {
-        response
+      response_promise <- if (!is.null(active_adapter)) {
+        final_request <- build_prompt_request(
+          prompt = "Based on the conversation above, provide your final answer.",
+          instructions = module$signature@instructions %||% "",
+          inputs = inputs
+        )
+        promises::then(
+          with_dsprrr_otel_parent(
+            module_span$call_id,
+            adapter_call_llm_async(
+              adapter = active_adapter,
+              module = module,
+              llm = llm,
+              inputs = inputs,
+              request = final_request,
+              output_type = type,
+              .cache = FALSE,
+              use_template = FALSE
+            ),
+            listeners = module_span$listeners
+          ),
+          function(adapter_res) adapter_res$output
+        )
       } else {
-        promises::promise_resolve(response)
+        args <- c(
+          list("Based on the conversation above, provide your final answer."),
+          list(type = type, echo = "none")
+        )
+        run_context <- chat_run_context(llm, "chat_structured_async")
+        if (!is.null(run_context)) {
+          args$run_context <- run_context
+        }
+        response <- with_dsprrr_otel_parent(
+          module_span$call_id,
+          do.call(llm$chat_structured_async, args),
+          listeners = module_span$listeners
+        )
+        if (inherits(response, "promise")) {
+          response
+        } else {
+          promises::promise_resolve(response)
+        }
       }
       promises::then(response_promise, function(output) {
         with_context(function() {
@@ -951,10 +1010,10 @@ react_async_check_cancelled <- function(control, stage, trace_fields) {
 
 #' Validate public Chat APIs needed by async ReAct
 #' @noRd
-react_async_assert_chat <- function(chat) {
+react_async_assert_chat <- function(chat, require_structured = TRUE) {
   required <- c(
     "chat_async",
-    "chat_structured_async",
+    if (isTRUE(require_structured)) "chat_structured_async",
     "get_turns",
     "get_tools",
     "set_tools",

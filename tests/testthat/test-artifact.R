@@ -170,6 +170,87 @@ test_that("artifacts round-trip nested graphs and shared identity", {
   expect_identical(round_trip$integrity, artifact$integrity)
 })
 
+test_that("portable artifacts preserve built-in adapters and nested fallbacks", {
+  json <- JSONAdapter(
+    use_native_function_calling = FALSE,
+    fallback = FALSE,
+    use_native_structured_output = FALSE,
+    repair_json = FALSE
+  )
+  nested <- ChatAdapter(
+    use_native_function_calling = FALSE,
+    fallback_adapter = ChatAdapter(fallback_adapter = json)
+  )
+  path <- withr::local_tempfile(fileext = ".rds")
+  make_program <- function(adapter) {
+    module(signature("q -> answer"), config = list(adapter = adapter))
+  }
+
+  for (adapter in list(Adapter(), ChatAdapter(), JSONAdapter(), json, nested)) {
+    program <- make_program(adapter)
+    artifact <- program_artifact(program)
+    encoded <- artifact$graph$nodes[["$"]]$config$adapter$.dsprrr
+    expect_identical(encoded$kind, "adapter")
+    expect_identical(restore_module_config(artifact)$config$adapter, adapter)
+    save_program(program, path)
+    restored <- load_program(path)
+    expect_identical(restored$config$adapter, adapter)
+    expect_identical(
+      program_artifact_id(restored),
+      program_artifact_id(program)
+    )
+  }
+
+  changed <- nested
+  changed@fallback_adapter@fallback_adapter@repair_json <- TRUE
+  expect_false(identical(
+    program_artifact_id(make_program(nested)),
+    program_artifact_id(make_program(changed))
+  ))
+  chat <- new_test_chat(chat = function(...) '{"answer":"ok"}')
+  result <- run(
+    restored,
+    q = "q",
+    .llm = chat,
+    .cache = FALSE,
+    .return_format = "structured"
+  )
+  expect_identical(result$output, list(answer = "ok"))
+  expect_identical(
+    result$metadata$program_artifact_id,
+    program_artifact_id(restored)
+  )
+})
+
+test_that("adapter artifacts reject unknown types, invalid settings, and custom subclasses", {
+  adapter <- ChatAdapter(fallback_adapter = JSONAdapter())
+  mod <- module(signature("q -> answer"), config = list(adapter = adapter))
+  artifact <- program_artifact(mod)
+  record <- artifact$graph$nodes[["$"]]$config$adapter$.dsprrr$payload
+  bad_records <- list(
+    replace(record, "kind", "custom"),
+    replace(record, "fallback", NA),
+    c(record, list(extra = TRUE)),
+    replace(record, "fallback_adapter", list(list(kind = "runtime")))
+  )
+  for (flag in list("TRUE", structure(TRUE, extra = identity))) {
+    bad <- record
+    bad$fallback_adapter$repair_json <- flag
+    bad_records <- c(bad_records, list(bad))
+  }
+  for (bad in bad_records) {
+    modified <- artifact
+    modified$graph$nodes[["$"]]$config$adapter$.dsprrr$payload <- bad
+    expect_artifact_manifest_rejected(modified, "invalid adapter settings")
+  }
+
+  Custom <- S7::new_class("CustomArtifactAdapter", parent = ChatAdapter)
+  mod$config$adapter <- Custom()
+  expect_error(program_artifact(mod), class = "dsprrr_artifact_unsafe_value")
+  mod$config$adapter <- ChatAdapter(fallback_adapter = Custom())
+  expect_error(program_artifact(mod), class = "dsprrr_artifact_unsafe_value")
+})
+
 test_that("program artifact IDs are stable content addresses", {
   program <- artifact_leaf()
   artifact <- program_artifact(program)

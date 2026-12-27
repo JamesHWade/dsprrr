@@ -257,6 +257,152 @@ test_that("ReAct async lifecycle events keep invocation contexts", {
   expect_identical(dsprrr:::current_trace_context(), outer_context)
 })
 
+test_that("async text ReAct nests provider and tool calls under its module", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  lookup <- ellmer::tool(
+    function(q) {
+      if (q == "bad") {
+        stop("try again")
+      }
+      paste0("found:", q)
+    },
+    name = "lookup",
+    description = "Look up a value",
+    arguments = list(q = ellmer::type_string())
+  )
+  agent <- react(
+    "q -> answer",
+    tools = list(lookup),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+  replies <- c(
+    'Action: lookup\nAction Input: {"q":"bad"}',
+    'Action: lookup\nAction Input: {"q":"ok"}',
+    "Action: finish",
+    "[[ ## answer ## ]]\nfound:ok\n[[ ## completed ## ]]"
+  )
+  chat <- new_test_chat()
+  index <- 0L
+  chat$chat_async <- function(...) {
+    index <<- index + 1L
+    promises::promise_resolve(replies[[index]])
+  }
+  events <- list()
+  agent$add_listener(lifecycle_listener(
+    function(event) {
+      events[[length(events) + 1L]] <<- event
+    },
+    components = c("module", "provider", "tool"),
+    include_payloads = TRUE
+  ))
+  context <- list(task = "text-tools")
+  outcome <- react_async_test_settle(run_async(
+    agent,
+    q = "query",
+    .llm = chat,
+    .trace_context = context,
+    .return_format = "structured",
+    .cache = FALSE
+  ))
+  expect_null(outcome$error)
+  expect_identical(outcome$value$output, list(answer = "found:ok"))
+  expect_match(outcome$value$metadata$trajectory[[1L]]$observation, "try again")
+  expect_identical(
+    vapply(events, \(e) paste(e$component_kind, e$phase), character(1)),
+    c(
+      "module start",
+      "provider start",
+      "provider end",
+      "tool start",
+      "tool error",
+      "provider start",
+      "provider end",
+      "tool start",
+      "tool end",
+      "provider start",
+      "provider end",
+      "provider start",
+      "provider end",
+      "module end"
+    )
+  )
+  expect_true(all(vapply(
+    events,
+    \(e) identical(e$attributes$trace_context, context),
+    logical(1)
+  )))
+  module_id <- events[[1L]]$call_id
+  expect_identical(events[[length(events)]]$call_id, module_id)
+  children <- Filter(\(e) e$component_kind != "module", events)
+  expect_true(all(vapply(children, \(e) e$parent_id == module_id, logical(1))))
+  ids <- vapply(children, `[[`, character(1), "call_id")
+  expect_identical(ids, rep(unique(ids), each = 2L))
+  tools <- Filter(\(e) e$component_kind == "tool", events)
+  expect_identical(tools[[3L]]$component_name, "lookup")
+  expect_identical(tools[[3L]]$attributes$iteration, 2L)
+  expect_identical(tools[[3L]]$attributes$request_index, 2L)
+  expect_identical(tools[[3L]]$payload$arguments, list(q = "ok"))
+  expect_identical(tools[[4L]]$payload$result, "found:ok")
+})
+
+test_that("async text ReAct closes the module span on failure and cancellation", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  agent <- react(
+    "q -> answer",
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+  chat <- new_test_chat()
+  for (stage in c("provider", "cancelled", "completion")) {
+    step <- 0L
+    chat$chat_async <- function(...) {
+      if (stage == "provider") {
+        return(promises::promise_reject(simpleError("failed")))
+      }
+      step <<- step + 1L
+      if (step == 1L) "Action: finish" else "[[ ## answer ## ]]\nok"
+    }
+    events <- list()
+    listener <- lifecycle_listener(
+      function(event) {
+        events[[length(events) + 1L]] <<- event
+      },
+      components = "module"
+    )
+    control <- react_async_control(on_progress = function(event) {
+      if (event$type == "complete") {
+        stop("completion callback failed")
+      }
+    })
+    if (stage == "cancelled") {
+      control$cancel("stop")
+    }
+    context <- list(stage = stage)
+    pending <- with_lifecycle_listener(
+      listener,
+      run_async(
+        agent,
+        q = "test",
+        .llm = chat,
+        .control = control,
+        .trace_context = context
+      )
+    )
+    outcome <- react_async_test_settle(pending)
+    expect_s3_class(outcome$error, "error")
+    expect_identical(
+      vapply(events, `[[`, character(1), "phase"),
+      c("start", "error")
+    )
+    expect_identical(events[[1L]]$call_id, events[[2L]]$call_id)
+    expect_identical(events[[2L]]$attributes$error_stage, stage)
+    expect_identical(events[[2L]]$attributes$trace_context, context)
+    trace <- tail(agent$state$traces, 1L)[[1L]]
+    expect_identical(trace$metadata$error_stage, stage)
+  }
+})
+
 test_that("ReAct async executes sequential tools and emits ordered progress", {
   skip_if_not_installed("promises")
   skip_if_not_installed("later")

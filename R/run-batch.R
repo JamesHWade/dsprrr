@@ -1,3 +1,44 @@
+#' Enforce sequential execution for modules with an active Adapter
+#' @noRd
+adapter_batch_runtime <- function(module, runtime) {
+  if (
+    identical(runtime$effective_backend, "sequential") ||
+      is.null(resolve_module_adapter(module))
+  ) {
+    return(runtime)
+  }
+  if (!identical(runtime$requested_backend, "auto")) {
+    cli::cli_abort(
+      c(
+        "The {.val {runtime$effective_backend}} batch backend does not support active Adapters",
+        "x" = "Active {.cls Adapter} formatting and parsing require sequential row execution.",
+        "i" = "Use {.code backend = \"sequential\"} or {.code backend = \"auto\"}."
+      ),
+      class = c(
+        "dsprrr_adapter_batch_unsupported",
+        "dsprrr_concurrency_unsupported_error"
+      )
+    )
+  }
+  if (is.finite(runtime$task_timeout) || is.finite(runtime$total_timeout)) {
+    cli::cli_abort(
+      c(
+        "Active Adapters cannot enforce finite batch timeouts",
+        "x" = "Active {.cls Adapter} formatting and parsing require sequential execution, which does not enforce {.arg task_timeout} or {.arg total_timeout}.",
+        "i" = "Remove finite timeouts or run without a custom {.cls Adapter}."
+      ),
+      class = c(
+        "dsprrr_adapter_batch_unsupported",
+        "dsprrr_concurrency_unsupported_error"
+      )
+    )
+  }
+  runtime$effective_backend <- "sequential"
+  runtime$effective_workers <- 1L
+  runtime$fallback_reason <- "active Adapter requires sequential row execution"
+  runtime
+}
+
 #' Process batch inputs
 #' @noRd
 run_batch <- function(
@@ -16,6 +57,7 @@ run_batch <- function(
   }
 
   runtime <- ellmer_parallel_schema_runtime(module, .concurrency)
+  runtime <- adapter_batch_runtime(module, runtime)
   if (!identical(runtime$effective_backend, "sequential")) {
     assert_decisions_supported(
       module,
