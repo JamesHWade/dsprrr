@@ -1044,3 +1044,108 @@ rlm_format_execution_output <- function(result, max_output_chars) {
 
   rlm_format_excerpt(paste(parts, collapse = "\n\n"), max_output_chars)
 }
+
+# Decode and validate a runner response before either driver dispatches
+# another host effect. Only requests advance the replay ledger.
+rlm_replay_step <- function(
+  replay,
+  result,
+  normalize,
+  max_output_chars,
+  tool_names
+) {
+  control_replay <- replay$context[[rlm_control_replay_field()]]
+  control_value <- NULL
+  for (candidate in list(
+    result$result,
+    result$stdout,
+    result$stderr,
+    result$error
+  )) {
+    if (!isTRUE(result$success) && !is.character(candidate)) {
+      next
+    }
+    decoded <- tryCatch(
+      decode_rlm_control(
+        candidate,
+        replay$nonce,
+        max_bytes = replay$max_bytes
+      ),
+      dsprrr_rlm_control_frame_size_error = identity
+    )
+    if (inherits(decoded, "dsprrr_rlm_control_frame_size_error")) {
+      return(list(output = rlm_replay_error(result, decoded)))
+    }
+    if (!is.null(decoded)) {
+      control_value <- decoded
+      break
+    }
+  }
+  if (
+    !is_rlm_host_tool_request(control_value) &&
+      !is_rlm_query_request(control_value)
+  ) {
+    if (is_rlm_final(control_value)) {
+      control_index <- attr(
+        control_value,
+        "rlm_control_index",
+        exact = TRUE
+      )
+      if (!identical(control_index, length(control_replay) + 1L)) {
+        cli::cli_abort(
+          "RLM final control diverged from the recorded replay sequence",
+          class = "dsprrr_rlm_control_error"
+        )
+      }
+    }
+    return(list(
+      output = rlm_replay_output(
+        result,
+        control_value,
+        normalize,
+        max_output_chars
+      )
+    ))
+  }
+
+  if (!identical(control_value$index, length(control_replay) + 1L)) {
+    cli::cli_abort(
+      "RLM controls were returned out of replay order",
+      class = "dsprrr_rlm_control_error"
+    )
+  }
+
+  if (is_rlm_host_tool_request(control_value)) {
+    tool_calls <- sum(vapply(
+      control_replay,
+      function(record) identical(record$kind, "host_tool"),
+      logical(1)
+    ))
+    if (tool_calls >= 1000L) {
+      cli::cli_abort(
+        "RLM exceeded the per-iteration host-tool bridge limit",
+        class = "dsprrr_rlm_host_tool_limit_error"
+      )
+    }
+    if (!control_value$name %in% tool_names) {
+      cli::cli_abort(
+        "RLM requested unknown host tool {.val {control_value$name}}",
+        class = "dsprrr_rlm_host_tool_protocol_error"
+      )
+    }
+  }
+  list(request = control_value)
+}
+
+rlm_record_replay <- function(replay, request, outcome) {
+  field <- rlm_control_replay_field()
+  index <- length(replay$context[[field]]) + 1L
+  replay$context[[field]][[index]] <- list(
+    kind = if (is_rlm_query_request(request)) "query" else "host_tool",
+    request = unclass(request),
+    success = outcome$success,
+    value = outcome$value,
+    error = outcome$error
+  )
+  invisible(NULL)
+}
