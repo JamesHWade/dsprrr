@@ -430,6 +430,7 @@ run.Module <- function(
       input_args = inputs,
       n = input_contract$size,
       .runtime_chat = runtime_chat,
+      .explicit_llm = !is.null(.llm),
       .verbose = .verbose,
       .progress = .progress,
       .return_format = .return_format,
@@ -2093,6 +2094,7 @@ run_dataset.Module <- function(
         input_args = input_args,
         n = nrow(data),
         .runtime_chat = runtime_chat,
+        .explicit_llm = !is.null(.llm),
         .verbose = .verbose,
         .progress = .progress,
         .return_format = .return_format,
@@ -2106,6 +2108,15 @@ run_dataset.Module <- function(
     if (nrow(data) == 1L && identical(class(module)[1], "PredictModule")) {
       chat <- .llm %||% module$chat %||% get_default_chat()
       .llm <- batch_chat_copy(chat, "row 1")
+    } else if (nrow(data) == 1L && is.null(.llm)) {
+      children <- dataset_child_chat_branches(module, 1L)
+      if (length(children)) {
+        fallback <- module$chat %||% get_default_chat(create = FALSE)
+        if (!is.null(fallback)) {
+          fallback <- batch_chat_copy(fallback, "row 1")
+        }
+        local_dataset_row_chats(module, children, 1L, fallback)
+      }
     }
     do.call(
       run,
@@ -2224,6 +2235,43 @@ resolve_dataset_row_chat <- function(module, .llm) {
   get_default_chat(create = provider_env_available)
 }
 
+#' Isolate stored Chats once per distinct descendant and dataset row
+#' @noRd
+dataset_child_chat_branches <- function(module, n) {
+  children <- Filter(
+    \(child) !is.null(child$chat),
+    named_modules(module, include_root = FALSE)
+  )
+  lapply(children, function(child) {
+    list(module = child, chats = batch_chat_branches(child$chat, n))
+  })
+}
+
+# Keep the original graph for tracing and restore all bindings on row exit,
+# even if a step fails. A root or default Chat is only a fallback.
+local_dataset_row_chats <- function(
+  module,
+  children,
+  i,
+  fallback,
+  .env = parent.frame()
+) {
+  for (child in children) {
+    rlang::local_bindings(
+      chat = child$chats[[i]],
+      .env = child$module,
+      .frame = .env
+    )
+  }
+  if (!is.null(fallback)) {
+    local_lm(fallback, .env = .env)
+    if (!is.null(module$chat)) {
+      rlang::local_bindings(chat = fallback, .env = module, .frame = .env)
+    }
+  }
+  invisible(NULL)
+}
+
 #' Execute dataset attempts through an isolated scalar row contract
 #' @noRd
 run_scalar_dataset_rows <- function(
@@ -2231,6 +2279,7 @@ run_scalar_dataset_rows <- function(
   input_args,
   n,
   .runtime_chat,
+  .explicit_llm,
   .verbose,
   .progress,
   .return_format,
@@ -2249,6 +2298,31 @@ run_scalar_dataset_rows <- function(
   } else {
     batch_chat_branches(.runtime_chat, n)
   }
+  children <- if (!.explicit_llm) dataset_child_chat_branches(module, n)
+
+  run_row <- function(i, row_inputs) {
+    llm <- row_llms[[i]]
+    if (length(children)) {
+      local_dataset_row_chats(module, children, i, llm)
+      llm <- NULL
+    }
+    do.call(
+      run,
+      c(
+        list(module = module),
+        row_inputs,
+        list(
+          .llm = llm,
+          .verbose = .verbose,
+          .concurrency = .concurrency,
+          .progress = FALSE,
+          .return_format = .return_format
+        ),
+        dots
+      )
+    )
+  }
+
   progress_id <- NULL
   if (.progress && n > 1L) {
     progress_id <- cli::cli_progress_bar(
@@ -2263,21 +2337,7 @@ run_scalar_dataset_rows <- function(
     trace_count_before <- evaluation_trace_cursor(module)
     history_generation_before <- prompt_history_generation()
     row_result <- tryCatch(
-      do.call(
-        run,
-        c(
-          list(module = module),
-          row_inputs,
-          list(
-            .llm = row_llms[[i]],
-            .verbose = .verbose,
-            .concurrency = .concurrency,
-            .progress = FALSE,
-            .return_format = .return_format
-          ),
-          dots
-        )
-      ),
+      run_row(i, row_inputs),
       error = function(error) {
         cli::cli_warn(
           "Failed to process item {i}: {run_error_message(error)}"

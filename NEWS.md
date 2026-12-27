@@ -3,7 +3,9 @@
 * Added `BootstrapFinetune()` teleprompter and a provider-neutral fine-tuning
   backend contract (`finetune_backend()`, `finetune_jsonl_backend()`,
   `finetune_openai_backend()`) for distilling teacher traces into fine-tuned
-  model weights across single and multi-module programs (#232).
+  model weights across single and multi-module programs. Training records
+  retain probability evidence only for student decision fields. Dataset
+  runs use each predictor's model unless you pass `.llm` (#232).
 * Added a native promise-based async iteration loop and async fallback
   extraction path for factory-backed `rlm_module()` (`RLMModule$forward_async()`
   and `run_async()`), supporting `.return_format = "structured"` with full

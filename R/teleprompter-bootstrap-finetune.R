@@ -439,7 +439,8 @@ finetune_format_chat_record <- function(
     clean_mod$signature@output_type,
     decisions
   )
-  target_output <- if (length(decisions) > 0L) {
+  target_output <- output
+  if (length(decisions) > 0L) {
     if (is.null(raw_output)) {
       cli::cli_abort(
         c(
@@ -449,9 +450,10 @@ finetune_format_chat_record <- function(
         class = "dsprrr_optimizer_ineligible_error"
       )
     }
-    raw_output
-  } else {
-    output
+    # The teacher can decode more fields than the student. Keep those native
+    # values and restore evidence only where the student requests it.
+    fields <- intersect(names(decisions), names(raw_output))
+    target_output[fields] <- raw_output[fields]
   }
 
   request <- build_module_request(clean_mod, inputs)

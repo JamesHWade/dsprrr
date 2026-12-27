@@ -158,9 +158,15 @@ test_that("BootstrapFinetune supports unlabeled distillation and multitask = FAL
     chat_factory = function(job, template_chat) {
       m <- paste0("ft:", job$id)
       assigned_models <<- c(assigned_models, m)
-      new_test_chat(model = m)
+      new_test_chat(
+        model = m,
+        chat_structured = function(prompt, type, ...) {
+          stats::setNames(list(m), names(type@properties))
+        }
+      )
     }
   )
+  pipe_prog$chat <- teacher_chat
   comp_sep <- compile(
     pipe_prog,
     BootstrapFinetune(
@@ -179,6 +185,33 @@ test_that("BootstrapFinetune supports unlabeled distillation and multitask = FAL
     comp_sep$steps[[1L]]@module$chat$get_model(),
     comp_sep$steps[[2L]]@module$chat$get_model()
   ))
+
+  predict_rows <- function(...) {
+    run_dataset(
+      comp_sep,
+      unlabeled,
+      ...,
+      .return_format = "structured",
+      .progress = FALSE,
+      .cache = FALSE
+    )
+  }
+  rows <- predict_rows()
+  for (i in seq_len(nrow(rows))) {
+    expect_identical(rows$.metadata[[i]]$models, assigned_models)
+    expect_identical(rows$result[[i]]$answer, assigned_models[[2L]])
+  }
+  expect_false(identical(rows$.chat[[1L]], rows$.chat[[2L]]))
+  expect_false(identical(rows$.chat[[1L]], comp_sep$steps[[2L]]@module$chat))
+
+  comp_sep$chat <- NULL
+  local_lm(teacher_chat)
+  scoped <- predict_rows()
+  override <- predict_rows(.llm = teacher_chat)
+  for (i in seq_len(nrow(scoped))) {
+    expect_identical(scoped$.metadata[[i]]$models, assigned_models)
+    expect_identical(override$result[[i]]$answer, "finalized")
+  }
 })
 
 test_that("finetune_openai_backend uploads, polls, attaches fine-tuned chat, and cancels cleanly", {
@@ -899,6 +932,49 @@ test_that("BootstrapFinetune preserves pre-decoding decision probability evidenc
     class = "dsprrr_optimizer_ineligible_error"
   )
   expect_identical(teacher_calls, 0L)
+})
+
+test_that("BootstrapFinetune exports evidence only for student decisions", {
+  local_reset_cache()
+  sig <- signature(
+    inputs = list(input("issue")),
+    output_type = ellmer::type_object(
+      urgent = ellmer::type_boolean("Does this need immediate attention?"),
+      label = ellmer::type_enum(c("billing", "technical"), "Who can help?")
+    )
+  )
+  student <- with_decisions(module(sig), urgent = decision_bool())
+  teacher <- with_decisions(
+    module(sig),
+    urgent = decision_bool(),
+    label = decision_choice()
+  )
+  chat <- new_test_chat(chat_structured = function(...) {
+    list(
+      urgent = list(probability = 0.9),
+      label = list(
+        probabilities = list(billing = 0.2, technical = 0.8),
+        confidence = 0.8
+      )
+    )
+  })
+  backend <- finetune_jsonl_backend(dir = withr::local_tempdir())
+  compiled <- compile(
+    student,
+    BootstrapFinetune(backend = backend),
+    data.frame(issue = "Service outage"),
+    teacher = teacher,
+    .llm = chat
+  )
+  jobs <- optimization_result(compiled)$extensions$bootstrap_finetune$jobs
+  record <- jsonlite::fromJSON(
+    readLines(jobs$multitask$dataset_path),
+    simplifyVector = FALSE
+  )
+  reply <- record$messages[[length(record$messages)]]$content
+  target <- jsonlite::fromJSON(reply, simplifyVector = FALSE)
+  expect_identical(target$urgent, list(probability = 0.9))
+  expect_identical(target$label, "technical")
 })
 
 test_that("BootstrapFinetune preserves singleton schema arrays and rejects submit-finalized ReAct targets", {
