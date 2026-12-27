@@ -1,5 +1,17 @@
 # Changelog
 
+## dsprrr (development version)
+
+- Added provider-side prompt caching controls
+  ([`prompt_cache_control()`](https://jameshwade.github.io/dsprrr/reference/prompt_cache_control.md),
+  [`with_prompt_caching()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_caching.md),
+  [`local_prompt_caching()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_caching.md),
+  and `config$prompt_cache`) to separate static instructions and
+  demonstrations into `system_prompt` for Anthropic `cache_control`, AWS
+  Bedrock cache points, and OpenAI prefix caching (`prompt_cache_key`,
+  `prompt_cache_retention`)
+  ([\#235](https://github.com/JamesHWade/dsprrr/issues/235)).
+
 ## dsprrr 0.1.0
 
 Initial CRAN release. `dsprrr` is experimental and its API may still

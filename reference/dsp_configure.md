@@ -66,7 +66,9 @@ Other configuration:
 [`dsprrr_sitrep()`](https://jameshwade.github.io/dsprrr/reference/dsprrr_sitrep.md),
 [`get_default_chat()`](https://jameshwade.github.io/dsprrr/reference/get_default_chat.md),
 [`is_reasoning_model()`](https://jameshwade.github.io/dsprrr/reference/is_reasoning_model.md),
-[`with_lm()`](https://jameshwade.github.io/dsprrr/reference/with_lm.md)
+[`prompt_cache_control()`](https://jameshwade.github.io/dsprrr/reference/prompt_cache_control.md),
+[`with_lm()`](https://jameshwade.github.io/dsprrr/reference/with_lm.md),
+[`with_prompt_caching()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_caching.md)
 
 ## Examples
 

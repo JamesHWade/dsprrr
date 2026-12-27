@@ -352,7 +352,7 @@ templated <- module(
   template = "Answer briefly.\n\nQuestion: {{question}}"
 )
 try(run(templated, question = "What is the capital of France?", .llm = chat))
-#> Error in build_prompt(module, inputs) : 
+#> Error in build_prompt_parts(module, inputs) : 
 #>   Predict templates use single-brace placeholders
 #> ✖ Found a double-brace placeholder in `template`.
 #> ℹ Use one brace pair around each declared input name.
@@ -612,10 +612,10 @@ dir.create(shared_dir)
 Sys.chmod(shared_dir, mode = "0755") # readable by other accounts
 configure_cache(disk_path = shared_dir)
 try(run(qa, question = "What is the capital of France?", .llm = chat))
-#> Warning: ! Disk caching is unavailable at /tmp/RtmpfLCqu2/shared-cache-b381f2c54b1
+#> Warning: ! Disk caching is unavailable at /tmp/RtmpV3ML2E/shared-cache-b4ee4bc2a008
 #> ✖ an existing private cache directory must have mode exactly 0700, but it is
 #>   755; restrict it yourself, then retry: chmod 700
-#>   '/tmp/RtmpfLCqu2/shared-cache-b381f2c54b1'
+#>   '/tmp/RtmpV3ML2E/shared-cache-b4ee4bc2a008'
 #> ℹ Falling back to memory-only caching for this session.
 #> This warning is displayed once per session.
 #> Error in openai_key() : Can't find env var `OPENAI_API_KEY`.

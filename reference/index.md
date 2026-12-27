@@ -326,6 +326,11 @@ Choose the chat a call uses and control the response cache.
   : Test whether a model name is a reasoning model
 - [`configure_cache()`](https://jameshwade.github.io/dsprrr/reference/configure_cache.md)
   : Configure the response cache
+- [`prompt_cache_control()`](https://jameshwade.github.io/dsprrr/reference/prompt_cache_control.md)
+  : Configure provider-side prompt caching
+- [`with_prompt_caching()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_caching.md)
+  [`local_prompt_caching()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_caching.md)
+  : Scope provider-side prompt caching to a block or function
 - [`cache_stats()`](https://jameshwade.github.io/dsprrr/reference/cache_stats.md)
   : Report response-cache statistics
 - [`clear_cache()`](https://jameshwade.github.io/dsprrr/reference/clear_cache.md)
