@@ -153,12 +153,26 @@ FnModule <- R6::R6Class(
         1000
 
       telemetry <- fn_module_extract_telemetry(metadata, llm)
+      provider_fields <- c(
+        "model",
+        "provider",
+        "provider_calls",
+        "prompt",
+        "tokens",
+        "cost",
+        names(telemetry$tokens)
+      )
+      if (is.null(llm) && !any(provider_fields %in% names(metadata))) {
+        # Pipelines sum explicit counts, including zero for ordinary R steps.
+        metadata$provider_calls <- 0L
+      } else {
+        metadata$model <- telemetry$model
+      }
       metadata$input_tokens <- telemetry$tokens$input_tokens
       metadata$output_tokens <- telemetry$tokens$output_tokens
       metadata$cached_input_tokens <- telemetry$tokens$cached_input_tokens
       metadata$total_tokens <- telemetry$tokens$total_tokens
       metadata$cost <- telemetry$cost
-      metadata$model <- telemetry$model
 
       if (trace) {
         trace_entry <- list(
