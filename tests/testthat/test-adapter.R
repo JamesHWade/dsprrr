@@ -1972,3 +1972,140 @@ test_that("adapter configuration checks dispatch before provider work", {
   mod$apply_optimization_params(list(adapter = NULL))
   expect_null(resolve_module_adapter(mod))
 })
+
+test_that("cached instructions work with zero-input adapter requests", {
+  instructions <- "Generate a constant"
+  sig <- signature(" -> answer", instructions = instructions)
+  make_chat <- function() {
+    check_prompt <- function(prompt) {
+      expect_identical(ch$get_system_prompt(), instructions)
+      expect_false(grepl(instructions, prompt, fixed = TRUE))
+    }
+    ch <- new_test_chat(
+      clone = function(deep = TRUE) make_chat(),
+      chat = function(prompt, ...) {
+        check_prompt(prompt)
+        if (grepl("## answer ##", prompt, fixed = TRUE)) {
+          "[[ ## answer ## ]]\nok\n[[ ## completed ## ]]"
+        } else {
+          '{"answer":"ok"}'
+        }
+      },
+      chat_structured = function(prompt, ...) {
+        check_prompt(prompt)
+        list(answer = "ok")
+      }
+    )
+    ch$chat_async <- function(...) promises::promise_resolve(ch$chat(...))
+    ch$chat_structured_async <- function(...) {
+      promises::promise_resolve(ch$chat_structured(...))
+    }
+    ch
+  }
+  for (adapter in list(
+    ChatAdapter(fallback = FALSE),
+    JSONAdapter(fallback = FALSE),
+    JSONAdapter(use_native_structured_output = FALSE)
+  )) {
+    m <- module(sig, config = list(adapter = adapter, prompt_cache = TRUE))
+    expect_identical(
+      run(m, .llm = make_chat(), .cache = FALSE),
+      list(answer = "ok")
+    )
+    async <- run_async(m, .llm = make_chat(), .cache = FALSE)
+    expect_identical(promise_value(async), list(answer = "ok"))
+    expect_identical(m$signature, sig)
+  }
+})
+
+test_that("Predict renders once and retains each attempt through fallback", {
+  original <- build_prompt_parts
+  renders <- 0L
+  local_mocked_bindings(build_prompt_parts = function(module, inputs) {
+    renders <<- renders + 1L
+    original(module, inputs)
+  })
+  local_prompt_history()
+  make_chat <- function() {
+    record <- function(prompt, ...) {
+      seen <<- c(seen, paste(ch$get_system_prompt(), prompt, sep = "\n\n"))
+      if (path == "retry") {
+        "missing markers"
+      } else {
+        "[[ ## answer ## ]]\nok\n[[ ## completed ## ]]"
+      }
+    }
+    native <- function(prompt, ...) {
+      record(prompt)
+      list(answer = "ok")
+    }
+    ch <- new_test_chat(
+      chat = record,
+      chat_structured = native,
+      clone = function(deep = TRUE) make_chat()
+    )
+    ch$chat_async <- function(...) promises::promise_resolve(record(...))
+    ch$chat_structured_async <- function(...) {
+      promises::promise_resolve(native(...))
+    }
+    ch
+  }
+  for (path in c("success", "disabled", "retry")) {
+    m <- module(
+      signature("q -> answer", instructions = "PREFIX"),
+      template = "query {q}",
+      demos = list(list(
+        inputs = list(q = "example"),
+        output = list(answer = "demo")
+      )),
+      config = list(
+        adapter = ChatAdapter(fallback = path != "disabled"),
+        prompt_cache = prompt_cache_control(prefix = "instructions_and_demos")
+      )
+    )
+    for (mode in c("sync", "async", "dataset")) {
+      seen <- character()
+      renders <- 0L
+      ch <- make_chat()
+      if (mode == "sync") {
+        run(m, q = "hi", .llm = ch, .cache = FALSE)
+      } else if (mode == "async") {
+        promise_value(run_async(m, q = "hi", .llm = ch, .cache = FALSE))
+      } else {
+        run_dataset(m, data.frame(q = "hi"), .llm = ch, .cache = FALSE)
+      }
+      expect_identical(renders, 1L)
+      expect_length(seen, if (path == "retry") 2L else 1L)
+      expect_match(seen, "query hi")
+      expect_match(seen, "^PREFIX")
+      expect_match(seen, "Example 1:")
+      tr <- tail(m$state$traces, 1)[[1]]
+      expect_identical(tr$prompt, tail(seen, 1))
+      expect_identical(get_last_prompt()$prompt, tr$prompt)
+      expect_identical(
+        tr$metadata$adapter_prompts %||% tr$adapter_prompts,
+        seen
+      )
+    }
+  }
+})
+
+test_that("JSON retry counts native errors even without a recorded turn", {
+  ch <- new_test_chat(
+    chat_structured = function(...) stop("unavailable"),
+    chat = function(...) '{"answer":"ok"}'
+  )
+  m <- module(signature("q -> answer"), config = list(adapter = JSONAdapter()))
+  res <- run(
+    m,
+    q = "hi",
+    .llm = ch,
+    .cache = FALSE,
+    .return_format = "structured"
+  )
+  expect_identical(res$metadata$provider_calls, 2L)
+  expect_identical(
+    m$state$traces[[1]]$prompt,
+    res$metadata$adapter_prompts[[2]]
+  )
+})

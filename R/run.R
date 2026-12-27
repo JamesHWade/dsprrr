@@ -1188,10 +1188,10 @@ process_batch_item <- function(
   .return_format,
   .cache = NULL,
   backend = "sequential",
-  .capture_trace = FALSE
+  .capture_trace = FALSE,
+  request = build_module_request(module, input_set)
 ) {
   reasoning_mode <- module_reasoning_mode(module)
-  request <- build_module_request(module, input_set)
   llm <- prepare_chat_for_request(llm, request)
   prompt <- request$prompt
 
@@ -1211,6 +1211,9 @@ process_batch_item <- function(
   }
 
   active_adapter <- resolve_module_adapter(module)
+  if (!is.null(active_adapter)) {
+    request$attempts <- new.env(parent = emptyenv())
+  }
   adapter_meta <- NULL
   decoded <- tryCatch(
     module_structured_call(module, function(output_type) {
@@ -1243,6 +1246,7 @@ process_batch_item <- function(
     }),
     error = function(e) e
   )
+  request <- adapter_completed_request(request)
   ended_at <- Sys.time()
   error <- if (inherits(decoded, "condition")) decoded else NULL
   response <- if (is.null(error)) decoded$output else decoded
@@ -1266,7 +1270,9 @@ process_batch_item <- function(
   if (is.null(error) && !is.null(decoded$decisions)) {
     metadata$decisions <- decoded$decisions
   }
-  if (is.null(error) && !is.null(adapter_meta)) {
+  if (!is.null(active_adapter)) {
+    usage <- adapter_usage(request, usage)
+    metadata$adapter_prompts <- request$attempts$prompts
     metadata$adapter <- adapter_meta$adapter
     metadata$adapter_fallback <- adapter_meta$adapter_fallback
     metadata$provider_calls <- if (identical(cache_state$status, "hit")) {

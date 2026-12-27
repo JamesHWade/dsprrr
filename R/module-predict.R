@@ -91,6 +91,9 @@ PredictModule <- R6::R6Class(
       # Make LLM call (pass inputs for multimodal support)
       decisions <- module_decisions(self)
       active_adapter <- resolve_module_adapter(self)
+      if (!is.null(active_adapter)) {
+        request$attempts <- new.env(parent = emptyenv())
+      }
       adapter_meta <- NULL
       adapter_res <- NULL
       result <- tryCatch(
@@ -136,6 +139,8 @@ PredictModule <- R6::R6Class(
           )
         }
       )
+      request <- adapter_completed_request(request)
+      prompt <- request$prompt
       raw_result <- result
       # Decision fields are decoded after the cache, so their numeric
       # settings reinterpret cached evidence without new provider calls.
@@ -160,7 +165,7 @@ PredictModule <- R6::R6Class(
       token_info <- usage$token_info
       cost <- usage$cost
       duration_s <- usage$duration_s
-      provider_calls <- usage$provider_calls
+      provider_calls <- adapter_usage(request, usage)$provider_calls
 
       model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
 
@@ -191,6 +196,7 @@ PredictModule <- R6::R6Class(
         metadata$decisions <- decoded$decisions
       }
       if (!is.null(adapter_meta)) {
+        metadata$adapter_prompts <- request$attempts$prompts
         metadata$adapter <- adapter_meta$adapter
         metadata$adapter_fallback <- adapter_meta$adapter_fallback
       }
@@ -219,6 +225,7 @@ PredictModule <- R6::R6Class(
           cache = cache_state$status,
           provider_calls = provider_calls
         )
+        trace_entry$adapter_prompts <- request$attempts$prompts
         if (
           !is.null(reasoning_mode) && !identical(reasoning_mode, "rationale")
         ) {

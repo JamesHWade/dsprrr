@@ -460,49 +460,45 @@ finetune_format_chat_record <- function(
   request <- build_module_request(clean_mod, inputs)
   system_content <- system_prompt %||% request$system_prompt %||% ""
 
-  if (S7::S7_inherits(active_adapter, ChatAdapter)) {
-    demos <- clean_mod$demos %||% list()
-    # A fieldless object occupies a single answer section in both the
-    # prompt and the target. Keep its JSON intact, including explicit nulls.
-    if (!length(adapter_output_specs(req_output_type))) {
-      demos <- lapply(demos, function(demo) {
-        if (!is.null(demo$output)) {
-          demo$output <- list(
-            answer = finetune_format_chat_adapter_field(
-              demo$output,
-              req_output_type
-            )
+  is_chat <- S7::S7_inherits(active_adapter, ChatAdapter)
+  is_text_json <- S7::S7_inherits(active_adapter, JSONAdapter) &&
+    !isTRUE(active_adapter@use_native_structured_output)
+  # A fieldless object occupies a single answer section in both the
+  # prompt and the target. Keep its JSON intact, including explicit nulls.
+  if (is_chat && !length(adapter_output_specs(req_output_type))) {
+    clean_mod$demos <- lapply(clean_mod$demos, function(demo) {
+      if (!is.null(demo$output)) {
+        demo$output <- list(
+          answer = finetune_format_chat_adapter_field(
+            demo$output,
+            req_output_type
           )
-        }
-        demo
-      })
-      target_output <- list(answer = target_output)
-      req_output_type <- ellmer::type_object(answer = req_output_type)
-    }
-    sig <- adapter_effective_signature(clean_mod$signature, req_output_type)
-    user_content <- adapter_format_module_prompt(
+        )
+      }
+      demo
+    })
+    target_output <- list(answer = target_output)
+    req_output_type <- ellmer::type_object(answer = req_output_type)
+  }
+  user_content <- if (is_chat || is_text_json) {
+    adapter_format_request(
       active_adapter,
-      sig,
+      clean_mod,
       inputs,
-      demos = demos,
-      template_prompt = adapter_rendered_template(clean_mod, inputs)
+      request,
+      req_output_type,
+      use_template = TRUE
     )
+  } else {
+    request$user_message %||% request$full_prompt %||% ""
+  }
+
+  if (is_chat) {
     assistant_content <- finetune_format_chat_adapter_output(
       target_output,
       req_output_type
     )
-  } else if (
-    S7::S7_inherits(active_adapter, JSONAdapter) &&
-      !isTRUE(active_adapter@use_native_structured_output)
-  ) {
-    sig <- adapter_effective_signature(clean_mod$signature, req_output_type)
-    user_content <- adapter_format_module_prompt(
-      active_adapter,
-      sig,
-      inputs,
-      demos = clean_mod$demos %||% list(),
-      template_prompt = adapter_rendered_template(clean_mod, inputs)
-    )
+  } else if (is_text_json) {
     output_specs <- adapter_output_specs(req_output_type)
     prepared <- finetune_prepare_json_value(target_output, req_output_type)
     out_obj <- if (
@@ -520,7 +516,6 @@ finetune_format_chat_record <- function(
       null = "null"
     ))
   } else {
-    user_content <- request$user_message %||% request$full_prompt %||% ""
     is_plain_scalar_string <- !inherits(req_output_type, "ellmer::TypeArray") &&
       !inherits(req_output_type, "ellmer::TypeObject") &&
       is.character(target_output) &&

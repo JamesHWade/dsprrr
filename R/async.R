@@ -280,6 +280,9 @@ run_async <- function(
   request <- build_module_request(module, inputs)
   reserved_llm <- resolve_module_llm(module, .llm = .llm)
   active_adapter <- resolve_module_adapter(module)
+  if (!is.null(active_adapter)) {
+    request$attempts <- new.env(parent = emptyenv())
+  }
   assert_async_chat_method_supported(reserved_llm, adapter = active_adapter)
   reservation <- reserve_async_chat(reserved_llm, operation = "run_async")
   released <- FALSE
@@ -359,6 +362,8 @@ run_async <- function(
     } else {
       chat_usage_metadata(llm, turns_before, adapter_meta$turns_before_replay)
     }
+    request <<- adapter_completed_request(request)
+    usage <- adapter_usage(request, usage)
     metadata <- canonical_run_metadata(
       request = request,
       started_at = started_at,
@@ -369,6 +374,7 @@ run_async <- function(
       backend = "async",
       cache = lookup$status
     )
+    metadata$adapter_prompts <- request$attempts$prompts
     metadata$provider_calls <- usage$provider_calls
     metadata$usage$provider_calls <- usage$provider_calls
     if (!is.null(error_stage)) {
