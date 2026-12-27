@@ -320,8 +320,10 @@ reference:
     - module_parameters
 
   - title: Experimental optimizers
-    desc: Compose optimizers, tune calibrated decision rules, or let an agent run experiments.
+    desc: Compose optimizers, tune calibrated decision rules, distill weights, or let an agent run experiments.
     contents:
+    - BootstrapFinetune
+    - finetune_backend
     - Omni
     - AutoResearch
     - MetaHarness

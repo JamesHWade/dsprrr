@@ -133,6 +133,7 @@ PredictModule <- R6::R6Class(
           )
         }
       )
+      raw_result <- result
       # Decision fields are decoded after the cache, so their numeric
       # settings reinterpret cached evidence without new provider calls.
       decoded <- decision_decode_response(result, decisions)
@@ -236,7 +237,13 @@ PredictModule <- R6::R6Class(
 
       collector <- dsprrr_context_get("bootstrap_trace_collector")
       if (is.environment(collector)) {
-        graph_record_predictor_trace(collector, self, inputs, result)
+        graph_record_predictor_trace(
+          collector,
+          self,
+          inputs,
+          result,
+          raw_output = if (length(decisions) > 0L) raw_result else NULL
+        )
       }
 
       # Return tibble format for consistency

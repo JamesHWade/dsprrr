@@ -312,6 +312,62 @@ test_that("one-row datasets keep a simple result list-column", {
   expect_match(result$result[[1]]$answer, "one", fixed = TRUE)
 })
 
+test_that("composite rows isolate child Chats and fall back to the root Chat", {
+  baseline <- list(
+    ellmer::UserTurn(contents = list(ellmer::ContentText("question"))),
+    ellmer::AssistantTurn(contents = list(ellmer::ContentText("context")))
+  )
+  child <- batch_contract_chat(fail_on = "FAIL", initial_turns = baseline)
+  root <- new_test_chat(
+    model = "root",
+    chat_structured = function(prompt, ...) list(draft = as.character(prompt))
+  )
+  program <- pipeline(
+    module(signature("text -> draft")),
+    module(signature("draft -> answer"), chat = child)
+  )
+  program$chat <- root
+  local_lm(new_test_chat(model = "default"))
+  predict_rows <- function(text) {
+    run_dataset(
+      program,
+      data.frame(text),
+      .progress = FALSE,
+      .cache = FALSE,
+      .return_format = "structured"
+    )
+  }
+
+  expect_warning(
+    rows <- predict_rows(c("first", "FAIL", "third")),
+    "Failed to process item 2"
+  )
+  for (i in c(1L, 3L)) {
+    expect_identical(rows$.metadata[[i]]$models, c("root", child$get_model()))
+    expect_identical(rows$.chat[[i]]$get_turns()[1:2], baseline)
+    expect_length(rows$.chat[[i]]$get_turns(), 4L)
+  }
+  single <- predict_rows("one")
+  expect_identical(single$.metadata[[1]]$models, c("root", child$get_model()))
+  expect_identical(program$chat, root)
+  expect_identical(program$steps[[2]]@module$chat, child)
+  expect_identical(child$get_turns(), baseline)
+  expect_identical(get_default_chat()$get_model(), "default")
+})
+
+test_that("one-row parallel datasets keep branch concurrency controls", {
+  chat <- batch_contract_chat()
+  program <- parallel(answer = module(signature("text -> answer"), chat = chat))
+  result <- run_dataset(
+    program,
+    data.frame(text = "question"),
+    .concurrency = concurrency_control(max_errors = 0L),
+    .cache = FALSE
+  )
+  expect_match(result$result[[1]]$answer$answer, "question", fixed = TRUE)
+  expect_identical(chat$calls(), 0L)
+})
+
 test_that("one-row Predict datasets leave the original chat history intact", {
   baseline <- list(
     ellmer::UserTurn(contents = list(ellmer::ContentText("prior question"))),

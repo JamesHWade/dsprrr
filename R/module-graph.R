@@ -1914,7 +1914,8 @@ graph_record_predictor_trace <- function(
   module,
   inputs,
   output,
-  trajectory = NULL
+  trajectory = NULL,
+  raw_output = NULL
 ) {
   addr <- rlang::obj_address(module)
   path <- if (exists(addr, envir = collector$targets, inherits = FALSE)) {
@@ -1939,6 +1940,9 @@ graph_record_predictor_trace <- function(
   entry <- list(inputs = inputs, output = output)
   if (is.list(trajectory) && length(trajectory) > 0L) {
     entry$trajectory <- trajectory
+  }
+  if (!is.null(raw_output)) {
+    entry$raw_output <- raw_output
   }
   existing <- get(path, envir = collector$records, inherits = FALSE)
   existing[[length(existing) + 1L]] <- entry

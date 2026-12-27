@@ -47,6 +47,7 @@ Imports:
 Suggests:
     callr,
     coro,
+    curl,
     dials,
     httr2,
     knitr,
@@ -101,6 +102,7 @@ Collate:
     'embedder.R'
     'evaluate.R'
     'file-identity.R'
+    'finetune-backend.R'
     'flex-code-bridge.R'
     'history-rlm.R'
     'history-runtime.R'
@@ -167,6 +169,7 @@ Collate:
     'system-one.R'
     'teleprompter.R'
     'teleprompter-better-together.R'
+    'teleprompter-bootstrap-finetune.R'
     'teleprompter-bootstrap.R'
     'teleprompter-bootstrap-rs.R'
     'teleprompter-copro.R'

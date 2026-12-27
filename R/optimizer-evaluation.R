@@ -298,6 +298,46 @@ optimizer_metadata_usage <- function(program, metadata) {
   tokens_in <- optimizer_usage_scalar(metadata$input_tokens, integer = TRUE)
   tokens_out <- optimizer_usage_scalar(metadata$output_tokens, integer = TRUE)
   total_tokens <- optimizer_usage_scalar(metadata$total_tokens, integer = TRUE)
+  total_cost <- optimizer_usage_scalar(metadata$cost, integer = FALSE)
+
+  if (inherits(program, "PipelineModule")) {
+    step_metadata <- metadata$step_metadata %||%
+      metadata$aggregated$step_metadata %||%
+      list()
+    if (length(step_metadata) == length(program$steps)) {
+      step_rows <- lapply(
+        seq_along(program$steps),
+        function(i) {
+          optimizer_metadata_usage(
+            program$steps[[i]]@module,
+            step_metadata[[i]]
+          )
+        }
+      )
+      if (is.na(tokens_in)) {
+        tokens_in <- optimizer_usage_sum(
+          lapply(step_rows, `[[`, "tokens_in"),
+          integer = TRUE
+        )
+      }
+      if (is.na(tokens_out)) {
+        tokens_out <- optimizer_usage_sum(
+          lapply(step_rows, `[[`, "tokens_out"),
+          integer = TRUE
+        )
+      }
+      if (is.na(total_tokens)) {
+        total_tokens <- optimizer_usage_sum(
+          lapply(step_rows, `[[`, "total_tokens"),
+          integer = TRUE
+        )
+      }
+      if (is.na(total_cost)) {
+        total_cost <- optimizer_usage_sum(lapply(step_rows, `[[`, "total_cost"))
+      }
+    }
+  }
+
   if (is.na(total_tokens) && !anyNA(c(tokens_in, tokens_out))) {
     total_tokens <- tokens_in + tokens_out
   }
@@ -306,10 +346,7 @@ optimizer_metadata_usage <- function(program, metadata) {
     tokens_in = tokens_in,
     tokens_out = tokens_out,
     total_tokens = total_tokens,
-    total_cost = optimizer_usage_scalar(
-      metadata$cost,
-      integer = FALSE
-    ),
+    total_cost = total_cost,
     provider_calls = provider_calls
   )
 }
