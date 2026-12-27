@@ -1014,6 +1014,7 @@ optimizer_eval_program <- function(
               .llm = ep_llm,
               control = control,
               .trace_row_ids = index,
+              .trace_epoch = list(index = ep, total = epochs),
               epochs = 1L
             ),
             single_epoch_dots

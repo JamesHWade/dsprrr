@@ -1217,6 +1217,49 @@ test_that("checkpointed epochs preserve and isolate the initial Chat history", {
   }
 })
 
+test_that("checkpointed epochs give trace-aware metrics the original epoch", {
+  program <- module(signature("question -> answer"))
+  task <- new_test_chat(chat_structured = function(...) list(answer = "ok"))
+  data <- data.frame(question = c("q1", "q2"), answer = "ok")
+  seen <- integer()
+  metric <- metric_with_trace(function(prediction, expected, program_trace) {
+    seen <<- c(seen, program_trace$epoch)
+    as.numeric(program_trace$epoch == 1L)
+  })
+
+  expect_warning(
+    ordinary <- eval_program(
+      program,
+      data,
+      metric,
+      .llm = task,
+      epochs = 2L,
+      .cache = FALSE
+    ),
+    "Confidence intervals computed with only 2 epochs"
+  )
+  expect_equal(ordinary@mean_score, 0.5)
+
+  seen <- integer()
+  result <- optimizer_eval_program(
+    program,
+    data,
+    metric,
+    .llm = task,
+    budget = new_optimizer_budget(optimizer_control()),
+    stage = "copro_baseline",
+    unit_id = "copro:baseline",
+    epochs = 2L,
+    .cache = FALSE
+  )
+  expect_identical(seen, c(1L, 2L, 1L, 2L))
+  expect_equal(result@mean_score, ordinary@mean_score)
+  expect_equal(result@examples$score, ordinary@examples$score)
+  traces <- result@examples$program_trace
+  expect_identical(vapply(traces, `[[`, integer(1), "row_id"), 1:2)
+  expect_identical(vapply(traces, `[[`, integer(1), "epoch"), c(2L, 2L))
+})
+
 test_that("checkpointed COPRO preserves epoch-level means under intermittent failures", {
   local_reset_cache()
   configure_cache(enable = FALSE)
