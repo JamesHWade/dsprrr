@@ -813,7 +813,7 @@ artifact_serialize_fields <- function(
       )
     ),
     SystemOneModule = {
-      spec <- attr(module, "dsprrr_system_one_spec", exact = TRUE)
+      spec <- module$.artifact_spec()
       if (!is.list(spec)) {
         cli::cli_abort(
           "SystemOneModule is missing persistence specification",

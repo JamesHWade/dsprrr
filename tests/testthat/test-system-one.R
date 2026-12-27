@@ -660,3 +660,60 @@ test_that("system_one_module() validates probability evidence for unweighted cho
   expect_equal(ev_bool$confidence[[1L]], 0)
   expect_equal(res_bool$metadata$decisions$urgent$provider_confidence, 0.95)
 })
+
+test_that("System One rejects malformed aliases, scores and unknown criteria", {
+  decode <- function(answer, type = "bool") {
+    mod <- system_one_module(
+      paste0("q -> ok: ", type),
+      provider = "ollama",
+      .transport = function(...) list(answers = list(ok = answer))
+    )
+    run(mod, q = "test")
+  }
+  for (bad in list(
+    list(probabilities = 0.9),
+    list(probability = c(0.1, 0.2)),
+    list(p = NA_real_),
+    list(p = "0.5"),
+    list(probability = Inf)
+  )) {
+    expect_error(decode(bad), class = "dsprrr_system_one_response_error")
+  }
+  expect_error(
+    decode(list(score = 1e15), "integer"),
+    class = "dsprrr_system_one_response_error"
+  )
+  expect_error(
+    system_one_module("q -> ok: bool", criteria = list(typo = "bad")),
+    class = "dsprrr_system_one_config_error"
+  )
+  expect_true(decode(list(p = 0.5))$ok)
+})
+
+test_that("System One copies and restored modules send their current instructions", {
+  sent <- list()
+  transport <- function(body, url, headers) {
+    sent[[length(sent) + 1L]] <<- body
+    list(answers = list(ok = list(probability = 0.6)))
+  }
+  m <- system_one_module(
+    signature("q -> ok: bool", instructions = "Initial"),
+    provider = "ollama",
+    .transport = transport
+  )
+  m$signature <- with_instructions(m$signature, "Revised")
+  file <- withr::local_tempfile()
+  registry <- list(mock = transport)
+  save_program(m, file, registry = registry)
+  restored <- load_program(file, registry = registry)
+  for (x in list(m, m$deepcopy(), m$reset_copy(), restored)) {
+    expect_s3_class(x, "FnModule")
+    expect_true(run(x, q = "hi")$ok)
+    expect_identical(tail(sent, 1)[[1]], sent[[1]])
+  }
+  expect_match(sent[[1]]$state, "^Revised")
+  expect_identical(
+    program_artifact_id(restored, registry = registry),
+    program_artifact_id(m, registry = registry)
+  )
+})

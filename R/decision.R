@@ -632,6 +632,14 @@ decision_probability <- function(x, field, what) {
   as.numeric(x)
 }
 
+decision_expected_score <- function(probabilities) {
+  sum((seq_along(probabilities) - 1) * probabilities) / sum(probabilities)
+}
+
+decision_score_level <- function(score, cuts) {
+  as.integer(sum(score >= cuts))
+}
+
 #' Parse one field's raw evidence into a normalized record
 #' @noRd
 decision_parse_evidence <- function(raw, decision, field) {
@@ -690,9 +698,8 @@ decision_decode_field <- function(evidence, decision, field) {
   }
   probabilities <- evidence$probabilities
   if (identical(decision$kind, "score")) {
-    score <- sum((seq_along(probabilities) - 1) * probabilities) /
-      sum(probabilities)
-    level <- sum(score >= decision$cuts)
+    score <- decision_expected_score(probabilities)
+    level <- decision_score_level(score, decision$cuts)
     return(list(
       kind = "score",
       value = decision$values[[level + 1L]],

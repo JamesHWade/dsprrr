@@ -1,5 +1,7 @@
 # dsprrr (development version)
 
+* `system_one_module()` validates provider evidence before decoding and
+  uses the current signature when running, copying and restoring (#317, #322).
 * `ChatAdapter()` and `JSONAdapter()` preserve arrays in demonstrations and
   training examples. Nested errors name the offending field (#323, #330).
 * `module_fn()` now checks required fields inside returned objects and
