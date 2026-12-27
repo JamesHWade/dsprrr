@@ -303,7 +303,9 @@ rlm_finalize_invocation_phase <- function(
   prepared,
   execution,
   operations,
-  trace
+  trace,
+  backend = NULL,
+  trace_fields = NULL
 ) {
   output <- operations$build_output(
     execution$final_answer,
@@ -398,6 +400,13 @@ rlm_finalize_invocation_phase <- function(
       model = operations$rlm_model_name(prepared$base_llm),
       output_source = execution$final_source
     )
+    if (!is.null(backend)) {
+      trace_entry$backend <- backend
+    }
+    if (!is.null(trace_fields)) {
+      trace_entry$trace_context <- trace_fields$trace_context
+      trace_entry$program_artifact_id <- trace_fields$program_artifact_id
+    }
     module$state$traces <- operations$append_bounded_trace(
       module$state$traces,
       trace_entry
@@ -453,12 +462,463 @@ rlm_finalize_invocation_phase <- function(
       native_reasoning$action_indices
     )
   }
+  if (!is.null(backend)) {
+    metadata$backend <- backend
+  }
+  if (!is.null(trace_fields)) {
+    metadata$trace_context <- trace_fields$trace_context
+    metadata$program_artifact_id <- trace_fields$program_artifact_id
+  }
 
   tibble::tibble(
     output = list(output),
     chat = list(execution$result_chat),
     metadata = list(metadata)
   )
+}
+
+rlm_predictor_forward_async <- function(
+  predictor,
+  inputs,
+  llm,
+  .cache = NULL
+) {
+  normalize_child_result <- function(res) {
+    if (
+      is.data.frame(res) && all(c("output", "chat", "metadata") %in% names(res))
+    ) {
+      list(
+        output = res$output[[1L]],
+        chat = res$chat[[1L]],
+        metadata = res$metadata[[1L]] %||% list()
+      )
+    } else if (is.list(res) && "output" %in% names(res)) {
+      list(
+        output = res$output,
+        chat = res$chat %||% llm,
+        metadata = res$metadata %||% list()
+      )
+    } else {
+      list(output = res, chat = llm, metadata = list())
+    }
+  }
+
+  # Preserve custom predictor dispatch (e.g. module_fn() or custom Module subclasses)
+  child_forward_async <- tryCatch(
+    predictor$forward_async,
+    error = function(e) NULL
+  )
+  if (is.function(child_forward_async)) {
+    child_promise <- tryCatch(
+      {
+        res <- child_forward_async(
+          inputs,
+          .llm = llm,
+          trace = FALSE,
+          .cache = .cache
+        )
+        if (inherits(res, "promise")) res else promises::promise_resolve(res)
+      },
+      error = function(e) promises::promise_reject(e)
+    )
+    return(promises::then(child_promise, normalize_child_result))
+  }
+
+  if (!inherits(predictor, "PredictModule")) {
+    return(tryCatch(
+      {
+        res <- predictor$forward(
+          inputs,
+          .llm = llm,
+          trace = FALSE,
+          .cache = .cache
+        )
+        promises::promise_resolve(normalize_child_result(res))
+      },
+      error = function(e) promises::promise_reject(e)
+    ))
+  }
+
+  llm <- resolve_module_llm(predictor, .llm = llm)
+  request <- build_module_request(predictor, inputs)
+  llm <- prepare_chat_for_request(llm, request)
+  decisions <- module_decisions(predictor)
+  type <- decision_request_type(predictor$signature@output_type, decisions)
+  turns_before <- batch_chat_turns(llm)
+  started_at <- Sys.time()
+  reasoning_mode <- module_reasoning_mode(predictor)
+  active_adapter <- resolve_module_adapter(predictor)
+
+  lookup <- list(status = "bypass")
+  call_promise <- if (!is.null(active_adapter)) {
+    promises::then(
+      adapter_call_llm_async(
+        adapter = active_adapter,
+        module = predictor,
+        llm = llm,
+        inputs = inputs,
+        request = request,
+        output_type = type,
+        .cache = .cache
+      ),
+      function(adapter_res) {
+        if (!is.null(adapter_res$lookup)) {
+          lookup <<- adapter_res$lookup
+        }
+        adapter_res$output
+      }
+    )
+  } else {
+    lookup <- cache_structured_lookup(
+      llm,
+      request$payload,
+      type,
+      .cache = .cache,
+      async = TRUE
+    )
+    if (identical(lookup$status, "hit")) {
+      promises::promise_resolve(lookup$result)
+    } else {
+      args <- c(prompt_parts(request$payload), list(type = type))
+      run_context <- chat_run_context(llm, "chat_structured_async")
+      if (!is.null(run_context)) {
+        args$run_context <- run_context
+      }
+      res <- do.call(llm$chat_structured_async, args)
+      if (inherits(res, "promise")) res else promises::promise_resolve(res)
+    }
+  }
+
+  promises::then(
+    call_promise,
+    function(output) {
+      if (identical(lookup$status, "miss") && !is.null(lookup$key)) {
+        cache_structured_store(
+          lookup = lookup,
+          llm = llm,
+          result = output
+        )
+      }
+      decoded <- decision_decode_response(output, decisions)
+      output <- decoded$output
+      ended_at <- Sys.time()
+      usage <- if (identical(lookup$status, "hit")) {
+        list(provider_calls = 0L)
+      } else {
+        chat_usage_metadata(llm, turns_before = turns_before)
+      }
+      metadata <- canonical_run_metadata(
+        request = request,
+        started_at = started_at,
+        ended_at = ended_at,
+        usage = usage,
+        model = tryCatch(llm$get_model(), error = function(e) NA_character_),
+        backend = "async",
+        cache = lookup$status
+      )
+      if (!is.null(decoded$decisions)) {
+        metadata$decisions <- decoded$decisions
+      }
+      metadata$provider_calls <- usage$provider_calls
+      metadata$usage$provider_calls <- usage$provider_calls
+      if (!is.null(reasoning_mode) && !identical(reasoning_mode, "rationale")) {
+        metadata$reasoning_mode <- reasoning_mode
+      }
+      if (identical(reasoning_mode, "native")) {
+        metadata$native_reasoning <- native_reasoning_from_turns(
+          verified_chat_turn_delta(llm, turns_before)
+        )
+      }
+      list(
+        output = output,
+        chat = llm,
+        metadata = metadata
+      )
+    }
+  )
+}
+
+rlm_execute_invocation_phase_async <- function(
+  module,
+  prepared,
+  runner,
+  lease,
+  operations,
+  session,
+  session_state_id,
+  start_time,
+  trace
+) {
+  context_desc <- operations$describe_context(prepared$inputs)
+  task_text <- if (!is.null(prepared$supplied_history)) {
+    history_rlm_task_text(
+      module$signature@instructions,
+      context_desc
+    )
+  } else {
+    NULL
+  }
+  system_prompt <- operations$build_system_prompt(
+    context_desc,
+    has_sub_lm = module$max_llm_calls > 0L,
+    prior_context = prepared$prior_context
+  )
+
+  loop_state <- new.env(parent = emptyenv())
+  loop_state$history <- list()
+  loop_state$final_answer <- NULL
+  loop_state$fallback_metadata <- NULL
+  loop_state$result_chat <- prepared$llm
+
+  run_fallback <- function() {
+    cli::cli_warn(
+      c(
+        "RLM reached max_iterations ({module$max_iterations}) without SUBMIT()",
+        "i" = "Using fallback extraction from trajectory",
+        "i" = "Consider increasing max_iterations or simplifying the query"
+      )
+    )
+    promises::then(
+      operations$extract_fallback_async(
+        prepared$inputs,
+        loop_state$history,
+        prepared$base_llm,
+        trace = trace,
+        .cache = prepared$cache,
+        prior_context = prepared$prior_context,
+        context_desc = if (!is.null(prepared$supplied_history)) {
+          context_desc
+        } else {
+          NULL
+        }
+      ),
+      function(fallback_result) {
+        list(
+          start_time = start_time,
+          history = loop_state$history,
+          final_answer = fallback_result$value,
+          final_source = "fallback",
+          fallback_metadata = fallback_result$metadata,
+          result_chat = fallback_result$chat,
+          call_counter = session$call_counter,
+          task_text = task_text,
+          lease = lease
+        )
+      }
+    )
+  }
+
+  run_iter <- function(iter) {
+    if (module$verbose) {
+      cli::cli_alert_info("RLM Iteration {iter}/{module$max_iterations}")
+    }
+    prompt <- operations$build_iteration_prompt(
+      system_prompt,
+      loop_state$history,
+      iter
+    )
+    promises::then(
+      operations$get_code_response_async(
+        prepared$base_llm,
+        prompt,
+        trace = trace,
+        .cache = prepared$cache
+      ),
+      function(response) {
+        loop_state$result_chat <- response$chat
+        if (module$verbose) {
+          cli::cli_alert(
+            "Code generated: {substr(response$code, 1, 100)}..."
+          )
+        }
+        exec_promise <- if (
+          is.function(operations$execute_with_rlm_tools_async)
+        ) {
+          operations$execute_with_rlm_tools_async(
+            response$code,
+            prepared$inputs,
+            session$call_counter,
+            runner,
+            lease$policy,
+            sub_lm = prepared$sub_lm,
+            context_prepared = session$context_prepared,
+            session_state_id = session_state_id
+          )
+        } else {
+          promises::promise_resolve(operations$execute_with_rlm_tools(
+            response$code,
+            prepared$inputs,
+            session$call_counter,
+            runner,
+            lease$policy,
+            sub_lm = prepared$sub_lm,
+            context_prepared = session$context_prepared,
+            session_state_id = session_state_id
+          ))
+        }
+        promises::then(
+          exec_promise,
+          function(exec_result) {
+            action_history <- list(iteration = iter)
+            if (identical(prepared$reasoning_mode, "rationale")) {
+              action_history$reasoning <- response$reasoning
+            } else if (identical(prepared$reasoning_mode, "plan")) {
+              action_history$plan <- response$plan
+            }
+            action_history$code <- response$code
+            action_history$output <- exec_result$formatted_output
+            action_history$success <- exec_result$success
+            action_history$is_final <- exec_result$is_final
+            action_history$action_metadata <- operations$compact_action_metadata(
+              response$metadata
+            )
+            action_history$execution_metadata <- list(
+              duration_ms = exec_result$raw_result$duration_ms %||% NA_real_,
+              error_type = exec_result$raw_result$error_type %||% NULL
+            )
+            loop_state$history[[iter]] <- action_history
+
+            if (isTRUE(exec_result$success) && isTRUE(exec_result$is_final)) {
+              if (module$verbose) {
+                cli::cli_alert_success("SUBMIT called with answer")
+              }
+              return(list(
+                start_time = start_time,
+                history = loop_state$history,
+                final_answer = exec_result$final_value,
+                final_source = "submit",
+                fallback_metadata = NULL,
+                result_chat = loop_state$result_chat,
+                call_counter = session$call_counter,
+                task_text = task_text,
+                lease = lease
+              ))
+            }
+
+            if (!exec_result$success && module$verbose) {
+              cli::cli_alert_warning(
+                "Iteration {iter}: Code execution failed - {exec_result$error}"
+              )
+            } else if (module$verbose) {
+              cli::cli_alert(
+                "Output: {substr(exec_result$formatted_output, 1, 200)}..."
+              )
+            }
+
+            if (iter < module$max_iterations) {
+              return(run_iter(iter + 1L))
+            }
+            run_fallback()
+          }
+        )
+      }
+    )
+  }
+
+  run_iter(1L)
+}
+
+rlm_run_async <- function(
+  module,
+  inputs,
+  llm = NULL,
+  return_format = c("simple", "structured"),
+  trace_fields = NULL,
+  cache = NULL,
+  history = NULL
+) {
+  return_format <- match.arg(return_format)
+  rlang::check_installed("promises", reason = "for asynchronous execution")
+
+  invocation_context <- capture_async_execution_context(
+    trace_fields,
+    module = module
+  )
+  module_span <- with_dsprrr_context_sync(
+    invocation_context,
+    lifecycle_start_span(
+      component_kind = "module",
+      component_name = class(module)[1L],
+      attributes = list(
+        module_class = class(module)[1L],
+        return_format = return_format,
+        backend = "async"
+      ),
+      payload = list(inputs = inputs),
+      module = module,
+      parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
+      listeners = invocation_context$lifecycle_listeners %||% list()
+    )
+  )
+  invocation_context$lifecycle_call_id <- module_span$call_id
+  if (length(module_span$listeners) > 0L) {
+    invocation_context$lifecycle_listeners <- module_span$listeners
+  }
+
+  forward_promise <- tryCatch(
+    with_dsprrr_context(
+      invocation_context,
+      module$forward_async(
+        inputs,
+        .llm = llm,
+        trace = TRUE,
+        .cache = cache,
+        .history = history,
+        .trace_fields = trace_fields
+      )
+    ),
+    error = function(error) {
+      with_dsprrr_context_sync(
+        invocation_context,
+        lifecycle_error_span(module_span, error = error)
+      )
+      resignal_condition(error)
+    }
+  )
+
+  result_promise <- promises::then(
+    forward_promise,
+    onFulfilled = function(forward_tbl) {
+      output <- forward_tbl$output[[1L]]
+      result_chat <- forward_tbl$chat[[1L]]
+      metadata <- forward_tbl$metadata[[1L]] %||% list()
+      metadata$backend <- "async"
+      if (!is.null(trace_fields)) {
+        metadata$trace_context <- trace_fields$trace_context
+        metadata$program_artifact_id <- trace_fields$program_artifact_id
+      }
+      with_dsprrr_context_sync(
+        invocation_context,
+        lifecycle_end_span(
+          module_span,
+          usage = lifecycle_build_usage(
+            metadata = metadata,
+            chat = result_chat
+          ),
+          payload = list(output = output)
+        )
+      )
+      if (identical(return_format, "simple")) {
+        output
+      } else {
+        structure(
+          list(output = output, chat = result_chat, metadata = metadata),
+          class = "dsprrr_result"
+        )
+      }
+    },
+    onRejected = function(error) {
+      with_dsprrr_context_sync(
+        invocation_context,
+        lifecycle_error_span(module_span, error = error)
+      )
+      resignal_condition(error)
+    }
+  )
+  if (!is.null(trace_fields)) {
+    attr(result_promise, "dsprrr_trace_context") <- trace_fields
+  }
+  result_promise
 }
 
 rlm_format_excerpt <- function(text, max_chars) {

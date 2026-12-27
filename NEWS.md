@@ -1,5 +1,10 @@
 # dsprrr (development version)
 
+* Added a native promise-based async iteration loop and async fallback
+  extraction path for factory-backed `rlm_module()` (`RLMModule$forward_async()`
+  and `run_async()`), supporting `.return_format = "structured"` with full
+  trace, REPL history, usage, and native reasoning parity matching synchronous
+  `run()` (#227).
 * Enhanced `react()` async execution and trajectory optimization: `run_async()`
   now supports explicit `.history` continuation for scalar `ReactModule` calls,
   `react_async_control()` adds `tool_mode = c("sequential", "concurrent")` and

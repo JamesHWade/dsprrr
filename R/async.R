@@ -52,11 +52,15 @@ NULL
 #' observed tool results, and requested-versus-result status in the trace. That
 #' partial history is not a portable continuation or an instruction to replay
 #' tools.
-#' Factory-backed code-running modules keep their simple result behavior;
-#' structured results are rejected because that worker path does not yet
-#' preserve the same trace contract. Modules bound to a caller-owned `runner`
-#' are rejected, because one runner cannot serve concurrent calls. Other
-#' specialized modules, such as pipelines, are rejected; use [run()].
+#' Factory-backed `rlm_module()` runs execute through a native promise-based
+#' async iteration loop and async fallback extraction path supporting both
+#' `.return_format = "simple"` and `.return_format = "structured"` with trace
+#' and metadata parity matching synchronous [run()]. Other factory-backed
+#' code-running modules ([program_of_thought()], [code_act()]) keep their
+#' simple worker result behavior and reject structured results. Modules bound
+#' to a caller-owned `runner` are rejected, because one runner cannot serve
+#' concurrent calls. Other specialized modules, such as pipelines, are
+#' rejected; use [run()].
 #'
 #' Each direct provider call reserves its resolved Chat until the promise
 #' settles. A concurrent call using that same Chat is rejected before provider
@@ -219,6 +223,29 @@ run_async <- function(
       "{.arg .control} is supported only for ReAct modules",
       class = "dsprrr_async_control_unsupported"
     )
+  }
+  if (inherits(module, "RLMModule")) {
+    assert_factory_interpreter_async_supported(module, "run_async")
+    if (identical(.return_format, "simple")) {
+      assert_native_reasoning_metadata_supported(module, "run_async")
+    }
+    inputs <- list(...)
+    validate_signature_inputs(
+      module$signature,
+      inputs,
+      missing = "error",
+      extra = "warn",
+      type = "warn",
+      context = "inputs"
+    )
+    return(rlm_run_async(
+      module = module,
+      inputs = inputs,
+      llm = .llm,
+      return_format = .return_format,
+      trace_fields = invocation_trace_fields,
+      cache = .cache
+    ))
   }
   if (interpreter_workflow_module(module)) {
     assert_factory_interpreter_async_supported(module, "run_async")

@@ -393,6 +393,16 @@ rlm_chat_prompt <- function(chat, prompt) {
   do.call(chat$chat, content)
 }
 
+rlm_chat_prompt_async <- function(chat, prompt) {
+  chat_async <- tryCatch(chat[["chat_async"]], error = function(e) NULL)
+  if (!is.function(chat_async)) {
+    return(promises::promise_resolve(rlm_chat_prompt(chat, prompt)))
+  }
+  content <- if (is.list(prompt)) prompt else list(prompt)
+  res <- do.call(chat_async, content)
+  if (inherits(res, "promise")) res else promises::promise_resolve(res)
+}
+
 
 new_rlm_action_module <- function(reasoning_mode = "rationale") {
   reasoning_mode <- validate_rlm_reasoning_mode(reasoning_mode)
@@ -1191,6 +1201,160 @@ RLMModule <- R6::R6Class(
     },
 
     #' @description
+    #' Execute the RLM workflow asynchronously using native promises
+    #'
+    #' @param batch Named list or data frame of inputs
+    #' @param .llm Optional ellmer chat object
+    #' @param trace Logical whether to record trace information
+    #' @param .cache Logical or `NULL`. Per-call structured-response cache control
+    #' @param .history Optional portable RLM conversation history
+    #' @param ... Additional arguments
+    #' @return A promise resolving to a tibble with output, chat, metadata columns
+    forward_async = function(
+      batch,
+      .llm = NULL,
+      trace = TRUE,
+      .cache = NULL,
+      .history = NULL,
+      ...
+    ) {
+      rlang::check_installed("promises", reason = "for asynchronous execution")
+      dots <- list(...)
+      trace_fields <- dots$.trace_fields %||% NULL
+      prepared <- rlm_prepare_invocation_phase(
+        module = self,
+        batch = batch,
+        .llm = .llm,
+        .cache = .cache,
+        .history = .history
+      )
+      if (
+        inherits(self$generate_action, "PredictModule") ||
+          inherits(self$extract, "PredictModule")
+      ) {
+        assert_async_chat_method_supported(prepared$base_llm)
+      }
+      lease <- acquire_code_runner(
+        self$runner,
+        self$interpreter_factory,
+        "RLM"
+      )
+      lease_closed <- new.env(parent = emptyenv())
+      lease_closed$done <- FALSE
+      session_state_id <- paste0(".dsprrr_rlm_state_", rlm_control_nonce())
+
+      teardown <- function(strict = TRUE) {
+        if (isTRUE(lease_closed$done)) {
+          return(invisible(NULL))
+        }
+        lease_closed$done <- TRUE
+        if (!isTRUE(lease$owned)) {
+          private$cleanup_invocation_state(lease$runner, session_state_id)
+        }
+        close_error <- close_code_runner_lease(lease)
+        if (isTRUE(strict) && inherits(close_error, "condition")) {
+          cli::cli_abort(
+            "RLM could not shut down its invocation-owned interpreter",
+            parent = close_error,
+            class = "dsprrr_interpreter_close_error"
+          )
+        }
+        close_error
+      }
+
+      handed_to_promise <- FALSE
+      on.exit(
+        if (!handed_to_promise) {
+          tryCatch(teardown(strict = FALSE), error = function(e) NULL)
+        },
+        add = TRUE
+      )
+
+      start_time <- Sys.time()
+      session <- rlm_prepare_runner(lease$runner, lease, prepared$inputs)
+      operations <- list(
+        describe_context = private$describe_context,
+        build_system_prompt = private$build_system_prompt,
+        build_iteration_prompt = private$build_iteration_prompt,
+        get_code_response_async = private$get_code_response_async,
+        execute_with_rlm_tools = private$execute_with_rlm_tools,
+        execute_with_rlm_tools_async = private$execute_with_rlm_tools_async,
+        compact_action_metadata = private$compact_action_metadata,
+        extract_fallback_async = private$extract_fallback_async,
+        build_output = private$build_output,
+        summarize_action_usage = private$summarize_action_usage,
+        metadata_provider_calls = private$metadata_provider_calls,
+        summarize_provider_calls = private$summarize_provider_calls,
+        sum_provider_call_counts = private$sum_provider_call_counts,
+        summarize_trace_inputs = private$summarize_trace_inputs,
+        append_bounded_trace = private$append_bounded_trace,
+        rlm_model_name = private$rlm_model_name,
+        aggregate_native_reasoning = private$aggregate_native_reasoning
+      )
+
+      exec_promise <- rlm_execute_invocation_phase_async(
+        module = self,
+        prepared = prepared,
+        runner = lease$runner,
+        lease = lease,
+        operations = operations,
+        session = session,
+        session_state_id = session_state_id,
+        start_time = start_time,
+        trace = trace
+      )
+
+      result_promise <- promises::then(
+        exec_promise,
+        onFulfilled = function(execution) {
+          finalized_ok <- FALSE
+          on.exit(
+            if (!finalized_ok) {
+              tryCatch(teardown(strict = FALSE), error = function(e) NULL)
+            },
+            add = TRUE
+          )
+          res <- tryCatch(
+            rlm_finalize_invocation_phase(
+              module = self,
+              prepared = prepared,
+              execution = execution,
+              operations = operations,
+              trace = trace,
+              backend = "async",
+              trace_fields = trace_fields
+            ),
+            error = function(error) {
+              close_error <- tryCatch(
+                teardown(strict = FALSE),
+                error = identity
+              )
+              if (inherits(close_error, "condition")) {
+                attr(error, "dsprrr_interpreter_close_error") <- close_error
+              }
+              resignal_condition(error)
+            }
+          )
+          teardown(strict = TRUE)
+          finalized_ok <- TRUE
+          res
+        },
+        onRejected = function(error) {
+          close_error <- tryCatch(
+            teardown(strict = FALSE),
+            error = identity
+          )
+          if (inherits(close_error, "condition")) {
+            attr(error, "dsprrr_interpreter_close_error") <- close_error
+          }
+          resignal_condition(error)
+        }
+      )
+      handed_to_promise <- TRUE
+      result_promise
+    },
+
+    #' @description
     #' Get REPL history for inspection
     #' @return List of REPL execution records
     get_repl_history = function() {
@@ -1697,35 +1861,14 @@ Code:
       )
     },
 
-    #' Get code response from LLM
-    get_code_response = function(
-      llm,
-      prompt,
-      trace = TRUE,
-      .cache = NULL
+    #' Validate and normalize a generate_action response
+    validate_action_response = function(
+      result,
+      raw_metadata,
+      chat,
+      action_llm
     ) {
-      action_llm <- clone_rlm_chat(llm)
-      action_result <- tryCatch(
-        self$generate_action$forward(
-          list(state = prompt),
-          .llm = action_llm,
-          trace = FALSE,
-          .cache = .cache
-        ),
-        error = function(e) {
-          cli::cli_abort(
-            c(
-              "Failed to get code from LLM",
-              "x" = "Error: {e$message}"
-            ),
-            class = "dsprrr_rlm_action_error",
-            parent = e
-          )
-        }
-      )
-      result <- action_result$output[[1L]]
       reasoning_mode <- module_reasoning_mode(self)
-
       valid_code <- is.character(result$code) &&
         length(result$code) == 1L &&
         !is.na(result$code) &&
@@ -1756,7 +1899,7 @@ Code:
       }
       metadata <- private$normalize_predictor_metadata(
         self$generate_action,
-        action_result$metadata[[1L]] %||% list()
+        raw_metadata %||% list()
       )
       if (identical(reasoning_mode, "native")) {
         native_reasoning <- metadata$native_reasoning
@@ -1788,8 +1931,94 @@ Code:
       }
       response$code <- strip_rlm_code_fences(result$code)
       response$metadata <- metadata
-      response$chat <- action_result$chat[[1L]] %||% action_llm
+      response$chat <- chat %||% action_llm
       response
+    },
+
+    #' Get code response from LLM
+    get_code_response = function(
+      llm,
+      prompt,
+      trace = TRUE,
+      .cache = NULL
+    ) {
+      action_llm <- clone_rlm_chat(llm)
+      action_result <- tryCatch(
+        self$generate_action$forward(
+          list(state = prompt),
+          .llm = action_llm,
+          trace = FALSE,
+          .cache = .cache
+        ),
+        error = function(e) {
+          cli::cli_abort(
+            c(
+              "Failed to get code from LLM",
+              "x" = "Error: {e$message}"
+            ),
+            class = "dsprrr_rlm_action_error",
+            parent = e
+          )
+        }
+      )
+      private$validate_action_response(
+        result = action_result$output[[1L]],
+        raw_metadata = action_result$metadata[[1L]],
+        chat = action_result$chat[[1L]],
+        action_llm = action_llm
+      )
+    },
+
+    #' Get code response asynchronously via native chat_structured_async
+    get_code_response_async = function(
+      llm,
+      prompt,
+      trace = TRUE,
+      .cache = NULL
+    ) {
+      action_llm <- clone_rlm_chat(llm)
+      pred_promise <- tryCatch(
+        rlm_predictor_forward_async(
+          predictor = self$generate_action,
+          inputs = list(state = prompt),
+          llm = action_llm,
+          .cache = .cache
+        ),
+        error = function(e) {
+          promises::promise_reject(rlang::error_cnd(
+            class = "dsprrr_rlm_action_error",
+            message = paste0(
+              "Failed to get code from LLM: ",
+              conditionMessage(e)
+            ),
+            parent = e
+          ))
+        }
+      )
+      promises::then(
+        pred_promise,
+        onFulfilled = function(action_res) {
+          private$validate_action_response(
+            result = action_res$output,
+            raw_metadata = action_res$metadata,
+            chat = action_res$chat,
+            action_llm = action_llm
+          )
+        },
+        onRejected = function(e) {
+          if (inherits(e, "dsprrr_rlm_action_error")) {
+            resignal_condition(e)
+          }
+          cli::cli_abort(
+            c(
+              "Failed to get code from LLM",
+              "x" = "Error: {conditionMessage(e)}"
+            ),
+            class = "dsprrr_rlm_action_error",
+            parent = e
+          )
+        }
+      )
     },
 
     #' Execute code with RLM tools injected
@@ -2086,6 +2315,365 @@ Code:
       )
     },
 
+    #' Execute code with RLM tools asynchronously without blocking the event loop
+    execute_with_rlm_tools_async = function(
+      code,
+      inputs,
+      call_counter,
+      runner,
+      runner_policy,
+      sub_lm,
+      context_prepared = FALSE,
+      session_state_id
+    ) {
+      code <- strip_rlm_code_fences(code)
+      control_nonce <- rlm_control_nonce()
+
+      rlm_prelude <- create_rlm_prelude(
+        max_llm_calls = self$max_llm_calls,
+        has_sub_lm = self$max_llm_calls > 0L,
+        custom_tools = self$tools,
+        output_fields = private$get_output_field_names(),
+        required_output_fields = private$get_required_output_field_names(),
+        control_nonce = control_nonce,
+        control_frame_limit = runner_policy$rlm_control_frame_limit %||% Inf
+      )
+
+      state_name <- encodeString(session_state_id, quote = "\"")
+      user_code <- encodeString(code, quote = "\"")
+      if (is.finite(runner_policy$rlm_control_frame_limit %||% Inf)) {
+        rlm_prelude <- gsub(
+          "(?m)^[ \t]*(?:#[^\n]*)?",
+          "",
+          rlm_prelude,
+          perl = TRUE
+        )
+      }
+      prelude_code <- encodeString(rlm_prelude, quote = "\"")
+
+      combined_code <- paste0(
+        "base::local({\n",
+        "  # Replay-isolated RLM user-code bindings\n",
+        "  .rlm_root <- base::parent.env(base::environment())\n",
+        "  .rlm_state_name <- ",
+        state_name,
+        "\n",
+        "  if (!base::exists(.rlm_state_name, envir = .rlm_root, inherits = FALSE)) {\n",
+        "    base::assign(.rlm_state_name, base::new.env(parent = .rlm_root), envir = .rlm_root)\n",
+        "  }\n",
+        "  .rlm_state <- base::get(.rlm_state_name, envir = .rlm_root, inherits = FALSE)\n",
+        "  .rlm_tx <- base::new.env(parent = .rlm_state)\n",
+        "  .rlm_tx$.context <- .context\n",
+        "  base::eval(base::parse(text = ",
+        prelude_code,
+        "), envir = .rlm_tx)\n",
+        "  .rlm_injected_names <- base::ls(.rlm_tx, all.names = TRUE)\n",
+        "  .rlm_step <- base::withRestarts(\n",
+        "    {\n",
+        "      .rlm_value <- base::eval(base::parse(text = ",
+        user_code,
+        "), envir = .rlm_tx)\n",
+        "      base::list(control = FALSE, value = .rlm_value)\n",
+        "    },\n",
+        "    .dsprrr_rlm_control = function(frame) {\n",
+        "      base::list(control = TRUE, value = frame)\n",
+        "    }\n",
+        "  )\n",
+        "  if (base::isTRUE(.rlm_step$control)) {\n",
+        "    .rlm_step$value\n",
+        "  } else {\n",
+        "    .rlm_names <- base::setdiff(\n",
+        "      base::ls(.rlm_tx, all.names = TRUE),\n",
+        "      base::c('.context', .rlm_injected_names)\n",
+        "    )\n",
+        "    for (.rlm_name in .rlm_names) {\n",
+        "      base::assign(.rlm_name, base::get(.rlm_name, envir = .rlm_tx, inherits = FALSE), envir = .rlm_state)\n",
+        "    }\n",
+        "    .rlm_step$value\n",
+        "  }\n",
+        "})\n"
+      )
+
+      replay_state <- new.env(parent = emptyenv())
+      replay_state$control_replay <- list()
+      control_max_bytes <- runner_policy$rlm_control_frame_limit %||% NULL
+
+      finalize_step <- function(result, control_value) {
+        if (!isTRUE(result$success) && !is_rlm_final(control_value)) {
+          control_value <- NULL
+        }
+        is_final <- is_rlm_final(control_value)
+        final_value <- if (is_final) {
+          extract_rlm_final(control_value)
+        } else {
+          NULL
+        }
+        if (is_final) {
+          validated <- tryCatch(
+            list(
+              value = private$normalize_final_answer(
+                final_value,
+                source = "submit"
+              ),
+              error = NULL
+            ),
+            error = function(error) list(value = NULL, error = error)
+          )
+          if (inherits(validated$error, "condition")) {
+            message <- conditionMessage(validated$error)
+            return(list(
+              success = FALSE,
+              is_final = FALSE,
+              final_value = NULL,
+              formatted_output = paste0("Error: ", message),
+              error = message,
+              raw_result = result
+            ))
+          }
+          final_value <- validated$value
+        }
+
+        formatted_output <- if (is_final) {
+          "[SUBMIT accepted]"
+        } else if (result$success) {
+          rlm_format_execution_output(result, self$max_output_chars)
+        } else {
+          paste("Error:", result$error %||% "Unknown error")
+        }
+        formatted_output <- rlm_format_excerpt(
+          formatted_output,
+          self$max_output_chars
+        )
+
+        list(
+          success = is_final || isTRUE(result$success),
+          is_final = is_final,
+          final_value = final_value,
+          formatted_output = formatted_output,
+          error = if (is_final) NULL else result$error,
+          raw_result = result
+        )
+      }
+
+      run_replay_step <- function() {
+        execution_context <- if (isTRUE(context_prepared)) list() else inputs
+        execution_context[[rlm_control_replay_field()]] <-
+          replay_state$control_replay
+        promises::then(
+          execute_code_runner_async(
+            runner,
+            combined_code,
+            context = execution_context,
+            .control_nonce = control_nonce,
+            .control_max_bytes = control_max_bytes
+          ),
+          function(result) {
+            control_value <- NULL
+            control_size_error <- NULL
+            for (candidate in list(
+              result$result,
+              result$stdout,
+              result$stderr,
+              result$error
+            )) {
+              if (!isTRUE(result$success) && !is.character(candidate)) {
+                next
+              }
+              decoded <- tryCatch(
+                decode_rlm_control(
+                  candidate,
+                  control_nonce,
+                  max_bytes = control_max_bytes
+                ),
+                dsprrr_rlm_control_frame_size_error = identity
+              )
+              if (inherits(decoded, "dsprrr_rlm_control_frame_size_error")) {
+                control_size_error <- decoded
+                break
+              }
+              if (!is.null(decoded)) {
+                control_value <- decoded
+                break
+              }
+            }
+            if (!is.null(control_size_error)) {
+              message <- conditionMessage(control_size_error)
+              return(list(
+                success = FALSE,
+                is_final = FALSE,
+                final_value = NULL,
+                formatted_output = paste0("Error: ", message),
+                error = message,
+                raw_result = result
+              ))
+            }
+            if (
+              !is_rlm_host_tool_request(control_value) &&
+                !is_rlm_query_request(control_value)
+            ) {
+              if (is_rlm_final(control_value)) {
+                control_index <- attr(
+                  control_value,
+                  "rlm_control_index",
+                  exact = TRUE
+                )
+                if (
+                  !identical(
+                    control_index,
+                    length(replay_state$control_replay) + 1L
+                  )
+                ) {
+                  cli::cli_abort(
+                    "RLM final control diverged from the recorded replay sequence",
+                    class = "dsprrr_rlm_control_error"
+                  )
+                }
+              }
+              return(finalize_step(result, control_value))
+            }
+
+            if (
+              !identical(
+                control_value$index,
+                length(replay_state$control_replay) + 1L
+              )
+            ) {
+              cli::cli_abort(
+                "RLM controls were returned out of replay order",
+                class = "dsprrr_rlm_control_error"
+              )
+            }
+
+            if (is_rlm_query_request(control_value)) {
+              request <- control_value
+              return(promises::then(
+                rlm_process_query_async(
+                  request = request,
+                  call_counter = call_counter,
+                  sub_lm = sub_lm,
+                  max_llm_calls = self$max_llm_calls,
+                  max_output_chars = self$max_output_chars
+                ),
+                function(query_outcome) {
+                  replay_state$control_replay[[
+                    length(replay_state$control_replay) + 1L
+                  ]] <- list(
+                    kind = "query",
+                    request = unclass(request),
+                    success = query_outcome$success,
+                    value = query_outcome$value,
+                    error = query_outcome$error
+                  )
+                  run_replay_step()
+                }
+              ))
+            }
+
+            tool_calls <- sum(vapply(
+              replay_state$control_replay,
+              function(record) identical(record$kind, "host_tool"),
+              logical(1)
+            ))
+            if (tool_calls >= 1000L) {
+              cli::cli_abort(
+                "RLM exceeded the per-iteration host-tool bridge limit",
+                class = "dsprrr_rlm_host_tool_limit_error"
+              )
+            }
+            request <- control_value
+            if (!request$name %in% names(self$tools)) {
+              cli::cli_abort(
+                "RLM requested unknown host tool {.val {request$name}}",
+                class = "dsprrr_rlm_host_tool_protocol_error"
+              )
+            }
+
+            tool_span <- lifecycle_start_span(
+              component_kind = "tool",
+              component_name = request$name,
+              attributes = list(
+                tool_name = request$name,
+                rlm_host_tool = TRUE
+              ),
+              payload = list(arguments = request$arguments)
+            )
+            tool_ctx_token <- dsprrr_context_push(list(
+              lifecycle_call_id = tool_span$call_id
+            ))
+            tool_val <- tryCatch(
+              {
+                on.exit(dsprrr_context_pop(tool_ctx_token), add = TRUE)
+                list(
+                  ok = TRUE,
+                  value = do.call(self$tools[[request$name]], request$arguments)
+                )
+              },
+              interrupt = function(condition) {
+                lifecycle_end_span(tool_span, status = "interrupted")
+                resignal_condition(condition)
+              },
+              error = function(condition) {
+                list(ok = FALSE, condition = condition)
+              }
+            )
+
+            record_and_continue <- function(tool_outcome) {
+              replay_state$control_replay[[
+                length(replay_state$control_replay) + 1L
+              ]] <- c(
+                list(kind = "host_tool", request = unclass(request)),
+                tool_outcome
+              )
+              run_replay_step()
+            }
+
+            if (isTRUE(tool_val$ok) && inherits(tool_val$value, "promise")) {
+              return(promises::then(
+                tool_val$value,
+                onFulfilled = function(val) {
+                  lifecycle_end_span(
+                    tool_span,
+                    payload = list(result = val)
+                  )
+                  record_and_continue(list(
+                    success = TRUE,
+                    value = val,
+                    error = NULL
+                  ))
+                },
+                onRejected = function(condition) {
+                  lifecycle_error_span(tool_span, error = condition)
+                  record_and_continue(list(
+                    success = FALSE,
+                    value = NULL,
+                    error = conditionMessage(condition)
+                  ))
+                }
+              ))
+            }
+
+            tool_outcome <- if (isTRUE(tool_val$ok)) {
+              lifecycle_end_span(
+                tool_span,
+                payload = list(result = tool_val$value)
+              )
+              list(success = TRUE, value = tool_val$value, error = NULL)
+            } else {
+              lifecycle_error_span(tool_span, error = tool_val$condition)
+              list(
+                success = FALSE,
+                value = NULL,
+                error = conditionMessage(tool_val$condition)
+              )
+            }
+            record_and_continue(tool_outcome)
+          }
+        )
+      }
+
+      run_replay_step()
+    },
+
     #' Process an rlm_query request (single or batch)
     #'
     #' @return List with success, formatted_output, error fields
@@ -2144,17 +2732,13 @@ Code:
       rlm_batch_max_active(n_queries)
     },
 
-    #' Extract answer via fallback when max_iterations reached
-    extract_fallback = function(
+    #' Build prompt for fallback extraction
+    build_fallback_prompt = function(
       inputs,
       history,
-      llm,
-      trace = TRUE,
-      .cache = NULL,
       prior_context = "",
       context_desc = NULL
     ) {
-      # Build trajectory summary
       trajectory <- vapply(
         history,
         function(h) {
@@ -2185,7 +2769,7 @@ Output: {rlm_format_excerpt(h$output, max_chars = self$max_output_chars)}"
         ""
       }
 
-      prompt <- glue::glue(
+      glue::glue(
         "
 The RLM agent ran out of iterations before calling SUBMIT().
 Based on the exploration trajectory below, extract the best possible answer.
@@ -2209,6 +2793,24 @@ Based on the above exploration, provide the final answer to the original query.
 Be concise and direct. If the exploration was incomplete, provide the best
 answer possible with what was discovered.
 "
+      )
+    },
+
+    #' Extract answer via fallback when max_iterations reached
+    extract_fallback = function(
+      inputs,
+      history,
+      llm,
+      trace = TRUE,
+      .cache = NULL,
+      prior_context = "",
+      context_desc = NULL
+    ) {
+      prompt <- private$build_fallback_prompt(
+        inputs = inputs,
+        history = history,
+        prior_context = prior_context,
+        context_desc = context_desc
       )
 
       fallback_result <- tryCatch(
@@ -2241,6 +2843,74 @@ answer possible with what was discovered.
         value = value,
         metadata = metadata,
         chat = fallback_result$chat[[1L]] %||% llm
+      )
+    },
+
+    #' Extract answer asynchronously via fallback when max_iterations reached
+    extract_fallback_async = function(
+      inputs,
+      history,
+      llm,
+      trace = TRUE,
+      .cache = NULL,
+      prior_context = "",
+      context_desc = NULL
+    ) {
+      prompt <- private$build_fallback_prompt(
+        inputs = inputs,
+        history = history,
+        prior_context = prior_context,
+        context_desc = context_desc
+      )
+      extract_llm <- clone_rlm_chat(llm)
+      pred_promise <- tryCatch(
+        rlm_predictor_forward_async(
+          predictor = self$extract,
+          inputs = list(state = prompt),
+          llm = extract_llm,
+          .cache = .cache
+        ),
+        error = function(e) {
+          promises::promise_reject(rlang::error_cnd(
+            class = "dsprrr_rlm_fallback_error",
+            message = paste0(
+              "RLM fallback extraction failed: ",
+              conditionMessage(e)
+            ),
+            parent = e
+          ))
+        }
+      )
+      promises::then(
+        pred_promise,
+        onFulfilled = function(fallback_res) {
+          value <- private$normalize_final_answer(
+            fallback_res$output,
+            source = "fallback"
+          )
+          metadata <- private$normalize_predictor_metadata(
+            self$extract,
+            fallback_res$metadata %||% list()
+          )
+          list(
+            value = value,
+            metadata = metadata,
+            chat = fallback_res$chat %||% llm
+          )
+        },
+        onRejected = function(e) {
+          if (inherits(e, "dsprrr_rlm_fallback_error")) {
+            resignal_condition(e)
+          }
+          cli::cli_abort(
+            c(
+              "RLM fallback extraction failed",
+              "x" = "{conditionMessage(e)}"
+            ),
+            class = "dsprrr_rlm_fallback_error",
+            parent = e
+          )
+        }
       )
     },
 

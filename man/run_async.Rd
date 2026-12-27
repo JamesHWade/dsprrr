@@ -72,11 +72,15 @@ ReAct failures and cancellations preserve the partial native Chat history,
 observed tool results, and requested-versus-result status in the trace. That
 partial history is not a portable continuation or an instruction to replay
 tools.
-Factory-backed code-running modules keep their simple result behavior;
-structured results are rejected because that worker path does not yet
-preserve the same trace contract. Modules bound to a caller-owned \code{runner}
-are rejected, because one runner cannot serve concurrent calls. Other
-specialized modules, such as pipelines, are rejected; use \code{\link[=run]{run()}}.
+Factory-backed \code{rlm_module()} runs execute through a native promise-based
+async iteration loop and async fallback extraction path supporting both
+\code{.return_format = "simple"} and \code{.return_format = "structured"} with trace
+and metadata parity matching synchronous \code{\link[=run]{run()}}. Other factory-backed
+code-running modules (\code{\link[=program_of_thought]{program_of_thought()}}, \code{\link[=code_act]{code_act()}}) keep their
+simple worker result behavior and reject structured results. Modules bound
+to a caller-owned \code{runner} are rejected, because one runner cannot serve
+concurrent calls. Other specialized modules, such as pipelines, are
+rejected; use \code{\link[=run]{run()}}.
 
 Each direct provider call reserves its resolved Chat until the promise
 settles. A concurrent call using that same Chat is rejected before provider
