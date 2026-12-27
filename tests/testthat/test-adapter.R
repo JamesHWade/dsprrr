@@ -536,22 +536,13 @@ test_that("run_async() supports ChatAdapter with JSONAdapter fallback", {
     promises::promise_resolve(list(answer = "async-fallback"))
   }
 
-  out <- NULL
-  promises::then(
-    run_async(
-      mod,
-      q = "hello",
-      .llm = chat,
-      .return_format = "structured",
-      .cache = FALSE
-    ),
-    function(val) {
-      out <<- val
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+  out <- promise_value(run_async(
+    mod,
+    q = "hello",
+    .llm = chat,
+    .return_format = "structured",
+    .cache = FALSE
+  ))
 
   expect_identical(out$output, list(answer = "async-fallback"))
 })
@@ -607,16 +598,12 @@ test_that("adapters format with effective with_decisions() output schema (sync a
   expect_false(isTRUE(res_json$urgent))
   expect_match(seen_prompts[[2L]], '"probability"')
 
-  async_out <- NULL
-  promises::then(
-    run_async(mod_chat, text = "Urgent!", .llm = chat, .cache = FALSE),
-    function(val) {
-      async_out <<- val
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+  async_out <- promise_value(run_async(
+    mod_chat,
+    text = "Urgent!",
+    .llm = chat,
+    .cache = FALSE
+  ))
   expect_true(isTRUE(async_out$urgent))
   expect_match(seen_prompts[[3L]], '"probability"')
 })
@@ -706,39 +693,21 @@ test_that("run_async() with native JSONAdapter honors response caching", {
     promises::promise_resolve(list(answer = "cached-42"))
   }
 
-  res1 <- NULL
-  promises::then(
-    run_async(
-      mod,
-      q = "cache-me",
-      .llm = chat,
-      .return_format = "structured",
-      .cache = TRUE
-    ),
-    function(val) {
-      res1 <<- val
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+  res1 <- promise_value(run_async(
+    mod,
+    q = "cache-me",
+    .llm = chat,
+    .return_format = "structured",
+    .cache = TRUE
+  ))
 
-  res2 <- NULL
-  promises::then(
-    run_async(
-      mod,
-      q = "cache-me",
-      .llm = chat,
-      .return_format = "structured",
-      .cache = TRUE
-    ),
-    function(val) {
-      res2 <<- val
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+  res2 <- promise_value(run_async(
+    mod,
+    q = "cache-me",
+    .llm = chat,
+    .return_format = "structured",
+    .cache = TRUE
+  ))
 
   expect_identical(provider_calls, 1L)
   expect_identical(res1$output, list(answer = "cached-42"))
@@ -922,16 +891,12 @@ test_that("run_async() honors use_native_function_calling = FALSE on ReactModule
     promises::promise_resolve(reply)
   }
 
-  res <- NULL
-  promises::then(
-    run_async(mod, q = "2+3", .llm = chat, .return_format = "structured"),
-    function(val) {
-      res <<- val
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+  res <- promise_value(run_async(
+    mod,
+    q = "2+3",
+    .llm = chat,
+    .return_format = "structured"
+  ))
 
   expect_s3_class(res, "dsprrr_result")
   expect_identical(res$output, list(answer = "5"))
@@ -1001,16 +966,12 @@ test_that("text-based ReAct attaches multimodal content on initial step and emit
   ctrl <- react_async_control(on_progress = function(ev) {
     events <<- c(events, ev$type)
   })
-  out <- NULL
-  promises::then(
-    run_async(mod, image = img, .llm = async_chat, .control = ctrl),
-    function(val) {
-      out <<- val
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+  out <- promise_value(run_async(
+    mod,
+    image = img,
+    .llm = async_chat,
+    .control = ctrl
+  ))
 
   expect_identical(out, list(answer = "chart-async"))
   expect_true(any(vapply(
@@ -1144,22 +1105,13 @@ test_that("text-based ReAct rejects submit finalization and preserves async trac
       promises::promise_resolve("[[ ## answer ## ]]\nok\n[[ ## completed ## ]]")
     }
   }
-  res <- NULL
-  promises::then(
-    run_async(
-      mod,
-      q = "trace me",
-      .llm = trace_chat,
-      .return_format = "structured",
-      .trace_context = list(request_id = "req-text-42", experiment = "exp-1")
-    ),
-    function(val) {
-      res <<- val
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+  res <- promise_value(run_async(
+    mod,
+    q = "trace me",
+    .llm = trace_chat,
+    .return_format = "structured",
+    .trace_context = list(request_id = "req-text-42", experiment = "exp-1")
+  ))
 
   expect_s3_class(res, "dsprrr_result")
   expect_identical(res$metadata$trace_context$request_id, "req-text-42")
@@ -1298,35 +1250,14 @@ test_that("async ChatAdapter fallback stores native JSONAdapter misses in cache 
     ch
   }
 
-  settle <- function(p) {
-    out <- NULL
-    err <- NULL
-    promises::then(
-      p,
-      onFulfilled = function(v) {
-        out <<- v
-      },
-      onRejected = function(e) {
-        err <<- e
-      }
-    )
-    while (!later::loop_empty()) {
-      later::run_now()
-    }
-    if (!is.null(err)) {
-      stop(err)
-    }
-    out
-  }
-
-  res1 <- settle(run_async(
+  res1 <- promise_value(run_async(
     mod,
     q = "same-async",
     .llm = make_async_fb_chat(),
     .cache = TRUE,
     .return_format = "structured"
   ))
-  res2 <- settle(run_async(
+  res2 <- promise_value(run_async(
     mod,
     q = "same-async",
     .llm = make_async_fb_chat(),
@@ -1405,16 +1336,11 @@ test_that("native-tool ReAct routes structured finalization through active adapt
       )
     }
   }
-  async_out <- NULL
-  promises::then(
-    run_async(mod_native, q = "hello async", .llm = async_chat),
-    function(v) {
-      async_out <<- v
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+  async_out <- promise_value(run_async(
+    mod_native,
+    q = "hello async",
+    .llm = async_chat
+  ))
   expect_identical(async_out, list(answer = "async-adapted"))
   expect_identical(async_calls, 2L)
 
@@ -1449,13 +1375,7 @@ test_that("native-tool ReAct routes structured finalization through active adapt
 
   with_prompt_history({
     p_scoped <- launch_in_scope()
-    scoped_out <- NULL
-    promises::then(p_scoped, function(v) {
-      scoped_out <<- v
-    })
-    while (!later::loop_empty()) {
-      later::run_now(0.05)
-    }
+    scoped_out <- promise_value(p_scoped)
     expect_identical(scoped_out, list(answer = "scoped"))
     expect_identical(
       dsprrr:::with_dsprrr_context_sync(
@@ -1493,23 +1413,14 @@ test_that("run_async validates Chat methods according to active adapter", {
     signature("q -> answer: string"),
     config = list(adapter = ChatAdapter(fallback = FALSE))
   )
-  out_chat <- NULL
-  promises::then(
-    run_async(
-      mod_chat,
-      q = "hi",
-      .llm = make_chat_async_only(
-        "[[ ## answer ## ]]\nchat-ok\n[[ ## completed ## ]]"
-      ),
-      .cache = FALSE
+  out_chat <- promise_value(run_async(
+    mod_chat,
+    q = "hi",
+    .llm = make_chat_async_only(
+      "[[ ## answer ## ]]\nchat-ok\n[[ ## completed ## ]]"
     ),
-    function(v) {
-      out_chat <<- v
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+    .cache = FALSE
+  ))
   expect_identical(out_chat, list(answer = "chat-ok"))
 
   # JSONAdapter(use_native_structured_output = FALSE) only requires chat_async()
@@ -1519,21 +1430,12 @@ test_that("run_async validates Chat methods according to active adapter", {
       adapter = JSONAdapter(use_native_structured_output = FALSE)
     )
   )
-  out_json <- NULL
-  promises::then(
-    run_async(
-      mod_json_text,
-      q = "hi",
-      .llm = make_chat_async_only('{"answer": "json-ok"}'),
-      .cache = FALSE
-    ),
-    function(v) {
-      out_json <<- v
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+  out_json <- promise_value(run_async(
+    mod_json_text,
+    q = "hi",
+    .llm = make_chat_async_only('{"answer": "json-ok"}'),
+    .cache = FALSE
+  ))
   expect_identical(out_json, list(answer = "json-ok"))
 
   # JSONAdapter(use_native_structured_output = TRUE, fallback = TRUE) falls back to chat_async()
@@ -1546,21 +1448,12 @@ test_that("run_async validates Chat methods according to active adapter", {
       )
     )
   )
-  out_json_fb <- NULL
-  promises::then(
-    run_async(
-      mod_json_fb,
-      q = "hi",
-      .llm = make_chat_async_only('{"answer": "fallback-ok"}'),
-      .cache = FALSE
-    ),
-    function(v) {
-      out_json_fb <<- v
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+  out_json_fb <- promise_value(run_async(
+    mod_json_fb,
+    q = "hi",
+    .llm = make_chat_async_only('{"answer": "fallback-ok"}'),
+    .cache = FALSE
+  ))
   expect_identical(out_json_fb, list(answer = "fallback-ok"))
 
   # JSONAdapter(use_native_structured_output = TRUE, fallback = FALSE) still requires chat_structured_async()
@@ -1844,16 +1737,7 @@ test_that("text-tool ReAct temporarily clears and restores native Chat tools", {
     }
   }
 
-  async_out <- NULL
-  promises::then(
-    run_async(mod, q = "async", .llm = async_chat),
-    function(v) {
-      async_out <<- v
-    }
-  )
-  while (!later::loop_empty()) {
-    later::run_now()
-  }
+  async_out <- promise_value(run_async(mod, q = "async", .llm = async_chat))
   expect_identical(async_out, list(answer = "found:async"))
   expect_identical(observed_async_tool_counts, c(0L, 0L, 0L))
   expect_identical(names(async_registry), "lookup")
@@ -1910,21 +1794,12 @@ test_that("async text-tool ReAct records partial failure traces with trajectory 
       tools = list(lookup),
       config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
     )
-    caught <- NULL
-    promises::catch(
-      run_async(
-        mod,
-        q = "x",
-        .llm = chat,
-        .trace_context = list(run_id = "fail-1")
-      ),
-      function(e) {
-        caught <<- e
-      }
-    )
-    while (!later::loop_empty()) {
-      later::run_now()
-    }
+    caught <- settle_promise(run_async(
+      mod,
+      q = "x",
+      .llm = chat,
+      .trace_context = list(run_id = "fail-1")
+    ))$error
     expect_s3_class(caught, "error")
     expect_length(mod$state$traces, 1L)
     tr <- mod$state$traces[[1L]]
@@ -1972,16 +1847,11 @@ test_that("async text-tool ReAct records partial failure traces with trajectory 
       max_iterations = 1L,
       config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
     )
-    caught_lim <- NULL
-    promises::catch(
-      run_async(mod_lim, q = "y", .llm = chat_lim),
-      function(e) {
-        caught_lim <<- e
-      }
-    )
-    while (!later::loop_empty()) {
-      later::run_now()
-    }
+    caught_lim <- settle_promise(run_async(
+      mod_lim,
+      q = "y",
+      .llm = chat_lim
+    ))$error
     expect_s3_class(caught_lim, "dsprrr_react_iteration_limit")
     expect_length(mod_lim$state$traces, 1L)
     expect_identical(
@@ -2019,16 +1889,12 @@ test_that("async text-tool ReAct records partial failure traces with trajectory 
         ctrl$cancel("stop after tool")
       }
     })
-    caught_cancel <- NULL
-    promises::catch(
-      run_async(mod_cancel, q = "z", .llm = chat_cancel, .control = ctrl),
-      function(e) {
-        caught_cancel <<- e
-      }
-    )
-    while (!later::loop_empty()) {
-      later::run_now()
-    }
+    caught_cancel <- settle_promise(run_async(
+      mod_cancel,
+      q = "z",
+      .llm = chat_cancel,
+      .control = ctrl
+    ))$error
     expect_s3_class(caught_cancel, "dsprrr_react_async_cancelled")
     expect_length(mod_cancel$state$traces, 1L)
     tr_cancel <- mod_cancel$state$traces[[1L]]

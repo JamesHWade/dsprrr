@@ -80,35 +80,6 @@ react_async_test_chat <- function() {
   ))
 }
 
-react_async_test_settle <- function(promise, timeout = 10) {
-  state <- new.env(parent = emptyenv())
-  state$done <- FALSE
-  state$value <- NULL
-  state$error <- NULL
-  observer <- promises::then(
-    promise,
-    onFulfilled = function(value) {
-      state$value <- value
-      state$done <- TRUE
-      NULL
-    },
-    onRejected = function(error) {
-      state$error <- error
-      state$done <- TRUE
-      NULL
-    }
-  )
-  deadline <- Sys.time() + timeout
-  while (!state$done && Sys.time() < deadline) {
-    later::run_now(0.05)
-  }
-  invisible(observer)
-  if (!state$done) {
-    stop("async ReAct test promise did not settle", call. = FALSE)
-  }
-  list(value = state$value, error = state$error)
-}
-
 react_async_test_run <- function(
   module,
   inputs,
@@ -151,7 +122,7 @@ test_that("ReAct async uses normalized media and awaits structured followup", {
     list(image = image),
     chat
   )
-  outcome <- react_async_test_settle(promise)
+  outcome <- settle_promise(promise)
 
   expect_null(outcome$error)
   expect_s3_class(outcome$value, "dsprrr_result")
@@ -233,7 +204,7 @@ test_that("ReAct async lifecycle events keep invocation contexts", {
       .trace_context = success_context
     )
     expect_identical(dsprrr:::current_trace_context(), outer_context)
-    success_outcome <- react_async_test_settle(promise)
+    success_outcome <- settle_promise(promise)
 
     failure <- run_async(
       agent,
@@ -241,7 +212,7 @@ test_that("ReAct async lifecycle events keep invocation contexts", {
       .llm = failure_chat,
       .trace_context = failure_context
     )
-    failure_outcome <- react_async_test_settle(failure)
+    failure_outcome <- settle_promise(failure)
     expect_s3_class(failure_outcome$error, "error")
   })
 
@@ -297,7 +268,7 @@ test_that("async text ReAct nests provider and tool calls under its module", {
     include_payloads = TRUE
   ))
   context <- list(task = "text-tools")
-  outcome <- react_async_test_settle(run_async(
+  outcome <- settle_promise(run_async(
     agent,
     q = "query",
     .llm = chat,
@@ -389,7 +360,7 @@ test_that("async text ReAct closes the module span on failure and cancellation",
         .trace_context = context
       )
     )
-    outcome <- react_async_test_settle(pending)
+    outcome <- settle_promise(pending)
     expect_s3_class(outcome$error, "error")
     expect_identical(
       vapply(events, `[[`, character(1), "phase"),
@@ -464,7 +435,7 @@ test_that("ReAct async executes sequential tools and emits ordered progress", {
     chat,
     control = control
   )
-  outcome <- react_async_test_settle(promise)
+  outcome <- settle_promise(promise)
 
   expect_null(outcome$error)
   expect_identical(outcome$value$output, list(answer = "done"))
@@ -523,7 +494,7 @@ test_that("submit finalization returns directly and pairs its tool result", {
     list(question = "Answer this"),
     chat
   )
-  outcome <- react_async_test_settle(promise)
+  outcome <- settle_promise(promise)
 
   expect_null(outcome$error)
   expect_identical(outcome$value$output, list(answer = "done"))
@@ -593,7 +564,7 @@ test_that("invalid submit repairs within the async iteration limit", {
   )
 
   expect_warning(
-    outcome <- react_async_test_settle(react_async_test_run(
+    outcome <- settle_promise(react_async_test_run(
       module,
       list(question = "Submit a valid value"),
       chat
@@ -654,7 +625,7 @@ test_that("async submit rejects raw array scalars and repairs with a singleton a
   )
 
   expect_warning(
-    outcome <- react_async_test_settle(react_async_test_run(
+    outcome <- settle_promise(react_async_test_run(
       module,
       list(question = "Submit an array"),
       chat
@@ -718,7 +689,7 @@ test_that("async submit completes an empty object without another request", {
     finalization = "submit"
   )
 
-  outcome <- react_async_test_settle(react_async_test_run(
+  outcome <- settle_promise(react_async_test_run(
     module,
     list(question = "Return an empty object"),
     chat
@@ -765,7 +736,7 @@ test_that("async submit preserves numeric precision in the paired tool result", 
     finalization = "submit"
   )
 
-  outcome <- react_async_test_settle(react_async_test_run(
+  outcome <- settle_promise(react_async_test_run(
     module,
     list(question = "Keep the accepted numeric value exact"),
     chat
@@ -836,7 +807,7 @@ test_that("mixed submit requests fail before async tool side effects", {
     finalization = "submit"
   )
 
-  outcome <- react_async_test_settle(react_async_test_run(
+  outcome <- settle_promise(react_async_test_run(
     module,
     list(question = "Do not execute either tool"),
     chat
@@ -876,7 +847,7 @@ test_that("duplicate tool request IDs fail before any tool side effects", {
   )
   module <- react("question -> answer", tools = list(tool))
 
-  outcome <- react_async_test_settle(react_async_test_run(
+  outcome <- settle_promise(react_async_test_run(
     module,
     list(question = "Reject duplicate IDs"),
     chat
@@ -923,7 +894,7 @@ test_that("cooperative cancellation blocks tools and later provider requests", {
     chat,
     control = control
   )
-  outcome <- react_async_test_settle(promise)
+  outcome <- settle_promise(promise)
 
   expect_s3_class(outcome$error, "dsprrr_react_async_cancelled")
   expect_identical(
@@ -980,7 +951,7 @@ test_that("cancellation after a tool blocks the next provider request", {
     finalization = "submit"
   )
 
-  outcome <- react_async_test_settle(react_async_test_run(
+  outcome <- settle_promise(react_async_test_run(
     module,
     list(question = "Cancel after the tool"),
     chat,
@@ -1025,7 +996,7 @@ test_that("cancellation before structured followup prevents its request", {
   })
   module <- react("question -> answer")
 
-  outcome <- react_async_test_settle(react_async_test_run(
+  outcome <- settle_promise(react_async_test_run(
     module,
     list(question = "Do not make the follow-up request"),
     chat,
@@ -1064,7 +1035,7 @@ test_that("async control is single-use and progress errors are traced", {
   ))
 
   expect_s3_class(reused, "dsprrr_react_async_control_reused")
-  outcome <- react_async_test_settle(pending)
+  outcome <- settle_promise(pending)
   expect_null(outcome$error)
 
   error_state <- new.env(parent = emptyenv())
@@ -1085,7 +1056,7 @@ test_that("async control is single-use and progress errors are traced", {
     error_chat,
     control = error_control
   )
-  error_outcome <- react_async_test_settle(error_promise)
+  error_outcome <- settle_promise(error_promise)
 
   expect_match(
     conditionMessage(error_outcome$error),
@@ -1117,7 +1088,7 @@ test_that("Module$run_async forwards controls and cancellation returns a promise
     .llm = chat,
     .control = control
   )
-  outcome <- react_async_test_settle(promise)
+  outcome <- settle_promise(promise)
 
   expect_s3_class(promise, "promise")
   expect_s3_class(outcome$error, "dsprrr_react_async_cancelled")
@@ -1185,7 +1156,7 @@ test_that("tool progress callback errors reject before tool side effects", {
   })
   module <- react("question -> answer", tools = list(tool))
 
-  outcome <- react_async_test_settle(react_async_test_run(
+  outcome <- settle_promise(react_async_test_run(
     module,
     list(question = "Fail at tool start"),
     chat,
@@ -1234,7 +1205,7 @@ test_that("foreign submit completion conditions never terminate async ReAct", {
     })
     module <- react("question -> answer", finalization = finalization)
 
-    outcome <- react_async_test_settle(react_async_test_run(
+    outcome <- settle_promise(react_async_test_run(
       module,
       list(question = "Do not accept a foreign completion"),
       chat
@@ -1277,7 +1248,7 @@ test_that("cleanup failures reject once and never commit a success trace", {
     events[[length(events) + 1L]] <<- event
   })
 
-  outcome <- react_async_test_settle(react_async_test_run(
+  outcome <- settle_promise(react_async_test_run(
     module,
     list(question = "Cleanup fails after provider completion"),
     chat,
@@ -1323,7 +1294,7 @@ test_that("run_async supports explicit .history continuation for scalar ReAct mo
   ))))
   mod <- react("question -> answer")
 
-  outcome <- react_async_test_settle(
+  outcome <- settle_promise(
     run_async(
       mod,
       question = "What number did I ask you to remember?",
@@ -1351,7 +1322,7 @@ test_that("run_async supports explicit .history continuation for scalar ReAct mo
     ),
     state
   )
-  outcome2 <- react_async_test_settle(
+  outcome2 <- settle_promise(
     mod$run_async(
       question = "Confirm again?",
       .llm = chat,
@@ -1433,7 +1404,7 @@ test_that("react_async_control(tool_mode = 'concurrent') runs async tools in par
   )
   expect_identical(control$tool_mode(), "concurrent")
 
-  outcome <- react_async_test_settle(
+  outcome <- settle_promise(
     run_async(
       mod,
       question = "Run both tools",
@@ -1507,7 +1478,7 @@ test_that("hard abort immediately rejects pending async ReAct and runs on_abort 
     delay = 0.02
   )
 
-  outcome <- react_async_test_settle(p)
+  outcome <- settle_promise(p)
 
   expect_s3_class(outcome$error, "dsprrr_react_async_aborted")
   expect_s3_class(outcome$error, "dsprrr_react_async_cancelled")
@@ -1566,7 +1537,7 @@ test_that("hard abort immediately rejects pending async ReAct and runs on_abort 
     .return_format = "structured"
   )
   later::later(function() control2$cancel("confirmed stop"), delay = 0.02)
-  outcome2 <- react_async_test_settle(p2)
+  outcome2 <- settle_promise(p2)
   expect_s3_class(outcome2$error, "dsprrr_react_async_aborted")
   expect_identical(cancelled_with, "confirmed stop")
   expect_no_error(assert_async_chat_available(chat_cancel))
@@ -1796,7 +1767,7 @@ test_that("hard abort immediately rejects pending text-adapter async ReAct", {
   )
 
   later::later(function() control$cancel("stop text react"), delay = 0.02)
-  outcome <- react_async_test_settle(p)
+  outcome <- settle_promise(p)
 
   expect_s3_class(outcome$error, "dsprrr_react_async_aborted")
   expect_s3_class(outcome$error, "dsprrr_react_async_cancelled")
@@ -1839,7 +1810,7 @@ test_that("hard abort immediately rejects pending text-adapter async ReAct", {
     .control = control2
   )
   later::later(function() control2$abort("explicit hard abort"), delay = 0.02)
-  outcome2 <- react_async_test_settle(p2)
+  outcome2 <- settle_promise(p2)
   expect_s3_class(outcome2$error, "dsprrr_react_async_aborted")
   expect_identical(cancelled_with, "explicit hard abort")
   expect_no_error(assert_async_chat_available(chat_cancel))
@@ -1880,7 +1851,7 @@ test_that("hard abort immediately rejects pending text-adapter async ReAct", {
     .control = control3
   )
   later::later(function() control3$abort("stop finalization"), delay = 0.03)
-  outcome3 <- react_async_test_settle(p3)
+  outcome3 <- settle_promise(p3)
   expect_s3_class(outcome3$error, "dsprrr_react_async_aborted")
 
   deadline3 <- Sys.time() + 2
@@ -1942,7 +1913,7 @@ test_that("hard abort immediately rejects pending text-adapter async ReAct", {
     .control = control4
   )
   later::later(function() control4$abort("stop native adapter"), delay = 0.03)
-  outcome4 <- react_async_test_settle(p4)
+  outcome4 <- settle_promise(p4)
   expect_s3_class(outcome4$error, "dsprrr_react_async_aborted")
 
   deadline4 <- Sys.time() + 2
