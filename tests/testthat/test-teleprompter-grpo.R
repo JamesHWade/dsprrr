@@ -800,3 +800,135 @@ test_that("GRPO preserves predictor-local Chats over default LM and reports erro
   )
   expect_match(mixed_leaves$module[[2L]]$chat$get_model(), "^mutable-step-")
 })
+
+test_that("GRPO honors explicit .llm over target-local Chats and populates canonical trial score", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  # 1. Explicit .llm overrides an existing target-local Chat on initial step 1
+  # rollouts while backend updates still scope to mutable targets on step 2+.
+  old_local_calls <- 0L
+  override_calls <- 0L
+  updated_calls <- 0L
+  started_model <- NULL
+
+  old_local_chat <- new_test_chat(
+    model = "stale-local-model",
+    chat_structured = function(...) {
+      old_local_calls <<- old_local_calls + 1L
+      list(answer = "stale")
+    }
+  )
+  override_chat <- new_test_chat(
+    model = "override-policy-model",
+    chat_structured = function(...) {
+      override_calls <<- override_calls + 1L
+      list(answer = if (override_calls %% 2L == 1L) "ok" else "no")
+    }
+  )
+
+  be <- rl_training_backend(
+    name = "override_check",
+    start = function(model, config) {
+      started_model <<- model
+      list(model = model)
+    },
+    step = function(session, batch_records, step_index) {
+      upd_chat <- new_test_chat(
+        model = paste0("rl-updated-", step_index),
+        chat_structured = function(...) {
+          updated_calls <<- updated_calls + 1L
+          list(answer = if (updated_calls %% 2L == 1L) "ok" else "no")
+        }
+      )
+      list(model = paste0("rl-updated-", step_index), chat = upd_chat)
+    }
+  )
+
+  mod_with_local <- module(
+    signature("question -> answer"),
+    chat = old_local_chat
+  )
+  compiled_override <- compile(
+    mod_with_local,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = be,
+      num_train_steps = 2L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      seed = 17L
+    ),
+    trainset = data.frame(question = "q1", answer = "ok"),
+    .llm = override_chat
+  )
+
+  expect_identical(started_model, "override-policy-model")
+  expect_identical(old_local_calls, 0L)
+  expect_identical(override_calls, 2L)
+  expect_identical(updated_calls, 2L)
+  expect_identical(compiled_override$chat$get_model(), "rl-updated-2")
+
+  # 2. Canonical score column makes top_trials() and optimization_summary() work
+  res_no_val <- optimization_result(compiled_override)
+  expect_true("score" %in% names(res_no_val$trials))
+  expect_equal(res_no_val$trials$score, res_no_val$trials$mean_reward)
+  expect_no_warning(tt_no_val <- top_trials(compiled_override, k = 2L))
+  expect_identical(nrow(tt_no_val), 2L)
+  summary_no_val <- optimization_summary(compiled_override)
+  expect_false(anyNA(summary_no_val$score_range))
+  expect_equal(summary_no_val$score_range, c(0.5, 0.5))
+
+  # 3. With valset and eval_every = 2, trials$score tracks validation scores
+  val_step_calls <- 0L
+  be_val <- rl_training_backend(
+    name = "val_score_check",
+    start = function(model, config) list(model = model),
+    step = function(session, batch_records, step_index) {
+      val_answer <- if (step_index == 2L) "ok" else "no"
+      rollout_n <- 0L
+      upd_chat <- new_test_chat(
+        model = paste0("rl-val-", step_index),
+        chat_structured = function(prompt, ...) {
+          if (grepl("val-q", prompt, fixed = TRUE)) {
+            val_step_calls <<- val_step_calls + 1L
+            return(list(answer = val_answer))
+          }
+          rollout_n <<- rollout_n + 1L
+          list(answer = if (rollout_n %% 2L == 1L) "ok" else "no")
+        }
+      )
+      list(model = paste0("rl-val-", step_index), chat = upd_chat)
+    }
+  )
+  base_n <- 0L
+  compiled_val <- compile(
+    module(signature("question -> answer")),
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = be_val,
+      num_train_steps = 2L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      eval_every = 2L,
+      seed = 19L
+    ),
+    trainset = data.frame(question = "train-q", answer = "ok"),
+    valset = data.frame(question = "val-q", answer = "ok"),
+    .llm = new_test_chat(
+      model = "base",
+      chat_structured = function(...) {
+        base_n <<- base_n + 1L
+        list(answer = if (base_n %% 2L == 1L) "ok" else "no")
+      }
+    )
+  )
+  res_val <- optimization_result(compiled_val)
+  expect_identical(res_val$trials$score, c(NA_real_, 1))
+  expect_no_warning(tt_val <- top_trials(compiled_val, k = 1L))
+  expect_identical(tt_val$trial_id, 2L)
+  expect_identical(tt_val$score, 1)
+  summary_val <- optimization_summary(compiled_val)
+  expect_equal(summary_val$score_range, c(1, 1))
+})

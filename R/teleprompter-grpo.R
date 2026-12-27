@@ -434,6 +434,16 @@ compile_grpo <- function(
   current_model <- base_model
 
   working_program <- copy_module(program)
+  if (!is.null(.llm)) {
+    for (path in target_paths) {
+      target_mod <- graph_target_module(working_program, path)
+      target_mod$chat <- clone_ellmer_chat(
+        .llm,
+        arg = ".llm",
+        reset_turns = TRUE
+      )
+    }
+  }
   if (isTRUE(teleprompter@strip_demos)) {
     for (path in target_paths) {
       target_mod <- graph_target_module(working_program, path)
@@ -781,6 +791,7 @@ compile_grpo <- function(
     step_rows[[length(step_rows) + 1L]] <- tibble::tibble(
       trial_id = as.integer(step),
       step = as.integer(step),
+      score = NA_real_,
       mean_reward = if (length(step_rewards) > 0L) {
         mean(step_rewards, na.rm = TRUE)
       } else {
@@ -809,6 +820,7 @@ compile_grpo <- function(
     tibble::tibble(
       trial_id = integer(),
       step = integer(),
+      score = numeric(),
       mean_reward = numeric(),
       val_score = numeric(),
       n_rollouts = integer(),
@@ -824,6 +836,7 @@ compile_grpo <- function(
   } else {
     trials$mean_reward
   }
+  trials$score <- as.numeric(score_col)
   best_trial <- if (
     isTRUE(has_validated_best) && !is.null(best_trial_selected)
   ) {
