@@ -36,6 +36,23 @@ test_that("module_fn() propagates .metadata tokens, cost, model, and decisions i
     expect_identical(sc$tokens_in, 120L)
     expect_equal(sc$cost, 0.00004)
   })
+
+  # Output-only partial token telemetry is also recorded in session history
+  with_prompt_history({
+    out_only <- module_fn(
+      "text -> label: string",
+      function(text) {
+        list(
+          label = "ok",
+          .metadata = list(tokens = list(output_tokens = 10L))
+        )
+      }
+    )
+    run(out_only, text = "hello")
+    sc2 <- session_cost()
+    expect_identical(sc2$n_calls, 1L)
+    expect_identical(sc2$tokens_out, 10L)
+  })
 })
 
 test_that("system_one_module() maps signature primitives, decodes evidence, and integrates with evaluate()", {

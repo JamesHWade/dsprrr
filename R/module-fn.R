@@ -181,7 +181,9 @@ FnModule <- R6::R6Class(
         if (
           !is.na(telemetry$cost) ||
             !is.na(telemetry$tokens$total_tokens) ||
-            !is.na(telemetry$tokens$input_tokens)
+            !is.na(telemetry$tokens$input_tokens) ||
+            !is.na(telemetry$tokens$output_tokens) ||
+            !is.na(telemetry$tokens$cached_input_tokens)
         ) {
           add_to_global_history(trace_entry, source = "FnModule")
         }
