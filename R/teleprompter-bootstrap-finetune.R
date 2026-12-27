@@ -427,7 +427,8 @@ finetune_format_chat_record <- function(
   output,
   strip_demos = TRUE,
   path = "$",
-  raw_output = NULL
+  raw_output = NULL,
+  system_prompt = NULL
 ) {
   clean_mod <- copy_module(predictor)
   if (isTRUE(strip_demos)) {
@@ -457,7 +458,7 @@ finetune_format_chat_record <- function(
   }
 
   request <- build_module_request(clean_mod, inputs)
-  system_content <- request$system_prompt %||% ""
+  system_content <- system_prompt %||% request$system_prompt %||% ""
 
   if (S7::S7_inherits(active_adapter, ChatAdapter)) {
     demos <- clean_mod$demos %||% list()

@@ -246,6 +246,8 @@ ReactModule <- R6::R6Class(
       }
 
       prompt <- request$full_prompt
+      collector <- dsprrr_context_get("bootstrap_trace_collector")
+      system_prompt <- graph_rollout_system_prompt(collector, llm)
 
       start_time <- Sys.time()
 
@@ -735,7 +737,6 @@ ReactModule <- R6::R6Class(
         NULL
       }
 
-      collector <- dsprrr_context_get("bootstrap_trace_collector")
       full_trajectory <- is.environment(collector) &&
         isTRUE(collector$full_trajectory)
       sampled_steps <- react_extract_trajectory(
@@ -832,7 +833,8 @@ ReactModule <- R6::R6Class(
           self,
           inputs,
           result,
-          trajectory = sampled_steps
+          trajectory = sampled_steps,
+          system_prompt = system_prompt
         )
       }
 

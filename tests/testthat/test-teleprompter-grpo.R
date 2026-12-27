@@ -116,6 +116,10 @@ test_that("GRPO executes on-policy steps, filters zero-variance groups, tears do
   expect_length(step_log, 2L)
   # Only the 4 rollouts from q_var were sent each step (q_const was skipped!)
   expect_length(step_log[[1L]], 4L)
+  expect_identical(
+    vapply(step_log[[1L]][[1L]]$messages, `[[`, character(1), "role"),
+    c("user", "assistant")
+  )
   expect_equal(
     sum(vapply(step_log[[1L]], `[[`, numeric(1), "advantage")),
     0,
@@ -129,6 +133,76 @@ test_that("GRPO executes on-policy steps, filters zero-variance groups, tears do
   # Artifact persistence works cleanly
   art <- program_artifact(compiled)
   expect_s3_class(art, "dsprrr_program_artifact")
+})
+
+test_that("GRPO records the prepared system prompt of each predictor call", {
+  seen <- character()
+  make_chat <- function(system_prompt) {
+    chat <- new_test_chat(
+      system_prompt = system_prompt,
+      chat_structured = function(prompt, type, ...) {
+        seen <<- c(seen, chat$get_system_prompt())
+        # The record must reflect the prompt at request time.
+        chat$set_system_prompt("Changed after sampling.")
+        if ("draft" %in% names(type@properties)) {
+          return(list(draft = "text"))
+        }
+        list(answer = "yes")
+      },
+      clone = function(deep = TRUE) make_chat(chat$get_system_prompt())
+    )
+    chat
+  }
+  student <- pipeline(
+    module(
+      signature("question -> draft", instructions = "Draft an answer."),
+      chat = make_chat("You write drafts.")
+    ),
+    module(
+      signature("draft -> answer", instructions = "Answer briefly."),
+      chat = make_chat("You edit drafts."),
+      config = list(prompt_cache = TRUE)
+    )
+  )
+  out_dir <- withr::local_tempdir()
+  compile(
+    student,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = rl_jsonl_backend(dir = out_dir),
+      num_train_steps = 1L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      skip_zero_variance = FALSE
+    ),
+    trainset = data.frame(question = "q", answer = "yes")
+  )
+
+  lines <- readLines(file.path(out_dir, "grpo_step_0001.jsonl"))
+  records <- lapply(lines, jsonlite::fromJSON, simplifyVector = FALSE)
+  expect_identical(
+    seen,
+    rep(c("You write drafts.", "You edit drafts.\n\nAnswer briefly."), 2L)
+  )
+  expect_length(records, length(seen))
+  for (i in seq_along(records)) {
+    messages <- records[[i]]$messages
+    expect_identical(
+      vapply(messages, `[[`, character(1), "role"),
+      c("system", "user", "assistant")
+    )
+    expect_identical(messages[[1L]]$content, seen[[i]])
+  }
+  expect_match(
+    records[[1L]]$messages[[2L]]$content,
+    "Draft an answer.",
+    fixed = TRUE
+  )
+  expect_false(grepl(
+    "Answer briefly.",
+    records[[2L]]$messages[[2L]]$content,
+    fixed = TRUE
+  ))
 })
 
 test_that("GRPO respects OptimizerBudget caps and tears down backend on budget stop", {
@@ -661,6 +735,7 @@ test_that("GRPO exports full native tool results while ReAct keeps short summari
   make_chat <- function() {
     turns <- list()
     new_test_chat(
+      system_prompt = "Use native tools.",
       chat = function(prompt, ...) {
         turns <<- list(
           ellmer::UserTurn(list(ellmer::ContentText(prompt))),
@@ -703,6 +778,10 @@ test_that("GRPO exports full native tool results while ReAct keeps short summari
   )
   lines <- readLines(file.path(out_dir, "grpo_step_0001.jsonl"))
   record <- jsonlite::fromJSON(lines[[1L]], simplifyVector = FALSE)
+  expect_identical(
+    record$messages[[1L]],
+    list(role = "system", content = "Use native tools.")
+  )
   tool <- Filter(\(msg) identical(msg$role, "tool"), record$messages)
   expect_identical(tool[[1L]]$content, observation)
   expect_identical(record$trajectory[[1L]]$observation, observation)
@@ -733,7 +812,7 @@ test_that("GRPO preserves sampled ReAct trajectories, resolves default Chat temp
   rollout_num <- 0L
   make_react_chat <- function() {
     turn_i <- 0L
-    ch <- new_test_chat()
+    ch <- new_test_chat(system_prompt = "Use text tools.")
     override_test_chat_method(ch, "chat", function(prompt, ...) {
       turn_i <<- turn_i + 1L
       if (turn_i == 1L) {
@@ -784,6 +863,10 @@ test_that("GRPO preserves sampled ReAct trajectories, resolves default Chat temp
   expect_length(seen_batches, 1L)
   expect_length(seen_batches[[1L]], 2L)
   rec1 <- seen_batches[[1L]][[1L]]
+  expect_identical(
+    rec1$messages[[1L]],
+    list(role = "system", content = "Use text tools.")
+  )
   roles1 <- vapply(rec1$messages, `[[`, character(1), "role")
   expect_true("tool" %in% roles1)
   tool_msg <- rec1$messages[[which(roles1 == "tool")[[1L]]]]

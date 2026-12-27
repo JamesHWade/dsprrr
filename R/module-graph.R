@@ -1912,6 +1912,16 @@ clear_predictor_trace_collector <- function(collector) {
   invisible(NULL)
 }
 
+# Only full rollout records need the Chat's own instructions. Snapshot the
+# prepared prompt before the provider or a tool can change the Chat.
+graph_rollout_system_prompt <- function(collector, llm) {
+  if (!is.environment(collector) || !isTRUE(collector$full_trajectory)) {
+    return(NULL)
+  }
+  prompt <- tryCatch(llm$get_system_prompt(), error = function(e) NULL)
+  compose_system_prompt(prompt, prefix = NULL)
+}
+
 #' Record a predictor invocation into an active task-local trace collector
 #' @noRd
 graph_record_predictor_trace <- function(
@@ -1920,7 +1930,8 @@ graph_record_predictor_trace <- function(
   inputs,
   output,
   trajectory = NULL,
-  raw_output = NULL
+  raw_output = NULL,
+  system_prompt = NULL
 ) {
   addr <- rlang::obj_address(module)
   path <- if (exists(addr, envir = collector$targets, inherits = FALSE)) {
@@ -1943,6 +1954,9 @@ graph_record_predictor_trace <- function(
     return(invisible(NULL))
   }
   entry <- list(inputs = inputs, output = output)
+  if (!is.null(system_prompt)) {
+    entry$system_prompt <- system_prompt
+  }
   if (is.list(trajectory) && length(trajectory) > 0L) {
     entry$trajectory <- trajectory
   }

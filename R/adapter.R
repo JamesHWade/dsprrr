@@ -1645,6 +1645,8 @@ react_forward_text_tools <- function(
   assert_react_text_tools_finalization(module)
   restore_tools <- adapter_suspend_native_tools(llm)
   on.exit(restore_tools(), add = TRUE)
+  collector <- dsprrr_context_get("bootstrap_trace_collector")
+  system_prompt <- graph_rollout_system_prompt(collector, llm)
   start_time <- Sys.time()
   turns_before <- batch_chat_turns(llm)
   tool_map <- stats::setNames(
@@ -1795,13 +1797,13 @@ react_forward_text_tools <- function(
     add_to_global_history(trace_entry, source = "ReactModule")
   }
 
-  collector <- dsprrr_context_get("bootstrap_trace_collector")
   if (is.environment(collector)) {
     graph_record_predictor_trace(
       collector,
       module,
       inputs,
       final_res$output,
+      system_prompt = system_prompt,
       trajectory = if (isTRUE(collector$full_trajectory)) {
         trajectory
       } else {

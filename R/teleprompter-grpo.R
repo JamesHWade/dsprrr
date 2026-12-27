@@ -43,8 +43,10 @@
 #'
 #' GRPO trains one policy per backend session. All mutable predictors
 #' must use the same model and endpoint. Pass `.llm` to [compile()] to
-#' override their local Chats with one policy. ReAct training records
-#' retain full tool observations, including text beyond the display limit.
+#' override their local Chats with one policy. Training records include
+#' the system prompt used for each call, including the Chat's own
+#' instructions and any module prefix. ReAct records also retain full tool
+#' observations, including text beyond the display limit.
 #'
 #' The compiled program keeps the initial fallback Chat on predictors
 #' without their own Chat, including frozen predictors. Backend updates
@@ -257,7 +259,8 @@ grpo_format_rollout_record <- function(
     output = trace$output,
     strip_demos = strip_demos,
     path = path,
-    raw_output = trace$raw_output %||% NULL
+    raw_output = trace$raw_output %||% NULL,
+    system_prompt = trace$system_prompt
   )
   traj <- react_normalize_trajectory(trace$trajectory, truncate = FALSE)
   if (length(traj) == 0L) {
@@ -744,9 +747,17 @@ compile_grpo <- function(
         for (path in target_paths) {
           traces <- captured[[path]] %||% list()
           if (length(traces) == 0L && is_single_root) {
+            chat <- if (
+              is.data.frame(run_out) &&
+                "chat" %in% names(run_out) &&
+                nrow(run_out) > 0L
+            ) {
+              run_out$chat[[1L]]
+            }
             traces <- list(list(
               inputs = example_inputs,
               output = prediction,
+              system_prompt = graph_rollout_system_prompt(collector, chat),
               trajectory = row_meta$trajectory %||% NULL
             ))
           }
