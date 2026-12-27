@@ -89,3 +89,73 @@ rlm_abort_output_type <- function(path, expected, value) {
     class = "dsprrr_rlm_output_validation_error"
   )
 }
+
+rlm_replay_error <- function(result, condition) {
+  message <- conditionMessage(condition)
+  list(
+    success = FALSE,
+    is_final = FALSE,
+    final_value = NULL,
+    formatted_output = paste0("Error: ", message),
+    error = message,
+    raw_result = result
+  )
+}
+
+rlm_replay_output <- function(
+  result,
+  control_value,
+  normalize,
+  max_output_chars
+) {
+  if (!isTRUE(result$success) && !is_rlm_final(control_value)) {
+    control_value <- NULL
+  }
+
+  # Detect and strictly validate SUBMIT before terminating the loop.
+  is_final <- is_rlm_final(control_value)
+  final_value <- if (is_final) {
+    extract_rlm_final(control_value)
+  } else {
+    NULL
+  }
+
+  if (is_final) {
+    validated <- tryCatch(
+      list(
+        value = normalize(
+          final_value,
+          source = "submit"
+        ),
+        error = NULL
+      ),
+      error = function(error) list(value = NULL, error = error)
+    )
+    if (inherits(validated$error, "condition")) {
+      return(rlm_replay_error(result, validated$error))
+    }
+    final_value <- validated$value
+  }
+
+  # Format output for history
+  formatted_output <- if (is_final) {
+    "[SUBMIT accepted]"
+  } else if (result$success) {
+    rlm_format_execution_output(result, max_output_chars)
+  } else {
+    paste("Error:", result$error %||% "Unknown error")
+  }
+  formatted_output <- rlm_format_excerpt(
+    formatted_output,
+    max_output_chars
+  )
+
+  list(
+    success = is_final || isTRUE(result$success),
+    is_final = is_final,
+    final_value = final_value,
+    formatted_output = formatted_output,
+    error = if (is_final) NULL else result$error,
+    raw_result = result
+  )
+}

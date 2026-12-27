@@ -1,5 +1,7 @@
 # dsprrr (development version)
 
+* RLM replay now evaluates nested calls such as `note(llm_query(q))`
+  in execution order in both `run()` and `run_async()` (#326).
 * `COPRO()` and `SIMBA()` report the trial that produced the selected
   program, even after a partial evaluation or with statistics off (#318).
 * `SIMBA()` records completed steps in ordinary and resumed searches (#327).

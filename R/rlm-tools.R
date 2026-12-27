@@ -271,6 +271,8 @@ if (!base::is.list(.rlm_control_replay)) {
   }
 
   function(kind, request) {
+    # Nested queries or tools must claim their slots before the outer call.
+    base::force(request)
     .index <<- .index + 1L
     request <- base::c(base::list(index = .index), request)
     .validate(request)

@@ -171,6 +171,91 @@ test_that("run_async RLM matches sync RLM output, trace, and metadata parity on 
   expect_identical(simple_outcome$value, list(answer = "6"))
 })
 
+test_that("both drivers commit assignments once across queries, tools and failed actions", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  skip_if_not_installed("callr")
+
+  exercise <- function(async) {
+    effects <- character()
+    record <- function(x) effects <<- c(effects, x)
+    factory <- function() {
+      record("start")
+      runner <- r_code_runner(timeout = 10, persistent = TRUE)
+      shutdown <- runner$shutdown
+      override_test_chat_method(runner, "shutdown", function() {
+        record("shutdown")
+        shutdown()
+      })
+      runner
+    }
+    sub_chat <- function() {
+      chat <- new_test_chat(
+        clone = function(deep = TRUE) sub_chat(),
+        chat = function(prompt, ...) {
+          record(prompt)
+          "one"
+        }
+      )
+      chat$chat_async <- function(...) promises::promise_resolve(chat$chat(...))
+      chat
+    }
+    actions <- c(
+      "n <- 0L",
+      "n <- n + 1L; seen <- note(llm_query('count')); cat(seen)",
+      "n <- 99L; stop('rollback')",
+      "n <- 101L; SUBMIT(answer = 1.5)",
+      "SUBMIT(answer = n)"
+    )
+    i <- 0L
+    chat <- rlm_async_mock_chat(function(prompt, type) {
+      i <<- i + 1L
+      list(reasoning = "Count", code = actions[[i]])
+    })
+    mod <- rlm_module(
+      "q -> answer: integer",
+      interpreter_factory = factory,
+      tools = list(note = function(x) {
+        record(paste("note", x))
+        x
+      }),
+      sub_lm = sub_chat(),
+      max_llm_calls = 1L,
+      max_iterations = length(actions)
+    )
+    invoke <- if (async) run_async else run
+    res <- invoke(
+      mod,
+      q = "?",
+      .llm = chat,
+      .cache = FALSE,
+      .return_format = "structured"
+    )
+    if (async) {
+      res <- promise_value(res)
+    }
+    history <- lapply(res$metadata$repl_history, function(entry) {
+      entry[c("iteration", "code", "output", "success", "is_final")]
+    })
+    list(
+      answer = res$output$answer,
+      effects = effects,
+      history = history,
+      calls = res$metadata[c("action_calls", "llm_calls", "extraction_calls")]
+    )
+  }
+
+  sync <- exercise(FALSE)
+  expect_identical(exercise(TRUE), sync)
+  expect_identical(sync$answer, 1L)
+  expect_identical(sync$effects, c("start", "count", "note one", "shutdown"))
+  expect_identical(
+    vapply(sync$history, `[[`, logical(1), "success"),
+    c(TRUE, TRUE, FALSE, FALSE, TRUE)
+  )
+  expect_equal(unlist(sync$calls, use.names = FALSE), c(5, 1, 0))
+})
+
 test_that("run_async RLM executes async fallback extraction when max_iterations is reached", {
   skip_if_not_installed("promises")
   skip_if_not_installed("later")
@@ -224,6 +309,19 @@ test_that("run_async RLM executes async fallback extraction when max_iterations 
   expect_identical(outcome$value$metadata$extraction_calls, 1L)
   expect_length(mod$state$traces, 1L)
   expect_identical(mod$state$traces[[1L]]$output_source, "fallback")
+  expect_warning(
+    sync <- run(
+      mod,
+      question = "Find answer",
+      .llm = fallback_chat,
+      .cache = FALSE,
+      .return_format = "structured"
+    ),
+    "max_iterations"
+  )
+  expect_identical(outcome$value$output, sync$output)
+  counters <- c("action_calls", "llm_calls", "extraction_calls")
+  expect_identical(outcome$value$metadata[counters], sync$metadata[counters])
 })
 
 test_that("run_async RLM supports overlapping concurrent invocations and cleans up on error", {
