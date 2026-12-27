@@ -136,7 +136,10 @@ react_run_async <- function(
 
   request <- build_module_request(module, inputs)
   reserved_llm <- resolve_module_llm(module, .llm = llm)
-  react_async_assert_chat(reserved_llm)
+  react_async_assert_chat(
+    reserved_llm,
+    require_structured = is.null(active_adapter)
+  )
   reservation <- reserve_async_chat(
     reserved_llm,
     operation = "run_async (ReAct)"
@@ -847,24 +850,49 @@ react_run_async <- function(
     )
     runtime$phase <- "structured_followup"
     type <- module$signature@output_type
-    args <- c(
-      list("Based on the conversation above, provide your final answer."),
-      list(type = type, echo = "none")
-    )
-    run_context <- chat_run_context(llm, "chat_structured_async")
-    if (!is.null(run_context)) {
-      args$run_context <- run_context
-    }
     with_dsprrr_context(invocation_context, {
-      response <- with_dsprrr_otel_parent(
-        module_span$call_id,
-        do.call(llm$chat_structured_async, args),
-        listeners = module_span$listeners
-      )
-      response_promise <- if (inherits(response, "promise")) {
-        response
+      response_promise <- if (!is.null(active_adapter)) {
+        final_request <- build_prompt_request(
+          prompt = "Based on the conversation above, provide your final answer.",
+          instructions = module$signature@instructions %||% "",
+          inputs = inputs
+        )
+        promises::then(
+          with_dsprrr_otel_parent(
+            module_span$call_id,
+            adapter_call_llm_async(
+              adapter = active_adapter,
+              module = module,
+              llm = llm,
+              inputs = inputs,
+              request = final_request,
+              output_type = type,
+              .cache = FALSE,
+              use_template = FALSE
+            ),
+            listeners = module_span$listeners
+          ),
+          function(adapter_res) adapter_res$output
+        )
       } else {
-        promises::promise_resolve(response)
+        args <- c(
+          list("Based on the conversation above, provide your final answer."),
+          list(type = type, echo = "none")
+        )
+        run_context <- chat_run_context(llm, "chat_structured_async")
+        if (!is.null(run_context)) {
+          args$run_context <- run_context
+        }
+        response <- with_dsprrr_otel_parent(
+          module_span$call_id,
+          do.call(llm$chat_structured_async, args),
+          listeners = module_span$listeners
+        )
+        if (inherits(response, "promise")) {
+          response
+        } else {
+          promises::promise_resolve(response)
+        }
       }
       promises::then(response_promise, function(output) {
         with_context(function() {
@@ -967,10 +995,10 @@ react_async_check_cancelled <- function(control, stage, trace_fields) {
 
 #' Validate public Chat APIs needed by async ReAct
 #' @noRd
-react_async_assert_chat <- function(chat) {
+react_async_assert_chat <- function(chat, require_structured = TRUE) {
   required <- c(
     "chat_async",
-    "chat_structured_async",
+    if (isTRUE(require_structured)) "chat_structured_async",
     "get_turns",
     "get_tools",
     "set_tools",

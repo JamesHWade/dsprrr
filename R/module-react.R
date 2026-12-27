@@ -591,6 +591,33 @@ ReactModule <- R6::R6Class(
 
       result <- if (!is.null(submit_completion)) {
         submit_completion$value
+      } else if (!is.null(active_adapter)) {
+        tryCatch(
+          {
+            final_request <- build_prompt_request(
+              prompt = "Based on the conversation above, provide your final answer.",
+              instructions = self$signature@instructions %||% "",
+              inputs = inputs
+            )
+            adapter_res <- adapter_call_llm(
+              adapter = active_adapter,
+              module = self,
+              llm = llm,
+              inputs = inputs,
+              request = final_request,
+              output_type = self$signature@output_type,
+              .cache = FALSE,
+              use_template = FALSE
+            )
+            adapter_res$output
+          },
+          error = function(e) {
+            cli::cli_abort(
+              "Failed to get structured output: {e$message}",
+              parent = e
+            )
+          }
+        )
       } else {
         tryCatch(
           {

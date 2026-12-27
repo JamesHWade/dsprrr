@@ -1714,6 +1714,13 @@ react_run_async_text_tools <- function(
   state$trajectory <- list()
   state$iterations <- 0L
   state$request_index <- 0L
+  invocation_context <- capture_async_execution_context(
+    trace_fields,
+    module = module
+  )
+  with_context <- function(code) {
+    with_dsprrr_context_sync(invocation_context, code())
+  }
 
   emit <- function(type, fields = list(), cancel_stage = NULL) {
     if (is.null(control)) {
@@ -1775,85 +1782,87 @@ react_run_async_text_tools <- function(
         use_template = FALSE
       ),
       function(final_res) {
-        emit(
-          "provider_request_end",
-          list(
-            request_index = req_idx,
-            phase = "finalization",
-            tool_request_count = 0L
-          ),
-          "completion"
-        )
-        end_time <- Sys.time()
-        latency_ms <- as.numeric(difftime(
-          end_time,
-          start_time,
-          units = "secs"
-        )) *
-          1000
-        usage <- chat_usage_metadata(llm, turns_before = turns_before)
-        model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
-        conversation_history <- if (!is.null(history)) {
-          react_history_finish(llm, history)
-        } else {
-          NULL
-        }
+        with_context(function() {
+          emit(
+            "provider_request_end",
+            list(
+              request_index = req_idx,
+              phase = "finalization",
+              tool_request_count = 0L
+            ),
+            "completion"
+          )
+          end_time <- Sys.time()
+          latency_ms <- as.numeric(difftime(
+            end_time,
+            start_time,
+            units = "secs"
+          )) *
+            1000
+          usage <- chat_usage_metadata(llm, turns_before = turns_before)
+          model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
+          conversation_history <- if (!is.null(history)) {
+            react_history_finish(llm, history)
+          } else {
+            NULL
+          }
 
-        metadata <- list(
-          timestamp = end_time,
-          model = model,
-          prompt = request$prompt,
-          instructions = module$signature@instructions,
-          iterations = state$iterations,
-          trajectory = state$trajectory,
-          native_function_calling = FALSE,
-          adapter = final_res$adapter,
-          adapter_fallback = isTRUE(final_res$fallback),
-          input_tokens = usage$input_tokens,
-          output_tokens = usage$output_tokens,
-          cached_input_tokens = usage$cached_input_tokens,
-          total_tokens = usage$total_tokens,
-          cost = usage$cost,
-          latency_ms = latency_ms
-        )
-        if (!is.null(history)) {
-          metadata$conversation_history <- conversation_history
-        }
-        metadata <- trace_context_annotate_metadata(
-          metadata,
-          fields = trace_fields
-        )
-
-        trace_entry <- trace_context_annotate_event(
-          list(
+          metadata <- list(
             timestamp = end_time,
-            inputs = inputs,
-            output = final_res$output,
-            prompt = request$full_prompt,
+            model = model,
+            prompt = request$prompt,
             instructions = module$signature@instructions,
             iterations = state$iterations,
             trajectory = state$trajectory,
+            native_function_calling = FALSE,
             adapter = final_res$adapter,
-            latency_ms = latency_ms,
-            tokens = usage,
+            adapter_fallback = isTRUE(final_res$fallback),
+            input_tokens = usage$input_tokens,
+            output_tokens = usage$output_tokens,
+            cached_input_tokens = usage$cached_input_tokens,
+            total_tokens = usage$total_tokens,
             cost = usage$cost,
-            model = model
-          ),
-          fields = trace_fields
-        )
-        module$state$traces <- append(module$state$traces, list(trace_entry))
-        add_to_global_history(trace_entry, source = "ReactModule")
-
-        emit("complete", list(termination_reason = "adapter"), "completion")
-
-        if (identical(return_format, "structured")) {
-          structure(
-            list(output = final_res$output, chat = llm, metadata = metadata),
-            class = "dsprrr_result"
+            latency_ms = latency_ms
           )
-        } else {
-          final_res$output
-        }
+          if (!is.null(history)) {
+            metadata$conversation_history <- conversation_history
+          }
+          metadata <- trace_context_annotate_metadata(
+            metadata,
+            fields = trace_fields
+          )
+
+          trace_entry <- trace_context_annotate_event(
+            list(
+              timestamp = end_time,
+              inputs = inputs,
+              output = final_res$output,
+              prompt = request$full_prompt,
+              instructions = module$signature@instructions,
+              iterations = state$iterations,
+              trajectory = state$trajectory,
+              adapter = final_res$adapter,
+              latency_ms = latency_ms,
+              tokens = usage,
+              cost = usage$cost,
+              model = model
+            ),
+            fields = trace_fields
+          )
+          module$state$traces <- append(module$state$traces, list(trace_entry))
+          add_to_global_history(trace_entry, source = "ReactModule")
+
+          emit("complete", list(termination_reason = "adapter"), "completion")
+
+          if (identical(return_format, "structured")) {
+            structure(
+              list(output = final_res$output, chat = llm, metadata = metadata),
+              class = "dsprrr_result"
+            )
+          } else {
+            final_res$output
+          }
+        })
       }
     )
   }
@@ -1872,108 +1881,114 @@ react_run_async_text_tools <- function(
     promises::then(
       call_chat_async(current_prompt),
       function(reply) {
-        parsed <- adapter_parse_react_action(reply)
-        action_name <- trimws(parsed$action %||% "finish")
-        is_finish <- identical(tolower(action_name), "finish") ||
-          !nzchar(action_name) ||
-          length(tool_map) == 0L
-        emit(
-          "provider_request_end",
-          list(
-            request_index = req_idx,
-            phase = "tool_loop",
-            tool_request_count = if (is_finish) 0L else 1L
-          ),
-          "provider response"
-        )
+        with_context(function() {
+          parsed <- adapter_parse_react_action(reply)
+          action_name <- trimws(parsed$action %||% "finish")
+          is_finish <- identical(tolower(action_name), "finish") ||
+            !nzchar(action_name) ||
+            length(tool_map) == 0L
+          emit(
+            "provider_request_end",
+            list(
+              request_index = req_idx,
+              phase = "tool_loop",
+              tool_request_count = if (is_finish) 0L else 1L
+            ),
+            "provider response"
+          )
 
-        if (is_finish) {
+          if (is_finish) {
+            state$trajectory <- append(
+              state$trajectory,
+              list(list(
+                iteration = step,
+                thought = parsed$thought,
+                action = "finish",
+                observation = NULL
+              ))
+            )
+            return(finalize_async())
+          }
+
+          state$iterations <- state$iterations + 1L
+          if (state$iterations > module$max_iterations) {
+            cli::cli_abort(
+              "ReAct exceeded max_iterations ({module$max_iterations})",
+              class = "dsprrr_react_iteration_limit"
+            )
+          }
+
+          if (!is.null(control)) {
+            react_async_check_cancelled(control, "tool execution", trace_fields)
+          }
+          emit(
+            "tool_start",
+            list(iteration = state$iterations, tool_name = action_name),
+            "tool execution"
+          )
+
+          observation <- adapter_execute_react_text_tool(
+            tool_map,
+            action_name,
+            parsed$action_input
+          )
+
+          emit(
+            "tool_end",
+            list(iteration = state$iterations, tool_name = action_name),
+            "tool result"
+          )
+
           state$trajectory <- append(
             state$trajectory,
             list(list(
               iteration = step,
               thought = parsed$thought,
-              action = "finish",
-              observation = NULL
+              action = action_name,
+              action_input = parsed$action_input,
+              observation = observation
             ))
           )
-          return(finalize_async())
-        }
 
-        state$iterations <- state$iterations + 1L
-        if (state$iterations > module$max_iterations) {
-          cli::cli_abort(
-            "ReAct exceeded max_iterations ({module$max_iterations})",
-            class = "dsprrr_react_iteration_limit"
+          if (step >= module$max_iterations + 1L) {
+            return(finalize_async())
+          }
+
+          next_prompt <- paste0(
+            "Observation: ",
+            observation,
+            "\nContinue with Thought / Action / Action Input (use Action: finish when ready)."
           )
-        }
-
-        if (!is.null(control)) {
-          react_async_check_cancelled(control, "tool execution", trace_fields)
-        }
-        emit(
-          "tool_start",
-          list(iteration = state$iterations, tool_name = action_name),
-          "tool execution"
-        )
-
-        observation <- adapter_execute_react_text_tool(
-          tool_map,
-          action_name,
-          parsed$action_input
-        )
-
-        emit(
-          "tool_end",
-          list(iteration = state$iterations, tool_name = action_name),
-          "tool result"
-        )
-
-        state$trajectory <- append(
-          state$trajectory,
-          list(list(
-            iteration = step,
-            thought = parsed$thought,
-            action = action_name,
-            action_input = parsed$action_input,
-            observation = observation
-          ))
-        )
-
-        if (step >= module$max_iterations + 1L) {
-          return(finalize_async())
-        }
-
-        next_prompt <- paste0(
-          "Observation: ",
-          observation,
-          "\nContinue with Thought / Action / Action Input (use Action: finish when ready)."
-        )
-        run_step(step + 1L, next_prompt)
+          run_step(step + 1L, next_prompt)
+        })
       }
     )
   }
 
   initial_payload <- adapter_build_payload(tool_instructions, inputs)
   flow <- tryCatch(
-    {
+    with_dsprrr_context(invocation_context, {
       if (!is.null(control)) {
         react_async_check_cancelled(control, "provider request", trace_fields)
       }
       emit("run_start", list(module = "ReactModule"), "provider request")
       run_step(1L, initial_payload)
-    },
+    }),
     error = function(e) promises::promise_reject(e)
   )
   result <- promises::then(
     flow,
     onFulfilled = function(value) {
-      cleanup()
-      value
+      with_context(function() {
+        cleanup()
+        value
+      })
     },
     onRejected = function(error) {
-      cleanup()
-      rlang::cnd_signal(error)
+      with_context(function() {
+        cleanup()
+        rlang::cnd_signal(error)
+      })
     }
   )
   attr(result, "dsprrr_trace_context") <- trace_fields

@@ -1085,3 +1085,125 @@ test_that("async ChatAdapter fallback stores native JSONAdapter misses in cache 
   expect_false(identical(res2$metadata$cache, "hit"))
   expect_false(identical(res2$metadata$provider_calls, 0L))
 })
+
+test_that("native-tool ReAct routes structured finalization through active adapter and text-tool async preserves local_prompt_history", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  # 1. Native tools + ChatAdapter() routes sync and async finalization via ChatAdapter (never chat_structured)
+  mod_native <- react(
+    "q -> answer: string",
+    config = list(adapter = ChatAdapter(use_native_function_calling = TRUE))
+  )
+
+  sync_calls <- 0L
+  sync_chat <- new_test_chat(
+    chat = function(prompt, ...) {
+      sync_calls <<- sync_calls + 1L
+      if (sync_calls == 1L) {
+        "native tool loop summary"
+      } else {
+        "[[ ## answer ## ]]\nsync-adapted\n[[ ## completed ## ]]"
+      }
+    },
+    chat_structured = function(...) {
+      stop(
+        "chat_structured must not be called when ChatAdapter handles finalization"
+      )
+    }
+  )
+  expect_identical(
+    run(mod_native, q = "hello", .llm = sync_chat),
+    list(answer = "sync-adapted")
+  )
+  expect_identical(sync_calls, 2L)
+
+  # Async native tools + ChatAdapter() works even on a Chat without chat_structured_async
+  async_calls <- 0L
+  tools_box <- list()
+  async_chat <- new_test_chat()
+  async_chat$get_tools <- function() tools_box
+  async_chat$set_tools <- function(tools) {
+    tools_box <<- tools
+    invisible(async_chat)
+  }
+  async_chat$register_tool <- function(tool) {
+    tools_box <<- c(tools_box, list(tool))
+    invisible(async_chat)
+  }
+  async_chat$on_request_start <- function(cb) function() invisible(NULL)
+  async_chat$on_request_end <- function(cb) function() invisible(NULL)
+  async_chat$on_tool_request <- function(cb) function() invisible(NULL)
+  async_chat$on_tool_result <- function(cb) function() invisible(NULL)
+  async_chat$chat_async <- function(...) {
+    async_calls <<- async_calls + 1L
+    if (async_calls == 1L) {
+      promises::promise_resolve("native async loop summary")
+    } else {
+      promises::promise_resolve(
+        "[[ ## answer ## ]]\nasync-adapted\n[[ ## completed ## ]]"
+      )
+    }
+  }
+  async_out <- NULL
+  promises::then(
+    run_async(mod_native, q = "hello async", .llm = async_chat),
+    function(v) {
+      async_out <<- v
+    }
+  )
+  while (!later::loop_empty()) {
+    later::run_now()
+  }
+  expect_identical(async_out, list(answer = "async-adapted"))
+  expect_identical(async_calls, 2L)
+
+  # 2. Async text-tool ReAct captures and restores local_prompt_history() across callbacks
+  scoped_history_store <- NULL
+  launch_in_scope <- function() {
+    local_prompt_history()
+    scoped_history_store <<- dsprrr:::dsprrr_context_get("prompt_history_store")
+    mod_txt <- react(
+      "q -> answer: string",
+      config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+    )
+    txt_idx <- 0L
+    txt_chat <- new_test_chat()
+    txt_chat$chat_async <- function(...) {
+      txt_idx <<- txt_idx + 1L
+      promises::promise(function(resolve, reject) {
+        later::later(
+          function() {
+            if (txt_idx == 1L) {
+              resolve("Thought: done\nAction: finish\nAction Input: {}")
+            } else {
+              resolve("[[ ## answer ## ]]\nscoped\n[[ ## completed ## ]]")
+            }
+          },
+          delay = 0.02
+        )
+      })
+    }
+    run_async(mod_txt, q = "scoped test", .llm = txt_chat)
+  }
+
+  with_prompt_history({
+    p_scoped <- launch_in_scope()
+    scoped_out <- NULL
+    promises::then(p_scoped, function(v) {
+      scoped_out <<- v
+    })
+    while (!later::loop_empty()) {
+      later::run_now(0.05)
+    }
+    expect_identical(scoped_out, list(answer = "scoped"))
+    expect_identical(
+      dsprrr:::with_dsprrr_context_sync(
+        list(prompt_history_store = scoped_history_store),
+        nrow(suppressMessages(inspect_history()))
+      ),
+      1L
+    )
+    expect_identical(nrow(suppressMessages(inspect_history())), 0L)
+  })
+})
