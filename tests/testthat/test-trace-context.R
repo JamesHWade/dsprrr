@@ -776,3 +776,20 @@ test_that("RLM trajectories retain trace context", {
   expect_true(length(program$state$traces) > 0L)
   expect_identical(tail(program$state$traces, 1L)[[1L]]$trace_context, context)
 })
+
+test_that("trace identity uses the restored built-in adapter configuration", {
+  m <- module(
+    signature("q -> answer"),
+    config = list(
+      adapter = ChatAdapter(fallback_adapter = JSONAdapter(repair_json = FALSE))
+    )
+  )
+  file <- withr::local_tempfile()
+  save_program(m, file)
+  restored <- load_program(file)
+  ch <- new_test_chat(chat = function(...) "[[ ## answer ## ]]\nyes")
+  run(restored, q = "hi", .llm = ch, .cache = FALSE)
+  id <- program_artifact_id(m)
+  expect_match(id, "^sha256:")
+  expect_identical(restored$state$traces[[1]]$program_artifact_id, id)
+})

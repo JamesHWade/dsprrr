@@ -1,5 +1,9 @@
 # dsprrr (development version)
 
+* Predict modules validate custom adapters and their fallbacks before
+  execution. Built-in adapters retain their identities after loading (#324, #325).
+* `run_stream()` delivers completed fields for adapters. Raw streams
+  reject adapters before contacting the model (#316).
 * Added `GRPO()` (Group Relative Policy Optimization) teleprompter and a
   provider-neutral RL training boundary (`rl_training_backend()`,
   `rl_jsonl_backend()`) with group-relative advantage normalization, zero-variance

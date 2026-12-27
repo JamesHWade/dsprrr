@@ -1066,7 +1066,8 @@ Module <- R6::R6Class(
     #' Returns a coro generator that yields text chunks as they arrive.
     #' Note: Streaming bypasses structured output; use [run()] for structured
     #' results.
-    #' This direct provider path supports ordinary Predict modules only.
+    #' This direct provider path supports ordinary Predict modules without
+    #' adapters. Use [run_stream()] for completed adapter fields.
     #'
     #' @param ... Named inputs matching the signature
     #' @param .llm Optional ellmer chat object

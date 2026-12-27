@@ -26,7 +26,8 @@ An async generator that yields the response text in chunks.
 async generator of text chunks, for use inside an asynchronous function
 (for example with the coro package). The response is plain streamed text:
 the signature's output types are not applied. For per-field callbacks and
-structured results, use \code{\link[=run_stream]{run_stream()}}.
+structured results, use \code{\link[=run_stream]{run_stream()}}. Raw token streams do not support
+adapters. Use \code{\link[=run_stream]{run_stream()}} to receive parsed fields instead.
 }
 \details{
 The generator comes from ellmer's \code{Chat$stream_async()}. The call does not

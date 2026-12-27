@@ -88,6 +88,7 @@ module <- function(
     config = config,
     chat = chat
   )
+  validate_adapter(mod$config[["adapter"]])
   stamp_module_kind(mod, "predict")
 }
 
