@@ -59,11 +59,11 @@ export function PhaseTimeline({
                     <div
                       className={cn(
                         "h-2 rounded-full transition-all duration-500",
-                        isCurrent && "ring-2 ring-offset-1 ring-offset-background",
+                        isCurrent && "ring-2 ring-current ring-offset-1 ring-offset-background",
                       )}
                       style={{
                         backgroundColor: isSeen ? info.color : undefined,
-                        ringColor: isCurrent ? info.color : undefined,
+                        color: isCurrent ? info.color : undefined,
                       }}
                     >
                       {!isSeen && (

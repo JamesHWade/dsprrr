@@ -7,16 +7,17 @@ From the repository root, run:
 ```sh
 cd inst/shiny-demo
 npm ci
+npm run typecheck
 npm run build
 ```
 
-`npm ci` installs the exact versions in `package-lock.json`. The production build writes `r/www/main.js`, `r/www/main.css`, and `r/www/bundle-provenance.json`. The manifest is generated from esbuild's production metafile and records the lockfile hash, Node/esbuild versions, relative input paths and hashes, package versions and license identifiers, CSS generation tools, and output hashes. It does not contain machine-specific absolute paths or timestamps.
+`npm ci` installs the exact versions in `package-lock.json`. Use `npm run typecheck` to check the source without emitting assets. The production build repeats that check before it writes `r/www/main.js`, `r/www/main.css`, and `r/www/bundle-provenance.json`. The manifest is generated from esbuild's production metafile and records the lockfile hash, Node/esbuild versions, relative input paths and hashes, package versions and license identifiers, CSS generation tools, and output hashes. It does not contain machine-specific absolute paths or timestamps.
 
 The `runtime_packages` list includes only package instances with source files that have positive `bytesInOutput` in the production metafile. The current build records 52 runtime package instances across 115 contributing JavaScript input files; `runtime_inputs` includes both package files and local `srcts` files. Tailwind runs through `esbuild-plugin-tailwindcss` and PostCSS before esbuild emits the stylesheet, so esbuild's CSS metafile names `srcts/globals.css` but does not expose Tailwind's generated virtual input. The manifest records the `@import "tailwindcss"` source and exact CSS generator versions separately. Production emits no source map; the manifest records input paths and hashes instead.
 
 Production esbuild legal comments are disabled because the upstream React and Lucide comments refer to their source-tree `LICENSE` files. The JavaScript and CSS banners now point to the full texts in [`../THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md); the CSS banner also names the generated Tailwind CSS version.
 
-The previous checked-in JS and CSS did not match a no-write production build from the locked dependency tree. They have been regenerated from that tree without changing `package.json` or `package-lock.json`. Two consecutive builds in this audit produced identical asset and manifest hashes; see `r/www/bundle-provenance.json` for the resulting values.
+To verify a rebuild, run `npm run build` again with the same Node version and check that the asset and manifest hashes stay the same.
 
 ## Locally copied UI source
 

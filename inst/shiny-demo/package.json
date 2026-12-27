@@ -2,7 +2,8 @@
   "name": "rlm-demo",
   "private": true,
   "scripts": {
-    "build": "npx tsx build.ts --production",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && tsx build.ts --production",
     "watch": "npx tsx build.ts --watch",
     "dev": "concurrently \"npm run watch\" \"npm run shinyapp-r\"",
     "shinyapp-r": "Rscript -e \"options(shiny.autoreload = TRUE); shiny::runApp('r/app.R', port=${R_PORT:-8000})\""

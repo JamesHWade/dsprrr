@@ -1,5 +1,7 @@
 # dsprrr (development version)
 
+* The Shiny demo highlights the current investigation phase with a ring
+  in the phase color (#331).
 * RLM replay now evaluates nested calls such as `note(llm_query(q))`
   in execution order in both `run()` and `run_async()` (#326).
 * `COPRO()` and `SIMBA()` report the trial that produced the selected
