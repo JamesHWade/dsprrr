@@ -93,6 +93,12 @@ improve the score, resetting the count after an improvement. With
 Each mini-batch run has its own cache entry, keyed by step and sample.
 Repeating the same search can reuse those entries. To draw new samples
 across searches, use \code{\link[=clear_cache]{clear_cache()}} first.
+
+Fine-grained deterministic checkpoint resume is supported via
+\code{optimizer_control(checkpoint_path = ..., resume = TRUE)}. Checkpoints
+persist baseline rows, step/minibatch/variability candidate cursors,
+partial row evaluations, hard examples, generated rules and demos, patience
+state, best program, lineage, and RNG state.
 \subsection{Differences from DSPy's SIMBA}{
 
 This is an adapted implementation. It mines hard examples and asks a model

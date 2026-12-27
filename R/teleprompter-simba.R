@@ -40,6 +40,12 @@
 #' Repeating the same search can reuse those entries. To draw new samples
 #' across searches, use [clear_cache()] first.
 #'
+#' Fine-grained deterministic checkpoint resume is supported via
+#' `optimizer_control(checkpoint_path = ..., resume = TRUE)`. Checkpoints
+#' persist baseline rows, step/minibatch/variability candidate cursors,
+#' partial row evaluations, hard examples, generated rules and demos, patience
+#' state, best program, lineage, and RNG state.
+#'
 #' ## Differences from DSPy's SIMBA
 #'
 #' This is an adapted implementation. It mines hard examples and asks a model
@@ -204,7 +210,21 @@ compile_simba <- function(
     teleprompter,
     control = control
   )
-  optimizer_require_ledger_only_checkpoint(control, "SIMBA")
+  if (optimizer_checkpoint_enabled(control)) {
+    return(compile_simba_checkpointed(
+      teleprompter = teleprompter,
+      program = program,
+      trainset = trainset,
+      valset = valset,
+      instruction_targets = instruction_targets,
+      demo_targets = demo_targets,
+      target_paths = target_paths,
+      is_single_root = is_single_root,
+      .llm = .llm,
+      control = control,
+      ...
+    ))
+  }
   budget <- new_optimizer_budget(control)
 
   trial_log <- teleprompter_init_trial_log(control, "SIMBA")
@@ -665,18 +685,7 @@ select_simba_hard_examples <- function(minibatch, variability, max_examples) {
   minibatch[variability$row_id[ordered], , drop = FALSE]
 }
 
-generate_simba_rule <- function(
-  prompt_model,
-  hard_examples,
-  input_names,
-  output_col,
-  budget = NULL,
-  unit_id = "simba:rule"
-) {
-  if (nrow(hard_examples) == 0) {
-    return(NULL)
-  }
-
+simba_build_rule_prompt <- function(hard_examples, input_names, output_col) {
   example_lines <- vector("character", nrow(hard_examples))
   for (i in seq_len(nrow(hard_examples))) {
     row <- hard_examples[i, , drop = FALSE]
@@ -707,6 +716,24 @@ generate_simba_rule <- function(
     paste(example_lines, collapse = "\n"),
     sep = "\n\n"
   )
+  list(prompt = prompt, example_lines = example_lines)
+}
+
+generate_simba_rule <- function(
+  prompt_model,
+  hard_examples,
+  input_names,
+  output_col,
+  budget = NULL,
+  unit_id = "simba:rule"
+) {
+  if (nrow(hard_examples) == 0) {
+    return(NULL)
+  }
+
+  built <- simba_build_rule_prompt(hard_examples, input_names, output_col)
+  prompt <- built$prompt
+  example_lines <- built$example_lines
 
   rule <- NULL
 
@@ -805,6 +832,1133 @@ normalize_simba_output <- function(output) {
       paste0("<unconvertible: ", class(output)[1], ">")
     }
   )
+}
+
+simba_checkpoint_project_rows <- function(records) {
+  lapply(seq_along(records), function(index) {
+    record <- records[[index]]
+    if (!is.list(record) || is.null(record$row_index)) {
+      cli::cli_abort(
+        "SIMBA evaluation returned a malformed checkpoint row",
+        class = "dsprrr_optimizer_checkpoint_malformed"
+      )
+    }
+    sanitized_pred <- tryCatch(
+      optimizer_checkpoint_sanitize(
+        record$predicted,
+        paste0("progress.evaluation_rows[[", index, "]].predicted")
+      ),
+      error = function(e) NA_character_
+    )
+    record["predicted"] <- list(sanitized_pred)
+    record$program_trace <- NULL
+    record
+  })
+}
+
+simba_sample_indices <- function(total_rows, n, seed = NULL) {
+  if (total_rows <= 0L) {
+    return(integer())
+  }
+  if (is.null(n) || n >= total_rows) {
+    return(seq_len(total_rows))
+  }
+  if (!is.null(seed)) {
+    withr::local_seed(as.integer(seed))
+  }
+  as.integer(sample(total_rows, size = min(as.integer(n), total_rows)))
+}
+
+simba_variability_from_outputs <- function(
+  minibatch,
+  valid_outputs,
+  valid_scores,
+  output_col
+) {
+  successful_runs <- length(valid_outputs)
+  if (successful_runs == 0L || nrow(minibatch) == 0L) {
+    return(tibble::tibble(
+      row_id = integer(),
+      variability = numeric(),
+      mean_score = numeric(),
+      difficulty = numeric()
+    ))
+  }
+  variability <- vector("list", nrow(minibatch))
+  for (i in seq_len(nrow(minibatch))) {
+    predictions <- lapply(valid_outputs, function(x) x[[i]])
+    normalized <- vapply(predictions, normalize_simba_output, character(1))
+    variation <- if (successful_runs > 1L) {
+      freqs <- table(normalized)
+      1 - max(freqs) / successful_runs
+    } else {
+      0
+    }
+    mean_score <- NA_real_
+    if (!is.null(output_col)) {
+      scores <- vapply(valid_scores, function(x) x[[i]], numeric(1))
+      mean_score <- if (all(is.na(scores))) {
+        NA_real_
+      } else {
+        mean(scores, na.rm = TRUE)
+      }
+    }
+    difficulty <- if (is.na(mean_score)) {
+      variation
+    } else {
+      (1 - mean_score) + variation
+    }
+    variability[[i]] <- tibble::tibble(
+      row_id = as.integer(i),
+      variability = as.numeric(variation),
+      mean_score = as.numeric(mean_score),
+      difficulty = as.numeric(difficulty)
+    )
+  }
+  purrr::list_rbind(variability)
+}
+
+simba_apply_state_to_program <- function(
+  program,
+  instructions_by_path,
+  demos_by_path,
+  is_single_root
+) {
+  out <- copy_module(program)
+  for (path in names(instructions_by_path)) {
+    target <- graph_target_module(out, path)
+    graph_set_module_instructions(target, instructions_by_path[[path]])
+  }
+  for (path in names(demos_by_path)) {
+    target <- graph_target_module(out, path)
+    target$demos <- demos_by_path[[path]]
+  }
+  if (!is_single_root) {
+    module_graph_refresh_all(out)
+  }
+  out
+}
+
+simba_checkpoint_initial_state <- function(
+  init_instructions_by_path,
+  init_demos_by_path
+) {
+  list(
+    kind = "simba_v1",
+    phase = "baseline",
+    baseline = list(
+      partial_rows = list(),
+      score = NA_real_,
+      complete = FALSE
+    ),
+    best_instructions_by_path = init_instructions_by_path,
+    best_demos_by_path = init_demos_by_path,
+    best_score = NA_real_,
+    best_complete = FALSE,
+    step = 1L,
+    steps_completed = 0L,
+    no_improvement = 0L,
+    step_stage = "minibatch",
+    minibatch_indices = NULL,
+    var_cursor = list(
+      next_candidate = 1L,
+      active_rows = list(),
+      completed_outputs = list(),
+      completed_scores = list(),
+      successful_runs = 0L
+    ),
+    hard_row_indices = integer(),
+    rule_text = NULL,
+    rule_generated = FALSE,
+    rule_history = list(),
+    path_index = 1L,
+    active_eval_rows = list(),
+    step_best_path = NULL,
+    step_best_score = NA_real_,
+    step_best_complete = FALSE,
+    step_best_instructions = NULL,
+    step_best_demos_full = NULL,
+    step_best_new_demos = list(),
+    step_best_eval_summary = NULL,
+    step_any_change = FALSE,
+    rules = character(),
+    added_demos = list(),
+    trial_records = list(),
+    termination = NULL
+  )
+}
+
+simba_eval_summary_from_result <- function(eval_result) {
+  list(
+    mean_score = as.numeric(eval_result@mean_score),
+    std_error = if (is.null(eval_result@std_error)) {
+      NA_real_
+    } else {
+      as.numeric(eval_result@std_error)
+    },
+    n_evaluated = as.integer(eval_result@n_evaluated),
+    n_errors = as.integer(eval_result@n_errors),
+    input_tokens = as.integer(eval_result@input_tokens),
+    output_tokens = as.integer(eval_result@output_tokens),
+    total_tokens = as.integer(eval_result@total_tokens),
+    total_cost = as.numeric(eval_result@total_cost),
+    provider_calls = as.integer(eval_result@provider_calls),
+    metric_calls = as.integer(eval_result@metric_calls),
+    provider_usage_unknown = isTRUE(eval_result@provider_usage_unknown),
+    tokens_unknown = isTRUE(eval_result@token_usage_unknown),
+    total_latency_ms = as.numeric(eval_result@total_latency_ms)
+  )
+}
+
+simba_eval_result_from_summary <- function(
+  summary,
+  fallback_score = NA_real_
+) {
+  if (!is.list(summary)) {
+    return(EvalResult(mean_score = fallback_score))
+  }
+  EvalResult(
+    mean_score = as.numeric(summary$mean_score %||% fallback_score),
+    std_error = as.numeric(summary$std_error %||% NA_real_),
+    n_evaluated = as.integer(summary$n_evaluated %||% 0L),
+    n_errors = as.integer(summary$n_errors %||% 0L),
+    input_tokens = as.integer(summary$input_tokens %||% 0L),
+    output_tokens = as.integer(summary$output_tokens %||% 0L),
+    total_tokens = as.integer(summary$total_tokens %||% 0L),
+    total_cost = as.numeric(summary$total_cost %||% 0),
+    provider_calls = as.integer(summary$provider_calls %||% 0L),
+    metric_calls = as.integer(summary$metric_calls %||% 0L),
+    provider_usage_unknown = isTRUE(summary$provider_usage_unknown),
+    token_usage_unknown = isTRUE(summary$tokens_unknown),
+    total_latency_ms = as.numeric(summary$total_latency_ms %||% 0)
+  )
+}
+
+simba_build_checkpoint_result_program <- function(
+  program,
+  teleprompter,
+  state,
+  budget,
+  target_paths,
+  is_single_root,
+  eff_best
+) {
+  best_program <- simba_apply_state_to_program(
+    program,
+    eff_best$instructions_by_path,
+    eff_best$demos_by_path,
+    is_single_root
+  )
+  budget_summary <- optimizer_budget_summary(budget)
+  trials <- simba_trial_records_tibble(state$trial_records)
+  best_trial <- if (nrow(trials) > 0L) {
+    which.max(replace(trials$score, is.na(trials$score), -Inf))
+  } else {
+    NULL
+  }
+  record_optimization_result(
+    best_program,
+    optimizer = "SIMBA",
+    status = if (identical(state$phase, "complete")) "completed" else "partial",
+    baseline_score = state$baseline$score,
+    best_score = eff_best$score,
+    best_trial = best_trial,
+    best_params = list(
+      rules_added = length(eff_best$rules),
+      demos_added = length(eff_best$added_demos)
+    ),
+    trials = trials,
+    lineage = list(steps_completed = as.integer(state$steps_completed)),
+    budget = budget_summary,
+    stop_reason = optimization_stop_reason(budget_summary),
+    extensions = list(
+      steps = teleprompter@max_steps,
+      patience = teleprompter@patience,
+      target_paths = target_paths,
+      best_complete = eff_best$complete,
+      resume_supported = TRUE,
+      rules = eff_best$rules,
+      demos = eff_best$added_demos
+    )
+  )
+  best_program
+}
+
+simba_validate_checkpoint_state <- function(
+  state,
+  instruction_paths,
+  demo_paths
+) {
+  expected_fields <- c(
+    "kind",
+    "phase",
+    "baseline",
+    "best_instructions_by_path",
+    "best_demos_by_path",
+    "best_score",
+    "best_complete",
+    "step",
+    "steps_completed",
+    "no_improvement",
+    "step_stage",
+    "minibatch_indices",
+    "var_cursor",
+    "hard_row_indices",
+    "rule_text",
+    "rule_generated",
+    "rule_history",
+    "path_index",
+    "active_eval_rows",
+    "step_best_path",
+    "step_best_score",
+    "step_best_complete",
+    "step_best_instructions",
+    "step_best_demos_full",
+    "step_best_new_demos",
+    "step_best_eval_summary",
+    "step_any_change",
+    "rules",
+    "added_demos",
+    "trial_records",
+    "termination"
+  )
+  instr_names <- names(state$best_instructions_by_path) %||% character()
+  demo_names <- names(state$best_demos_by_path) %||% character()
+  if (
+    !is.list(state) ||
+      !identical(names(state), expected_fields) ||
+      !identical(state$kind, "simba_v1") ||
+      !state$phase %in% c("baseline", "search", "complete") ||
+      !identical(instr_names, instruction_paths) ||
+      !identical(demo_names, demo_paths)
+  ) {
+    cli::cli_abort(
+      "SIMBA checkpoint search state is malformed",
+      class = "dsprrr_optimizer_checkpoint_malformed"
+    )
+  }
+  invisible(state)
+}
+
+simba_trial_records_tibble <- function(records) {
+  if (length(records) == 0L) {
+    return(tibble::tibble(
+      trial_id = integer(),
+      step = integer(),
+      module_path = character(),
+      score = numeric(),
+      complete = logical(),
+      rule = character(),
+      demos_added = integer()
+    ))
+  }
+  tibble::tibble(
+    trial_id = vapply(records, function(x) as.integer(x$trial_id), integer(1)),
+    step = vapply(records, function(x) as.integer(x$step), integer(1)),
+    module_path = vapply(
+      records,
+      function(x) as.character(x$module_path %||% NA_character_),
+      character(1)
+    ),
+    score = vapply(records, function(x) as.numeric(x$score), numeric(1)),
+    complete = vapply(records, function(x) isTRUE(x$complete), logical(1)),
+    rule = vapply(
+      records,
+      function(x) as.character(x$rule %||% NA_character_),
+      character(1)
+    ),
+    demos_added = vapply(
+      records,
+      function(x) as.integer(x$demos_added %||% 0L),
+      integer(1)
+    )
+  )
+}
+
+compile_simba_checkpointed <- function(
+  teleprompter,
+  program,
+  trainset,
+  valset,
+  instruction_targets,
+  demo_targets,
+  target_paths,
+  is_single_root,
+  .llm = NULL,
+  control,
+  ...
+) {
+  outer_rng <- optimizer_checkpoint_capture_rng()
+  on.exit(optimizer_checkpoint_restore_rng(outer_rng), add = TRUE)
+
+  runtime_registry <- artifact_validate_registry(control@checkpoint_registry)
+  task_runtime <- optimizer_checkpoint_effective_runtime_identity(
+    program,
+    .llm = .llm,
+    registry = runtime_registry,
+    path = "task_runtime"
+  )
+  prompt_runtime <- if (!is.null(teleprompter@prompt_model)) {
+    optimizer_checkpoint_runtime_identity(
+      teleprompter@prompt_model,
+      registry = runtime_registry,
+      path = "prompt_model"
+    )
+  } else {
+    NULL
+  }
+
+  instruction_paths <- names(instruction_targets) %||% character()
+  demo_paths <- names(demo_targets) %||% character()
+
+  init_instructions_by_path <- stats::setNames(
+    vapply(
+      instruction_paths,
+      function(path) instruction_targets[[path]]$signature@instructions,
+      character(1)
+    ),
+    instruction_paths
+  )
+  init_demos_by_path <- stats::setNames(
+    lapply(demo_paths, function(path) demo_targets[[path]]$demos %||% list()),
+    demo_paths
+  )
+
+  eval_options <- list(...)
+  if (length(eval_options) > 0L) {
+    opt_names <- names(eval_options)
+    if (is.null(opt_names) || !all(nzchar(opt_names))) {
+      cli::cli_abort(
+        "All extra evaluation options passed through {.arg ...} to checkpointed SIMBA must be named",
+        class = "dsprrr_optimizer_checkpoint_unsupported"
+      )
+    }
+    eval_options <- eval_options[order(opt_names)]
+  }
+
+  config <- list(
+    schema_version = 1L,
+    bsize = as.integer(teleprompter@bsize),
+    num_candidates = as.integer(teleprompter@num_candidates),
+    max_steps = as.integer(teleprompter@max_steps),
+    max_demos = as.integer(teleprompter@max_demos),
+    patience = as.integer(teleprompter@patience),
+    variability_temperature = teleprompter@variability_temperature,
+    seed = teleprompter@seed,
+    target_paths = target_paths,
+    task_runtime = task_runtime,
+    prompt_runtime = prompt_runtime,
+    eval_options = eval_options
+  )
+
+  initial_state <- simba_checkpoint_initial_state(
+    init_instructions_by_path,
+    init_demos_by_path
+  )
+  checkpoint_context <- optimizer_checkpoint_begin(
+    optimizer_name = "SIMBA",
+    optimizer_version = 1L,
+    program = program,
+    data = list(trainset = trainset, valset = valset),
+    metric = teleprompter@metric,
+    config = config,
+    control = control,
+    initial_state = initial_state,
+    initial_phase = "baseline"
+  )
+  if (identical(checkpoint_context$phase, "complete")) {
+    completed_state <- checkpoint_context$search_state
+    simba_validate_checkpoint_state(
+      completed_state,
+      instruction_paths,
+      demo_paths
+    )
+    return(simba_build_checkpoint_result_program(
+      program = program,
+      teleprompter = teleprompter,
+      state = completed_state,
+      budget = checkpoint_context$budget,
+      target_paths = target_paths,
+      is_single_root = is_single_root,
+      eff_best = list(
+        instructions_by_path = completed_state$best_instructions_by_path,
+        demos_by_path = completed_state$best_demos_by_path,
+        score = completed_state$best_score,
+        complete = isTRUE(completed_state$best_complete),
+        rules = completed_state$rules,
+        added_demos = completed_state$added_demos
+      )
+    ))
+  }
+
+  state <- checkpoint_context$search_state
+  simba_validate_checkpoint_state(state, instruction_paths, demo_paths)
+  budget <- checkpoint_context$budget
+  trial_log <- teleprompter_init_trial_log(control, "SIMBA")
+
+  if (isTRUE(checkpoint_context$resumed)) {
+    optimizer_checkpoint_restore_rng(checkpoint_context$rng)
+  } else if (!is.null(teleprompter@seed) && !is.na(teleprompter@seed)) {
+    set.seed(as.integer(teleprompter@seed))
+  }
+
+  input_names <- get_input_names(program$signature)
+  output_col <- get_metric_field(teleprompter@metric) %||%
+    find_output_column(trainset, input_names)
+  if (is.null(output_col)) {
+    cli::cli_warn(
+      c(
+        "No output column found in trainset",
+        "i" = "Metric will receive NULL as expected value for all examples"
+      ),
+      class = "dsprrr_missing_output_column"
+    )
+  }
+  eval_dataset <- valset %||% trainset
+
+  effective_best <- function() {
+    instr_map <- state$best_instructions_by_path
+    demos_map <- state$best_demos_by_path
+    best_score <- state$best_score
+    best_complete <- isTRUE(state$best_complete)
+    rules <- state$rules
+    added_demos <- state$added_demos
+
+    if (
+      identical(state$phase, "search") &&
+        identical(state$step_stage, "evaluate") &&
+        isTRUE(state$step_best_complete) &&
+        !is.na(state$step_best_score) &&
+        (!best_complete ||
+          is.na(best_score) ||
+          state$step_best_score > best_score)
+    ) {
+      win_path <- state$step_best_path
+      if (!is.null(win_path) && !is.null(state$step_best_instructions)) {
+        instr_map[[win_path]] <- state$step_best_instructions
+      }
+      if (!is.null(win_path) && !is.null(state$step_best_demos_full)) {
+        demos_map[[win_path]] <- state$step_best_demos_full
+      }
+      best_score <- state$step_best_score
+      best_complete <- TRUE
+      if (!is.null(state$rule_text) && nzchar(state$rule_text)) {
+        rules <- c(rules, state$rule_text)
+      }
+      if (length(state$step_best_new_demos) > 0L) {
+        added_demos <- c(added_demos, state$step_best_new_demos)
+      }
+    }
+
+    list(
+      instructions_by_path = instr_map,
+      demos_by_path = demos_map,
+      score = best_score,
+      complete = best_complete,
+      rules = rules,
+      added_demos = added_demos
+    )
+  }
+
+  current_best_program <- function(include_active_step = FALSE) {
+    if (isTRUE(include_active_step)) {
+      eff <- effective_best()
+      return(simba_apply_state_to_program(
+        program,
+        eff$instructions_by_path,
+        eff$demos_by_path,
+        is_single_root
+      ))
+    }
+    simba_apply_state_to_program(
+      program,
+      state$best_instructions_by_path,
+      state$best_demos_by_path,
+      is_single_root
+    )
+  }
+
+  save_checkpoint <- function(
+    best_prog = current_best_program(include_active_step = TRUE)
+  ) {
+    optimizer_checkpoint_write(
+      checkpoint_context,
+      phase = state$phase,
+      search_state = state,
+      lineage = list(
+        steps_completed = as.integer(state$steps_completed),
+        target_paths = target_paths,
+        rules = state$rules,
+        demos_added = length(state$added_demos)
+      ),
+      best_program = best_prog
+    )
+    invisible(NULL)
+  }
+
+  reset_step_state <- function(next_step) {
+    state$step <<- as.integer(next_step)
+    state$step_stage <<- "minibatch"
+    state["minibatch_indices"] <<- list(NULL)
+    state$var_cursor <<- list(
+      next_candidate = 1L,
+      active_rows = list(),
+      completed_outputs = list(),
+      completed_scores = list(),
+      successful_runs = 0L
+    )
+    state$hard_row_indices <<- integer()
+    state["rule_text"] <<- list(NULL)
+    state$rule_generated <<- FALSE
+    state$path_index <<- 1L
+    state$active_eval_rows <<- list()
+    state["step_best_path"] <<- list(NULL)
+    state$step_best_score <<- NA_real_
+    state$step_best_complete <<- FALSE
+    state["step_best_instructions"] <<- list(NULL)
+    state["step_best_demos_full"] <<- list(NULL)
+    state$step_best_new_demos <<- list()
+    state["step_best_eval_summary"] <<- list(NULL)
+    state$step_any_change <<- FALSE
+  }
+
+  if (!isTRUE(checkpoint_context$resumed)) {
+    save_checkpoint()
+  }
+
+  # Phase 1: Baseline evaluation
+  if (identical(state$phase, "baseline") && !optimizer_budget_stopped(budget)) {
+    baseline_eval <- optimizer_eval_program(
+      current_best_program(),
+      eval_dataset,
+      metric = teleprompter@metric,
+      .llm = .llm,
+      control = control,
+      budget = budget,
+      stage = "simba_baseline",
+      unit_id = "simba:baseline",
+      partial_records = state$baseline$partial_rows,
+      on_progress = function(rows, row_index, current_budget) {
+        state$baseline$partial_rows <<- rows
+        save_checkpoint()
+      },
+      checkpoint_projection = simba_checkpoint_project_rows,
+      ...
+    )
+    baseline_complete <- optimizer_budget_unit_completed(
+      budget,
+      "simba:baseline"
+    )
+    state$baseline$score <- baseline_eval@mean_score
+    state$baseline$complete <- baseline_complete
+    if (
+      baseline_complete ||
+        !optimizer_budget_stopped(budget) ||
+        length(state$baseline$partial_rows) > 0L ||
+        !is.na(baseline_eval@mean_score)
+    ) {
+      state$best_score <- baseline_eval@mean_score
+      state$best_complete <- baseline_complete
+      state$trial_records <- list(list(
+        trial_id = 1L,
+        step = 0L,
+        module_path = if (is_single_root) "$" else NA_character_,
+        score = state$best_score,
+        complete = state$best_complete,
+        rule = NA_character_,
+        demos_added = 0L
+      ))
+    }
+    if (baseline_complete || !optimizer_budget_stopped(budget)) {
+      state$phase <- "search"
+    }
+    save_checkpoint()
+  }
+
+  # Phase 2: Step loop
+  while (
+    identical(state$phase, "search") &&
+      !optimizer_budget_stopped(budget) &&
+      state$step <= teleprompter@max_steps
+  ) {
+    step <- as.integer(state$step)
+
+    # 2a: Sample minibatch indices once per step
+    if (identical(state$step_stage, "minibatch")) {
+      state$minibatch_indices <- simba_sample_indices(
+        nrow(trainset),
+        n = min(teleprompter@bsize, nrow(trainset)),
+        seed = if (!is.null(teleprompter@seed)) {
+          teleprompter@seed + step
+        } else {
+          NULL
+        }
+      )
+      state$step_stage <- "variability"
+      save_checkpoint()
+    }
+    minibatch <- trainset[state$minibatch_indices, , drop = FALSE]
+
+    # 2b: Variability sampling (num_candidates runs on minibatch)
+    if (identical(state$step_stage, "variability")) {
+      var_program <- current_best_program()
+      if (!is.null(teleprompter@variability_temperature)) {
+        for (node in named_modules(
+          var_program,
+          include_root = TRUE,
+          boundaries = "cross"
+        )) {
+          params <- node$config$params %||% list()
+          params$temperature <- teleprompter@variability_temperature
+          node$config$params <- params
+        }
+      }
+
+      while (
+        state$var_cursor$next_candidate <= teleprompter@num_candidates &&
+          !optimizer_budget_stopped(budget)
+      ) {
+        c_idx <- as.integer(state$var_cursor$next_candidate)
+        var_unit_id <- paste0("simba:step:", step, ":variability:", c_idx)
+        var_eval <- tryCatch(
+          with_rollout_scope(
+            var_unit_id,
+            optimizer_eval_program(
+              var_program,
+              minibatch,
+              metric = teleprompter@metric,
+              .llm = .llm,
+              control = control,
+              budget = budget,
+              stage = paste0("simba_variability_", step),
+              unit_id = var_unit_id,
+              partial_records = state$var_cursor$active_rows,
+              on_progress = function(rows, row_index, current_budget) {
+                state$var_cursor$active_rows <<- rows
+                save_checkpoint()
+              },
+              checkpoint_projection = simba_checkpoint_project_rows
+            )
+          ),
+          error = function(e) {
+            cli::cli_warn(
+              c(
+                "SIMBA candidate run {c_idx}/{teleprompter@num_candidates} failed",
+                "x" = "{conditionMessage(e)}",
+                "i" = "Continuing with remaining candidates"
+              ),
+              class = "dsprrr_simba_candidate_warning"
+            )
+            NULL
+          }
+        )
+
+        var_complete <- optimizer_budget_unit_completed(budget, var_unit_id)
+        if (
+          !is.null(var_eval) &&
+            !var_complete &&
+            optimizer_budget_stopped(budget)
+        ) {
+          save_checkpoint()
+          break
+        }
+
+        if (!is.null(var_eval) && var_eval@n_evaluated > 0L) {
+          preds_i <- rep(list(NA), nrow(minibatch))
+          scores_i <- rep(NA_real_, nrow(minibatch))
+          for (row in state$var_cursor$active_rows) {
+            r_idx <- as.integer(row$row_index)
+            if (!is.na(r_idx) && r_idx >= 1L && r_idx <= nrow(minibatch)) {
+              preds_i[[r_idx]] <- row$predicted
+              scores_i[[r_idx]] <- as.numeric(row$score)
+            }
+          }
+          state$var_cursor$completed_outputs[[
+            length(state$var_cursor$completed_outputs) + 1L
+          ]] <- preds_i
+          state$var_cursor$completed_scores[[
+            length(state$var_cursor$completed_scores) + 1L
+          ]] <- scores_i
+          state$var_cursor$successful_runs <- as.integer(
+            state$var_cursor$successful_runs + 1L
+          )
+        }
+
+        state$var_cursor$active_rows <- list()
+        state$var_cursor$next_candidate <- as.integer(c_idx + 1L)
+        save_checkpoint()
+      }
+
+      if (
+        state$var_cursor$next_candidate <= teleprompter@num_candidates ||
+          optimizer_budget_stopped(budget)
+      ) {
+        break
+      }
+
+      if (state$var_cursor$successful_runs == 0L) {
+        cli::cli_abort(
+          c(
+            "All {teleprompter@num_candidates} SIMBA candidate runs failed",
+            "i" = "Check LLM configuration and network connectivity"
+          ),
+          class = "dsprrr_simba_all_candidates_failed"
+        )
+      }
+
+      variability <- simba_variability_from_outputs(
+        minibatch,
+        state$var_cursor$completed_outputs,
+        state$var_cursor$completed_scores,
+        output_col = output_col
+      )
+      max_hard <- max(1L, min(teleprompter@max_demos, nrow(minibatch)))
+      if (nrow(variability) == 0L) {
+        cli::cli_warn("No hard examples identified; stopping early")
+        state$phase <- "complete"
+        state$termination <- "no_hard_examples"
+        save_checkpoint()
+        break
+      }
+      ordered <- order(variability$difficulty, decreasing = TRUE)
+      ordered <- ordered[seq_len(min(max_hard, length(ordered)))]
+      state$hard_row_indices <- as.integer(variability$row_id[ordered])
+      state$step_stage <- "rule"
+      save_checkpoint()
+    }
+
+    hard_examples <- minibatch[state$hard_row_indices, , drop = FALSE]
+
+    # 2c: Rule generation
+    if (identical(state$step_stage, "rule")) {
+      if (optimizer_budget_stopped(budget)) {
+        break
+      }
+      rule_unit_id <- paste0("simba:step:", step, ":rule")
+      rule_built <- simba_build_rule_prompt(
+        hard_examples,
+        input_names = input_names,
+        output_col = output_col
+      )
+      rule_prompt <- rule_built$prompt
+      fallback_rule <- paste("SIMBA rule:", rule_built$example_lines[1L])
+      rule_chat <- NULL
+      if (!is.null(teleprompter@prompt_model)) {
+        rule_chat <- clone_ellmer_chat(
+          teleprompter@prompt_model,
+          arg = "prompt_model",
+          reset_turns = FALSE
+        )
+        if (
+          length(state$rule_history) > 0L && is.function(rule_chat$set_turns)
+        ) {
+          base_turns <- if (is.function(rule_chat$get_turns)) {
+            tryCatch(rule_chat$get_turns(), error = function(e) list())
+          } else {
+            list()
+          }
+          replayed <- unlist(
+            lapply(state$rule_history, function(entry) {
+              list(
+                ellmer::UserTurn(entry$prompt),
+                ellmer::AssistantTurn(entry$response)
+              )
+            }),
+            recursive = FALSE
+          )
+          rule_chat$set_turns(c(base_turns, replayed))
+        }
+      }
+      rule_text <- generate_simba_rule(
+        rule_chat,
+        hard_examples,
+        input_names = input_names,
+        output_col = output_col,
+        budget = budget,
+        unit_id = rule_unit_id
+      )
+      if (
+        !is.null(teleprompter@prompt_model) &&
+          !optimizer_budget_unit_completed(budget, rule_unit_id) &&
+          optimizer_budget_stopped(budget)
+      ) {
+        save_checkpoint()
+        break
+      }
+      if (
+        !is.null(teleprompter@prompt_model) &&
+          !is.null(rule_text) &&
+          nzchar(rule_text) &&
+          !identical(rule_text, fallback_rule)
+      ) {
+        state$rule_history <- append(
+          state$rule_history,
+          list(list(prompt = rule_prompt, response = as.character(rule_text)))
+        )
+      }
+      state["rule_text"] <- list(rule_text)
+      state$rule_generated <- TRUE
+      state$step_stage <- "evaluate"
+      state$path_index <- 1L
+      state$active_eval_rows <- list()
+      state$step_best_score <- if (isTRUE(state$best_complete)) {
+        state$best_score
+      } else {
+        NA_real_
+      }
+      state$step_best_complete <- FALSE
+      state$step_any_change <- FALSE
+      save_checkpoint()
+    }
+
+    # 2d: Candidate evaluation across target paths
+    if (identical(state$step_stage, "evaluate")) {
+      step_stopped_incomplete <- FALSE
+      while (
+        state$path_index <= length(target_paths) &&
+          !optimizer_budget_stopped(budget)
+      ) {
+        path <- target_paths[[state$path_index]]
+        candidate <- current_best_program()
+        target_mod <- graph_target_module(candidate, path)
+        path_rule_applied <- FALSE
+        updated_instr <- NULL
+
+        if (
+          path %in%
+            instruction_paths &&
+            !is.null(state$rule_text) &&
+            nzchar(state$rule_text)
+        ) {
+          existing_instr <- target_mod$signature@instructions
+          updated_instr <- if (nzchar(existing_instr)) {
+            paste(existing_instr, state$rule_text, sep = "\n\n")
+          } else {
+            state$rule_text
+          }
+          graph_set_module_instructions(target_mod, updated_instr)
+          path_rule_applied <- TRUE
+        }
+
+        new_demos <- list()
+        updated_demos_full <- NULL
+        if (
+          path %in%
+            demo_paths &&
+            !is.null(output_col) &&
+            teleprompter@max_demos > 0L
+        ) {
+          demo_match <- if (is_single_root) {
+            list(matched = TRUE, output_col = output_col)
+          } else {
+            graph_signature_matches_trainset(
+              target_mod$signature,
+              hard_examples,
+              root_signature = program$signature,
+              output_col = output_col
+            )
+          }
+          if (isTRUE(demo_match$matched)) {
+            new_demos <- format_trainset_as_demos(
+              hard_examples,
+              target_mod$signature,
+              output_col = demo_match$output_col
+            )
+            for (d_idx in seq_along(new_demos)) {
+              new_demos[[d_idx]]$source <- "simba"
+              new_demos[[d_idx]]$step <- step
+            }
+            updated_demos_full <- apply_simba_demos(
+              target_mod$demos,
+              new_demos,
+              teleprompter@max_demos
+            )
+            target_mod$demos <- updated_demos_full
+          }
+        }
+
+        if (!path_rule_applied && length(new_demos) == 0L) {
+          state$path_index <- as.integer(state$path_index + 1L)
+          state$active_eval_rows <- list()
+          save_checkpoint()
+          next
+        }
+        state$step_any_change <- TRUE
+        if (!is_single_root) {
+          module_graph_refresh_all(candidate)
+        }
+
+        candidate_unit_id <- if (is_single_root) {
+          paste0("simba:step:", step, ":candidate")
+        } else {
+          paste0("simba:step:", step, ":path:", path, ":candidate")
+        }
+        eval_result <- optimizer_eval_program(
+          candidate,
+          eval_dataset,
+          metric = teleprompter@metric,
+          .llm = .llm,
+          control = control,
+          budget = budget,
+          stage = "simba_candidate",
+          unit_id = candidate_unit_id,
+          partial_records = state$active_eval_rows,
+          on_progress = function(rows, row_index, current_budget) {
+            state$active_eval_rows <<- rows
+            save_checkpoint()
+          },
+          checkpoint_projection = simba_checkpoint_project_rows,
+          ...
+        )
+        candidate_complete <- optimizer_budget_unit_completed(
+          budget,
+          candidate_unit_id
+        )
+        if (!candidate_complete) {
+          step_stopped_incomplete <- TRUE
+          save_checkpoint()
+          break
+        }
+
+        score <- eval_result@mean_score
+        state$trial_records[[length(state$trial_records) + 1L]] <- list(
+          trial_id = length(state$trial_records) + 1L,
+          step = step,
+          module_path = path,
+          score = score,
+          complete = candidate_complete,
+          rule = if (path_rule_applied) state$rule_text else NA_character_,
+          demos_added = length(new_demos)
+        )
+
+        if (
+          !is.na(score) &&
+            (!isTRUE(state$step_best_complete) ||
+              is.na(state$step_best_score) ||
+              score > state$step_best_score)
+        ) {
+          state$step_best_path <- path
+          state$step_best_score <- score
+          state$step_best_complete <- TRUE
+          state["step_best_instructions"] <- list(updated_instr)
+          state["step_best_demos_full"] <- list(updated_demos_full)
+          state$step_best_new_demos <- new_demos
+          state["step_best_eval_summary"] <- list(
+            simba_eval_summary_from_result(eval_result)
+          )
+        }
+
+        state$active_eval_rows <- list()
+        state$path_index <- as.integer(state$path_index + 1L)
+        save_checkpoint()
+      }
+
+      if (
+        isTRUE(step_stopped_incomplete) ||
+          state$path_index <= length(target_paths)
+      ) {
+        break
+      }
+
+      if (!isTRUE(state$step_any_change)) {
+        cli::cli_warn("No rule or demos generated; stopping early")
+        state$phase <- "complete"
+        state$termination <- "no_change"
+        save_checkpoint()
+        break
+      }
+
+      improved <- isTRUE(state$step_best_complete) &&
+        !is.na(state$step_best_score) &&
+        (!isTRUE(state$best_complete) ||
+          is.na(state$best_score) ||
+          state$step_best_score > state$best_score)
+      state$steps_completed <- step
+
+      if (!improved) {
+        state$no_improvement <- as.integer(state$no_improvement + 1L)
+        if (state$no_improvement >= teleprompter@patience) {
+          cli::cli_alert_info(
+            "No improvement for {state$no_improvement} step{?s}. Stopping early."
+          )
+          state$phase <- "complete"
+          state$termination <- "patience"
+          save_checkpoint()
+          break
+        }
+        reset_step_state(step + 1L)
+        save_checkpoint()
+        next
+      }
+
+      state$no_improvement <- 0L
+      win_path <- state$step_best_path
+      if (!is.null(state$step_best_instructions)) {
+        state$best_instructions_by_path[[
+          win_path
+        ]] <- state$step_best_instructions
+      }
+      if (!is.null(state$step_best_demos_full)) {
+        state$best_demos_by_path[[win_path]] <- state$step_best_demos_full
+      }
+      state$best_score <- state$step_best_score
+      state$best_complete <- TRUE
+      if (!is.null(state$rule_text) && nzchar(state$rule_text)) {
+        state$rules <- c(state$rules, state$rule_text)
+      }
+      if (length(state$step_best_new_demos) > 0L) {
+        state$added_demos <- c(state$added_demos, state$step_best_new_demos)
+      }
+      if (!is.null(trial_log)) {
+        trial <- create_trial(
+          optimizer_name = "SIMBA",
+          params = list(
+            step = step,
+            bsize = teleprompter@bsize,
+            num_candidates = teleprompter@num_candidates,
+            hard_examples = nrow(hard_examples),
+            rule = state$rule_text,
+            demos_added = length(state$step_best_new_demos)
+          )
+        )
+        trial <- complete_trial(
+          trial,
+          simba_eval_result_from_summary(
+            state$step_best_eval_summary,
+            fallback_score = state$best_score
+          ),
+          compiled_artifact_ref = NULL
+        )
+        trial_log$add_trial(trial)
+      }
+      reset_step_state(step + 1L)
+      save_checkpoint()
+    }
+  }
+
+  completed_search <- identical(state$phase, "complete") ||
+    (identical(state$phase, "search") &&
+      state$step > teleprompter@max_steps &&
+      !optimizer_budget_stopped(budget))
+  if (completed_search) {
+    state$phase <- "complete"
+  }
+
+  eff_best <- effective_best()
+  best_program <- simba_build_checkpoint_result_program(
+    program = program,
+    teleprompter = teleprompter,
+    state = state,
+    budget = budget,
+    target_paths = target_paths,
+    is_single_root = is_single_root,
+    eff_best = eff_best
+  )
+  if (!is.null(trial_log)) {
+    trial_log$save()
+  }
+  save_checkpoint(best_program)
+  best_program
 }
 
 # Print a SIMBA object through its S7 method.

@@ -593,7 +593,7 @@ artifact_serialize_state <- function(
       registry,
       trusted,
       exclusions,
-      drop_runtime_names = FALSE
+      drop_runtime_names = TRUE
     )
   })
   names(values) <- names

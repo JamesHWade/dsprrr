@@ -536,3 +536,503 @@ test_that("SIMBA preserves and reports a complete baseline over a biased partial
   trials_path <- file.path(log_dir, "trials.jsonl")
   expect_length(dsprrr:::read_trials_jsonl(trials_path), 0L)
 })
+
+test_that("SIMBA checkpoint resumes across baseline, variability, rule, and candidate rows with exact parity", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  make_chats <- function() {
+    task_calls <- new.env(parent = emptyenv())
+    task_calls$n <- 0L
+    rule_calls <- new.env(parent = emptyenv())
+    rule_calls$n <- 0L
+
+    task_chat <- new_test_chat(
+      chat_structured = function(prompt, type, ...) {
+        task_calls$n <- task_calls$n + 1L
+        if (grepl("Always reply yes", prompt, fixed = TRUE)) {
+          list(answer = "yes")
+        } else {
+          list(answer = "no")
+        }
+      }
+    )
+    prompt_chat <- new_test_chat(
+      chat = function(prompt, ...) {
+        rule_calls$n <- rule_calls$n + 1L
+        "Always reply yes"
+      }
+    )
+    list(
+      task_chat = task_chat,
+      prompt_chat = prompt_chat,
+      task_calls = task_calls,
+      rule_calls = rule_calls
+    )
+  }
+
+  dataset <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("yes", "yes", "yes")
+  )
+  program <- module(signature("question -> answer", instructions = "Baseline"))
+
+  # Uninterrupted checkpointed run
+  full_path <- withr::local_tempfile(fileext = ".rds")
+  unlink(full_path)
+  full_chats <- make_chats()
+  full_registry <- list(
+    task_chat = full_chats$task_chat,
+    prompt_chat = full_chats$prompt_chat
+  )
+  tp_full <- SIMBA(
+    metric = metric_exact_match(field = "answer"),
+    bsize = 2L,
+    num_candidates = 2L,
+    max_steps = 1L,
+    max_demos = 1L,
+    prompt_model = full_chats$prompt_chat,
+    seed = 17L
+  )
+  full_compiled <- compile(
+    program,
+    tp_full,
+    dataset,
+    .llm = full_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = full_path,
+      checkpoint_registry = full_registry
+    )
+  )
+  full_res <- optimization_result(full_compiled)
+  expect_identical(full_res$status, "completed")
+  expect_equal(full_res$best_score, 1)
+  expect_true(grepl(
+    "Always reply yes",
+    full_compiled$signature@instructions,
+    fixed = TRUE
+  ))
+  expect_length(full_compiled$demos, 1L)
+
+  # Multi-stage interrupted & resumed run
+  res_path <- withr::local_tempfile(fileext = ".rds")
+  unlink(res_path)
+  res_chats <- make_chats()
+  res_registry <- list(
+    task_chat = res_chats$task_chat,
+    prompt_chat = res_chats$prompt_chat
+  )
+  tp_res <- SIMBA(
+    metric = metric_exact_match(field = "answer"),
+    bsize = 2L,
+    num_candidates = 2L,
+    max_steps = 1L,
+    max_demos = 1L,
+    prompt_model = res_chats$prompt_chat,
+    seed = 17L
+  )
+
+  # Stage 1: stop mid-baseline (1 of 3 rows)
+  p1 <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      max_metric_calls = 1L
+    )
+  )
+  expect_identical(optimization_result(p1)$status, "partial")
+  expect_identical(res_chats$task_calls$n, 1L)
+  expect_identical(res_chats$rule_calls$n, 0L)
+
+  # Stage 2: resume through baseline (3) + variability candidate 1 (2) + 1 row of candidate 2 (6 total)
+  p2 <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE,
+      max_metric_calls = 6L
+    )
+  )
+  expect_identical(optimization_result(p2)$status, "partial")
+  expect_identical(res_chats$task_calls$n, 6L)
+  expect_identical(res_chats$rule_calls$n, 0L)
+
+  # Stage 3: resume through variability (7) + rule generation (1) + 1 row of candidate eval (8 metric calls)
+  p3 <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE,
+      max_metric_calls = 8L
+    )
+  )
+  expect_identical(optimization_result(p3)$status, "partial")
+  expect_identical(res_chats$rule_calls$n, 1L)
+  expect_identical(res_chats$task_calls$n, 8L)
+
+  # Stage 4: raise limits and finish
+  resumed <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE,
+      max_metric_calls = 100L
+    )
+  )
+  resumed_res <- optimization_result(resumed)
+  expect_identical(resumed_res$status, "completed")
+  expect_identical(
+    resumed$signature@instructions,
+    full_compiled$signature@instructions
+  )
+  expect_identical(resumed$demos, full_compiled$demos)
+  expect_identical(resumed_res$best_score, full_res$best_score)
+  expect_identical(resumed_res$trials, full_res$trials)
+  expect_identical(res_chats$task_calls$n, full_chats$task_calls$n)
+  expect_identical(res_chats$rule_calls$n, full_chats$rule_calls$n)
+  expect_identical(
+    resumed_res$budget$metric_calls,
+    full_res$budget$metric_calls
+  )
+
+  # Completed checkpoint returns immediately without repeating calls
+  before_task <- res_chats$task_calls$n
+  before_rule <- res_chats$rule_calls$n
+  cached <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE
+    )
+  )
+  expect_identical(res_chats$task_calls$n, before_task)
+  expect_identical(res_chats$rule_calls$n, before_rule)
+  expect_identical(
+    cached$signature@instructions,
+    full_compiled$signature@instructions
+  )
+  # Resuming a completed checkpoint reconstructs full optimization_result() metadata
+  expect_identical(
+    optimization_result(cached)$best_params,
+    optimization_result(resumed)$best_params
+  )
+  expect_identical(
+    optimization_result(cached)$trials,
+    optimization_result(resumed)$trials
+  )
+  expect_identical(
+    optimization_result(cached)$extensions$simba$rules,
+    optimization_result(resumed)$extensions$simba$rules
+  )
+  expect_identical(
+    optimization_result(cached)$extensions$simba$demos,
+    optimization_result(resumed)$extensions$simba$demos
+  )
+
+  # Fingerprint mismatch rejected cleanly
+  tp_bad <- SIMBA(
+    metric = metric_exact_match(field = "answer"),
+    bsize = 3L,
+    num_candidates = 2L,
+    max_steps = 1L,
+    max_demos = 1L,
+    prompt_model = res_chats$prompt_chat,
+    seed = 17L
+  )
+  expect_error(
+    compile(
+      program,
+      tp_bad,
+      dataset,
+      .llm = res_chats$task_chat,
+      control = optimizer_control(
+        checkpoint_path = res_path,
+        checkpoint_registry = res_registry,
+        resume = TRUE
+      )
+    ),
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+})
+
+test_that("checkpointed SIMBA promotes completed step improvement at budget boundary and restores rule history on resume", {
+  dir <- local_private_storage_dir()
+  path <- file.path(dir, "simba-boundary-history.rds")
+
+  dataset <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("yes", "yes", "yes"),
+    stringsAsFactors = FALSE
+  )
+  program <- module(signature("question -> answer", instructions = "Baseline"))
+
+  make_task_chat <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(prompt, ...) {
+        has_r2 <- grepl("Rule two", prompt, fixed = TRUE)
+        has_r1 <- grepl("Rule one", prompt, fixed = TRUE)
+        if (has_r2) {
+          list(answer = "yes")
+        } else if (has_r1) {
+          if (grepl("q1|q2", prompt)) {
+            list(answer = "yes")
+          } else {
+            list(answer = "no")
+          }
+        } else {
+          list(answer = "no")
+        }
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_task_chat()
+    })
+    ch
+  }
+
+  seen_turn_counts <- integer()
+  make_prompt_chat <- function() {
+    ch <- new_test_chat()
+    override_test_chat_method(ch, "chat", function(prompt, ...) {
+      prior_n <- length(ch$get_turns())
+      seen_turn_counts <<- c(seen_turn_counts, prior_n)
+      if (prior_n == 0L) "Rule one" else "Rule two"
+    })
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_prompt_chat()
+    })
+    ch
+  }
+
+  # Process 1: baseline (3) + variability (2*2 = 4) + candidate (3) = 10 metric calls.
+  # Budget stops right after step 1 candidate finishes!
+  task1 <- make_task_chat()
+  prompt1 <- make_prompt_chat()
+  metric <- metric_exact_match(field = "answer")
+  reg1 <- list(task = task1, prompt = prompt1, metric = metric)
+  tp1 <- SIMBA(
+    metric = metric,
+    bsize = 2L,
+    num_candidates = 2L,
+    max_steps = 2L,
+    max_demos = 0L,
+    prompt_model = prompt1,
+    seed = 23L
+  )
+
+  p1 <- compile(
+    program,
+    tp1,
+    dataset,
+    .llm = task1,
+    control = optimizer_control(
+      max_metric_calls = 10L,
+      checkpoint_path = path,
+      checkpoint_registry = reg1
+    )
+  )
+  # Completed step 1 improvement MUST be returned immediately (not withheld!)
+  expect_identical(optimization_result(p1)$status, "partial")
+  expect_true(grepl("Rule one", p1$signature@instructions, fixed = TRUE))
+  expect_equal(optimization_result(p1)$best_score, 2 / 3, tolerance = 1e-12)
+  expect_identical(seen_turn_counts, 0L)
+
+  # Process 2 (fresh prompt_model with 0 turns): must restore step 1's rule turns
+  # so step 2 sees prior_n == 2L and generates "Rule two".
+  task2 <- make_task_chat()
+  prompt2 <- make_prompt_chat()
+  reg2 <- list(task = task2, prompt = prompt2, metric = metric)
+  tp2 <- SIMBA(
+    metric = metric,
+    bsize = 2L,
+    num_candidates = 2L,
+    max_steps = 2L,
+    max_demos = 0L,
+    prompt_model = prompt2,
+    seed = 23L
+  )
+  resumed <- compile(
+    program,
+    tp2,
+    dataset,
+    .llm = task2,
+    control = optimizer_control(
+      max_metric_calls = 100L,
+      checkpoint_path = path,
+      checkpoint_registry = reg2,
+      resume = TRUE
+    )
+  )
+  expect_identical(optimization_result(resumed)$status, "completed")
+  expect_identical(seen_turn_counts, c(0L, 2L))
+  expect_true(grepl("Rule two", resumed$signature@instructions, fixed = TRUE))
+  expect_equal(optimization_result(resumed)$best_score, 1)
+})
+
+test_that("checkpointed SIMBA trial logs preserve winning evaluation statistics", {
+  dir <- local_private_storage_dir()
+  ckpt_path <- file.path(dir, "simba-trial-log.rds")
+  log_dir <- file.path(dir, "logs")
+
+  dataset <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("yes", "yes", "yes"),
+    stringsAsFactors = FALSE
+  )
+  program <- module(signature("question -> answer", instructions = "Baseline"))
+
+  make_chat <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(prompt, ...) {
+        if (grepl("Always say yes", prompt, fixed = TRUE)) {
+          list(answer = "yes")
+        } else {
+          list(answer = "no")
+        }
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) make_chat())
+    ch
+  }
+  prompt_chat <- new_test_chat(chat = function(...) "Always say yes")
+  task_chat <- make_chat()
+  metric <- metric_exact_match(field = "answer")
+  reg <- list(task = task_chat, prompt = prompt_chat, metric = metric)
+
+  tp <- SIMBA(
+    metric = metric,
+    bsize = 2L,
+    num_candidates = 2L,
+    max_steps = 1L,
+    max_demos = 0L,
+    prompt_model = prompt_chat,
+    seed = 31L
+  )
+
+  compile(
+    program,
+    tp,
+    dataset,
+    .llm = task_chat,
+    control = optimizer_control(
+      checkpoint_path = ckpt_path,
+      checkpoint_registry = reg,
+      log_dir = log_dir
+    )
+  )
+
+  journal_path <- file.path(log_dir, "trials.jsonl")
+  expect_true(file.exists(journal_path))
+  logged <- read_trials_jsonl(journal_path)
+  expect_length(logged, 1L)
+  expect_identical(logged[[1L]]@metric_summary$n_evaluated, 3L)
+  expect_identical(logged[[1L]]@metric_summary$n_errors, 0L)
+  expect_equal(logged[[1L]]@metric_summary$mean_score, 1)
+  expect_identical(logged[[1L]]@cost_summary$metric_calls, 3L)
+  expect_identical(logged[[1L]]@cost_summary$provider_calls, 3L)
+})
+
+test_that("checkpointed SIMBA retains partial baseline score and trial when budget expires mid-baseline", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  dir <- local_private_storage_dir()
+  ckpt_path <- file.path(dir, "simba-partial-baseline.rds")
+
+  program <- module(signature("question -> answer"))
+  dataset <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("yes", "no", "no"),
+    stringsAsFactors = FALSE
+  )
+
+  eval_calls <- 0L
+  make_chat <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(prompt, ...) {
+        eval_calls <<- eval_calls + 1L
+        list(answer = "yes")
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) make_chat())
+    ch
+  }
+  task_chat <- make_chat()
+  metric <- metric_exact_match(field = "answer")
+  reg <- list(task = task_chat, metric = metric)
+
+  tp <- SIMBA(
+    metric = metric,
+    bsize = 2L,
+    num_candidates = 2L,
+    max_steps = 1L,
+    max_demos = 0L,
+    seed = 41L
+  )
+
+  # Interrupt after 1 of 3 baseline rows (row 1 scores 1)
+  partial <- compile(
+    program,
+    tp,
+    dataset,
+    .llm = task_chat,
+    control = optimizer_control(
+      checkpoint_path = ckpt_path,
+      checkpoint_registry = reg,
+      max_metric_calls = 1L
+    )
+  )
+  partial_res <- optimization_result(partial)
+  expect_identical(partial_res$status, "partial")
+  expect_equal(partial_res$baseline_score, 1)
+  expect_equal(partial_res$best_score, 1)
+  expect_false(isTRUE(partial_res$extensions$simba$best_complete))
+  expect_identical(nrow(partial_res$trials), 1L)
+  expect_equal(partial_res$trials$score[[1L]], 1)
+  expect_false(isTRUE(partial_res$trials$complete[[1L]]))
+  saved <- optimizer_checkpoint_read(ckpt_path)$progress$search_state
+  expect_identical(saved$phase, "baseline")
+
+  # Resuming completes remaining 2 baseline rows without repeating row 1
+  resumed <- compile(
+    program,
+    tp,
+    dataset,
+    .llm = task_chat,
+    control = optimizer_control(
+      checkpoint_path = ckpt_path,
+      checkpoint_registry = reg,
+      resume = TRUE,
+      max_metric_calls = 3L
+    )
+  )
+  expect_identical(eval_calls, 3L)
+  resumed_res <- optimization_result(resumed)
+  expect_equal(resumed_res$baseline_score, 1 / 3)
+  expect_equal(resumed_res$best_score, 1 / 3)
+  expect_true(isTRUE(resumed_res$extensions$simba$best_complete))
+  expect_identical(nrow(resumed_res$trials), 1L)
+  expect_true(isTRUE(resumed_res$trials$complete[[1L]]))
+})
