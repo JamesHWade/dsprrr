@@ -1930,3 +1930,45 @@ test_that("adapter_batch_runtime rejects finite timeouts before falling back to 
     class = "dsprrr_concurrency_unsupported_error"
   )
 })
+
+test_that("adapter configuration checks dispatch before provider work", {
+  bad <- ChatAdapter(fallback_adapter = Adapter())
+  sig <- signature("q -> answer")
+  expect_error(
+    module(sig, config = list(adapter = bad)),
+    class = "dsprrr_adapter_config_error"
+  )
+  expect_error(with_adapter(bad, 1), class = "dsprrr_adapter_config_error")
+  expect_error(local_adapter(Adapter()), class = "dsprrr_adapter_config_error")
+  custom <- S7::new_class("ExampleAdapter", parent = Adapter)
+  S7::method(adapter_format, custom) <- function(
+    adapter,
+    signature,
+    inputs,
+    demos = list(),
+    ...
+  ) {
+    inputs$q
+  }
+  mod <- module(sig)
+  expect_error(
+    mod$apply_optimization_params(list(adapter = custom())),
+    class = "dsprrr_adapter_config_error"
+  )
+  S7::method(adapter_parse, custom) <- function(
+    adapter,
+    response,
+    output_type,
+    ...
+  ) {
+    list(answer = response)
+  }
+  mod$apply_optimization_params(list(adapter = custom()))
+  ch <- new_test_chat(chat = function(prompt, ...) as.character(prompt))
+  expect_identical(
+    run(mod, q = "yes", .llm = ch, .cache = FALSE),
+    list(answer = "yes")
+  )
+  mod$apply_optimization_params(list(adapter = NULL))
+  expect_null(resolve_module_adapter(mod))
+})

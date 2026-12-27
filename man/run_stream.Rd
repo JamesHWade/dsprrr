@@ -33,6 +33,9 @@ use synchronous \code{\link[=run]{run()}} for scalar root ReAct or RLM continuat
 The output, invisibly, in the same form as \code{\link[=run]{run()}} returns it.
 }
 \description{
+With an active adapter, matching listeners receive each parsed field once
+after completion, including in pipelines.
+
 \code{run_stream()} runs a module or pipeline like \code{\link[=run]{run()}}, but sends output
 text to \code{\link[=stream_listener]{stream_listener()}} callbacks as it is produced and reports
 progress through \code{on_status}. It is dsprrr's counterpart to DSPy's

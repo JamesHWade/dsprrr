@@ -183,7 +183,10 @@ test_that("portable artifacts preserve built-in adapters and nested fallbacks", 
   )
   path <- withr::local_tempfile(fileext = ".rds")
   make_program <- function(adapter) {
-    module(signature("q -> answer"), config = list(adapter = adapter))
+    # Older artifacts may contain a bare Adapter, even though it cannot run.
+    program <- module(signature("q -> answer"))
+    program$config$adapter <- adapter
+    program
   }
 
   for (adapter in list(Adapter(), ChatAdapter(), JSONAdapter(), json, nested)) {

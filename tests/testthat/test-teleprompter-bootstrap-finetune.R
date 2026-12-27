@@ -679,6 +679,22 @@ test_that("BootstrapFinetune formats records through active adapters and rejects
 
   # 3. Unsupported custom Adapter subclass is rejected before provider work
   custom_adapter_cls <- S7::new_class("TestCustomAdapter", parent = Adapter)
+  S7::method(adapter_format, custom_adapter_cls) <- function(
+    adapter,
+    signature,
+    inputs,
+    ...
+  ) {
+    "test"
+  }
+  S7::method(adapter_parse, custom_adapter_cls) <- function(
+    adapter,
+    response,
+    output_type,
+    ...
+  ) {
+    list(answer = response)
+  }
   custom_mod <- module(
     signature("question -> answer"),
     config = list(adapter = custom_adapter_cls())

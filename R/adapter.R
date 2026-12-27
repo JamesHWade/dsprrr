@@ -7,6 +7,11 @@
 #' rendered for a language model and how responses are parsed back into typed R
 #' values (analogous to DSPy's `Adapter` layer).
 #'
+#' Custom subclasses of Adapter must implement both [adapter_format()] and
+#' [adapter_parse()]. Formatting returns one prompt string and accepts
+#' `template_prompt` through `...`. Parsing returns a typed prediction.
+#' The base class alone cannot execute a request.
+#'
 #' Built-in adapters:
 #' - [JSONAdapter()]: prefers `ellmer`'s native structured outputs
 #'   (`chat_structured()`), with automatic fallback to text JSON extraction and
@@ -939,24 +944,14 @@ S7::method(adapter_parse, JSONAdapter) <- function(
 #'   get_adapter()
 #' })
 with_adapter <- function(adapter, code) {
-  if (!is.null(adapter) && !S7::S7_inherits(adapter, Adapter)) {
-    cli::cli_abort(
-      "{.arg adapter} must be an Adapter object or {.code NULL}",
-      class = "dsprrr_adapter_config_error"
-    )
-  }
+  validate_adapter(adapter)
   with_dsprrr_context(list(adapter = adapter), code)
 }
 
 #' @rdname with_adapter
 #' @export
 local_adapter <- function(adapter, .env = parent.frame()) {
-  if (!is.null(adapter) && !S7::S7_inherits(adapter, Adapter)) {
-    cli::cli_abort(
-      "{.arg adapter} must be an Adapter object or {.code NULL}",
-      class = "dsprrr_adapter_config_error"
-    )
-  }
+  validate_adapter(adapter)
   local_dsprrr_context(list(adapter = adapter), .env = .env)
   invisible(NULL)
 }
@@ -970,22 +965,38 @@ get_adapter <- function() {
   NULL
 }
 
-#' Resolve effective Adapter for a module
-#' @noRd
-resolve_module_adapter <- function(module = NULL) {
-  if (!is.null(module) && is.list(module$config)) {
-    mod_adapter <- module$config[["adapter", exact = TRUE]]
-    if (!is.null(mod_adapter)) {
-      if (!S7::S7_inherits(mod_adapter, Adapter)) {
-        cli::cli_abort(
-          "{.field config$adapter} must be an Adapter object or {.code NULL}",
-          class = "dsprrr_adapter_config_error"
-        )
-      }
-      return(mod_adapter)
+validate_adapter <- function(adapter) {
+  if (is.null(adapter)) {
+    return(invisible(NULL))
+  }
+  if (!S7::S7_inherits(adapter, Adapter)) {
+    cli::cli_abort(
+      "{.arg adapter} must be an Adapter object or {.code NULL}",
+      class = "dsprrr_adapter_config_error"
+    )
+  }
+  for (generic in list(adapter_format, adapter_parse)) {
+    method <- tryCatch(
+      S7::method(generic, object = adapter),
+      error = function(e) NULL
+    )
+    if (!is.function(method)) {
+      cli::cli_abort(
+        "Adapter {.cls {class(adapter)[1L]}} must implement both {.fn adapter_format} and {.fn adapter_parse}.",
+        class = "dsprrr_adapter_config_error"
+      )
     }
   }
-  get_adapter()
+  if (S7::S7_inherits(adapter, ChatAdapter) && adapter@fallback) {
+    validate_adapter(adapter@fallback_adapter)
+  }
+  invisible(adapter)
+}
+
+resolve_module_adapter <- function(module = NULL) {
+  adapter <- module$config[["adapter"]] %||% get_adapter()
+  validate_adapter(adapter)
+  adapter
 }
 
 # Execution helpers -------------------------------------------------------
@@ -1654,8 +1665,6 @@ assert_react_text_tools_finalization <- function(module) {
   invisible(finalization)
 }
 
-#' Execute ReactModule using text-based tool calling (no native tool API)
-#' @noRd
 #' Temporarily clear native tools registered on a Chat during text-tool ReAct
 #' @noRd
 adapter_suspend_native_tools <- function(llm) {

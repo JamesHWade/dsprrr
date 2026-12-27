@@ -378,6 +378,7 @@ PredictModule <- R6::R6Class(
     #' @description
     #' Apply optimisation parameters (instructions/template) to the module
     apply_optimization_params = function(params) {
+      validate_adapter(params[["adapter"]])
       super$apply_optimization_params(params)
 
       if (!is.null(params$id)) {
@@ -412,9 +413,7 @@ PredictModule <- R6::R6Class(
         self$config$prompt_style <- params$prompt_style
       }
 
-      if (
-        !is.null(params$adapter) && S7::S7_inherits(params$adapter, Adapter)
-      ) {
+      if ("adapter" %in% names(params)) {
         self$config$adapter <- params$adapter
       }
 

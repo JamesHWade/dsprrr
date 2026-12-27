@@ -948,7 +948,8 @@ run_factory_interpreter_async <- function(module, inputs, .llm = NULL) {
 #' async generator of text chunks, for use inside an asynchronous function
 #' (for example with the coro package). The response is plain streamed text:
 #' the signature's output types are not applied. For per-field callbacks and
-#' structured results, use [run_stream()].
+#' structured results, use [run_stream()]. Raw token streams do not support
+#' adapters. Use [run_stream()] to receive parsed fields instead.
 #'
 #' @param module A prediction module from [module()] or [chain_of_thought()].
 #'   Other modules are rejected before any request; use [run()] for them.
@@ -1058,6 +1059,9 @@ stream_listener <- function(field, callback) {
 #' Run a module with streaming callbacks
 #'
 #' @description
+#' With an active adapter, matching listeners receive each parsed field once
+#' after completion, including in pipelines.
+#'
 #' `run_stream()` runs a module or pipeline like [run()], but sends output
 #' text to [stream_listener()] callbacks as it is produced and reports
 #' progress through `on_status`. It is dsprrr's counterpart to DSPy's
@@ -1307,6 +1311,7 @@ stream_module_step <- function(
   }
 
   can_stream <- length(matching) > 0 &&
+    is.null(resolve_module_adapter(module)) &&
     is.function(module$stream) &&
     rlang::is_installed("coro")
 
@@ -1424,6 +1429,16 @@ assert_direct_provider_async_supported <- function(
   operation,
   module_path = "$"
 ) {
+  if (
+    operation %in%
+      c("stream", "stream_async") &&
+      !is.null(resolve_module_adapter(module))
+  ) {
+    cli::cli_abort(
+      "Raw token streams cannot parse adapter outputs. Use {.fn run_stream} for completed fields.",
+      class = "dsprrr_adapter_stream_unsupported"
+    )
+  }
   if (direct_provider_async_supported(module)) {
     return(invisible(module))
   }
@@ -1469,6 +1484,9 @@ assert_run_stream_token_supported <- function(module, listeners) {
 
   for (module_path in names(modules)) {
     candidate <- modules[[module_path]]
+    if (!is.null(resolve_module_adapter(candidate))) {
+      next
+    }
     streamable <- streamable_output_field(candidate$signature@output_type)
     matching <- !is.null(streamable) &&
       any(vapply(

@@ -336,3 +336,70 @@ test_that("run_stream preserves specialized one-shot fallback execution", {
     c("step_start", "step_end")
   )
 })
+
+test_that("listeners get the parsed adapter field without opening a raw stream", {
+  calls <- 0L
+  ch <- new_test_chat(
+    chat = function(...) {
+      calls <<- calls + 1L
+      "[[ ## answer ## ]]\nyes\n[[ ## completed ## ]]"
+    },
+    chat_structured = function(...) {
+      calls <<- calls + 1L
+      list(answer = "yes")
+    }
+  )
+  m <- module(signature("q -> answer"))
+  for (a in list(ChatAdapter(), JSONAdapter())) {
+    with_adapter(a, {
+      seen <- character()
+      listener <- stream_listener("answer", function(x) {
+        seen <<- c(seen, x)
+      })
+      expect_identical(
+        run_stream(m, q = "hi", .llm = ch, listeners = listener),
+        list(answer = "yes")
+      )
+      expect_identical(seen, "yes")
+      expect_error(
+        m$stream(q = "hi", .llm = ch),
+        class = "dsprrr_adapter_stream_unsupported"
+      )
+      expect_error(
+        stream_async(m, q = "hi", .llm = ch),
+        class = "dsprrr_adapter_stream_unsupported"
+      )
+    })
+  }
+  expect_identical(calls, 2L)
+})
+
+test_that("pipeline listeners see completed adapter fields at their own step", {
+  for (adapter in list(ChatAdapter(), JSONAdapter())) {
+    calls <- 0L
+    ch <- new_test_chat(
+      chat = function(...) {
+        calls <<- calls + 1L
+        field <- c("draft", "answer")[[calls]]
+        paste0("[[ ## ", field, " ## ]]\n", field, "\n[[ ## completed ## ]]")
+      },
+      chat_structured = function(...) {
+        calls <<- calls + 1L
+        if (calls == 1L) list(draft = "draft") else list(answer = "answer")
+      }
+    )
+    config <- list(adapter = adapter)
+    pipeline <- module(signature("q -> draft"), config = config) %>>%
+      module(signature("draft -> answer"), config = config)
+    seen <- character()
+    listeners <- lapply(c("draft", "other", "answer"), function(field) {
+      stream_listener(field, function(value) {
+        seen <<- c(seen, value)
+      })
+    })
+    result <- run_stream(pipeline, q = "hi", .llm = ch, listeners = listeners)
+    expect_identical(result$answer, "answer")
+    expect_identical(seen, c("draft", "answer"))
+    expect_identical(calls, 2L)
+  }
+})
