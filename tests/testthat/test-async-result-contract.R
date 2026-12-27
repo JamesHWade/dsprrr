@@ -71,36 +71,6 @@ async_contract_real_chat <- function(turns = list()) {
 }
 
 
-async_contract_settle <- function(promise, timeout = 10) {
-  state <- new.env(parent = emptyenv())
-  state$done <- FALSE
-  state$value <- NULL
-  state$error <- NULL
-  observer <- promises::then(
-    promise,
-    onFulfilled = function(value) {
-      state$value <- value
-      state$done <- TRUE
-      NULL
-    },
-    onRejected = function(error) {
-      state$error <- error
-      state$done <- TRUE
-      NULL
-    }
-  )
-  deadline <- Sys.time() + timeout
-  while (!state$done && Sys.time() < deadline) {
-    later::run_now(0.05)
-  }
-  invisible(observer)
-  if (!state$done) {
-    stop("async test promise did not settle", call. = FALSE)
-  }
-  list(value = state$value, error = state$error)
-}
-
-
 test_that("run_async keeps simple output and records one canonical trace", {
   mock <- async_contract_real_chat()
   solver <- module(
@@ -123,7 +93,7 @@ test_that("run_async keeps simple output and records one canonical trace", {
   expect_identical(mock$state$type, solver$signature@output_type)
 
   mock$state$complete(response = list(answer = "42"))
-  outcome <- async_contract_settle(promise)
+  outcome <- settle_promise(promise)
 
   expect_null(outcome$error)
   expect_identical(outcome$value, list(answer = "42"))
@@ -157,7 +127,7 @@ test_that("Module$run_async forwards structured format and decision evidence", {
   mock$state$complete(
     response = list(flagged = list(probability = 0.9))
   )
-  outcome <- async_contract_settle(promise)
+  outcome <- settle_promise(promise)
 
   expect_null(outcome$error)
   expect_s3_class(outcome$value, "dsprrr_result")
@@ -247,7 +217,7 @@ test_that("async Chat receives normalized multimodal prompt parts", {
     .llm = chat,
     .return_format = "structured"
   )
-  outcome <- async_contract_settle(promise)
+  outcome <- settle_promise(promise)
 
   expect_null(outcome$error)
   expect_identical(outcome$value$output, list(description = "an image"))
@@ -300,7 +270,7 @@ test_that("cached adapter fallbacks replay history without charging its usage", 
     .cache = TRUE,
     .return_format = "structured"
   )
-  async <- async_contract_settle(run_async(
+  async <- settle_promise(run_async(
     solver,
     q = "same",
     .llm = backend$chat(),
@@ -345,7 +315,7 @@ test_that("async predictions share the response cache and replay Chat turns", {
       .trace_context = list(request_id = "async-cache")
     )
     expect_s3_class(pending, "promise")
-    outcome <- async_contract_settle(pending)
+    outcome <- settle_promise(pending)
     expect_null(outcome$error)
     outcome$value
   }
@@ -390,8 +360,8 @@ test_that("pending async requests respect cache resets", {
     n <- length(backend$requests)
     pending <- predict_async()
     clear_cache(tier)
-    expect_null(async_contract_settle(pending)$error)
-    expect_null(async_contract_settle(predict_async())$error)
+    expect_null(settle_promise(pending)$error)
+    expect_null(settle_promise(predict_async())$error)
     expect_length(backend$requests, n + 2L)
   }
 })
@@ -401,7 +371,7 @@ test_that("failed async completion does not populate the response cache", {
   backend <- local_async_media_backend()
   solver <- module(signature("image -> description"))
   predict_async <- function() {
-    async_contract_settle(run_async(
+    settle_promise(run_async(
       solver,
       image = "a sketch",
       .llm = backend$chat()
@@ -436,7 +406,7 @@ test_that("native async metadata contains only current provider thinking", {
     thinking = "current reasoning",
     thinking_extra = list(source = "provider")
   )
-  outcome <- async_contract_settle(promise)
+  outcome <- settle_promise(promise)
 
   expect_null(outcome$error)
   thinking <- outcome$value$metadata$native_reasoning
@@ -454,7 +424,7 @@ test_that("native async metadata contains only current provider thinking", {
     .return_format = "structured"
   )
   absent_mock$state$complete(response = list(answer = "because"))
-  absent <- async_contract_settle(absent_promise)
+  absent <- settle_promise(absent_promise)
 
   expect_null(absent$error)
   expect_null(absent$value$metadata$native_reasoning)
@@ -491,8 +461,8 @@ test_that("separate async Chats keep trace contexts isolated", {
   )
   right_chat$state$complete(response = list(answer = "right result"))
   left_chat$state$complete(response = list(answer = "left result"))
-  right_result <- async_contract_settle(right_promise)
-  left_result <- async_contract_settle(left_promise)
+  right_result <- settle_promise(right_promise)
+  left_result <- settle_promise(left_promise)
 
   expect_null(left_result$error)
   expect_null(right_result$error)
@@ -544,7 +514,7 @@ test_that("async prediction lifecycle events keep invocation contexts", {
     )
     expect_identical(dsprrr:::current_trace_context(), outer_context)
     success_chat$state$complete(response = list(answer = "42"))
-    success_outcome <- async_contract_settle(success)
+    success_outcome <- settle_promise(success)
 
     expect_error(
       run_async(
@@ -592,7 +562,7 @@ test_that("async Chat reservation blocks overlapping async and sync calls", {
   expect_identical(mock$state$calls, 1L)
 
   mock$state$complete(response = list(answer = "first result"))
-  expect_null(async_contract_settle(pending)$error)
+  expect_null(settle_promise(pending)$error)
   expect_no_error(assert_async_chat_available(mock$chat))
 })
 
@@ -610,7 +580,7 @@ test_that("provider rejection records one error trace and releases the Chat", {
     error = simpleError("mock async provider failed"),
     tokens = c(11, 7, 0)
   )
-  outcome <- async_contract_settle(pending)
+  outcome <- settle_promise(pending)
 
   expect_s3_class(outcome$error, "error")
   expect_match(conditionMessage(outcome$error), "mock async provider failed")
@@ -646,7 +616,7 @@ test_that("history sink errors roll back the success trace and keep one failure 
     .trace_context = context
   )
   mock$state$complete(response = list(answer = "completed"))
-  outcome <- async_contract_settle(pending)
+  outcome <- settle_promise(pending)
 
   expect_match(conditionMessage(outcome$error), "history sink failed")
   expect_length(solver$state$traces, 1L)
@@ -696,7 +666,7 @@ test_that("partial global history appends roll back on warning errors", {
     .trace_context = context
   )
   mock$state$complete(response = list(answer = "completed"))
-  outcome <- async_contract_settle(pending)
+  outcome <- settle_promise(pending)
 
   expect_s3_class(outcome$error, "error")
   expect_match(conditionMessage(outcome$error), "history")
@@ -748,7 +718,7 @@ test_that("launch, decode, and completion errors record once and release Chat", 
     .llm = decode_chat$chat
   )
   decode_chat$state$complete(response = list(flagged = list(probability = 2)))
-  decode_outcome <- async_contract_settle(decode_promise)
+  decode_outcome <- settle_promise(decode_promise)
   expect_s3_class(decode_outcome$error, "dsprrr_decision_evidence_error")
   expect_identical(
     decode_solver$state$traces[[1L]]$metadata$error_stage,
@@ -769,7 +739,7 @@ test_that("launch, decode, and completion errors record once and release Chat", 
     .llm = completion_chat$chat
   )
   completion_chat$state$complete(response = list(answer = "completed"))
-  completion_outcome <- async_contract_settle(completion_promise)
+  completion_outcome <- settle_promise(completion_promise)
   expect_match(
     conditionMessage(completion_outcome$error),
     "mock completion failure"
@@ -811,4 +781,14 @@ test_that("factory-backed structured async results fail before launch", {
     ),
     class = "dsprrr_factory_async_structured_unsupported"
   )
+})
+
+test_that("promise waits report settlement independently of unrelated work", {
+  cancel <- later::later(function() stop("unrelated"), delay = 60)
+  withr::defer(cancel())
+  expect_null(promise_value(promises::promise_resolve(NULL)))
+  err <- simpleError("rejected")
+  expect_identical(settle_promise(promises::promise_reject(err))$error, err)
+  never <- promises::promise(function(resolve, reject) NULL)
+  expect_error(settle_promise(never, timeout = 0), "did not settle")
 })

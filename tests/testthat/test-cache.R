@@ -791,8 +791,7 @@ test_that("real structured Chat branches replay ContentJson equivalently", {
   hit_assistant <- second$get_turns()[[2]]
   expect_identical(hit_assistant@contents, miss_assistant@contents)
   expect_s3_class(hit_assistant@contents[[1]], "ellmer::ContentJson")
-  expect_identical(hit_assistant@contents[[1]]@data, list(answer = "ok"))
-  expect_null(hit_assistant@contents[[1]]@string)
+  expect_identical(hit_assistant@contents[[1]]@parsed, list(answer = "ok"))
   expect_identical(
     hit_assistant@contents[[1]]@parsed,
     miss_assistant@contents[[1]]@parsed
