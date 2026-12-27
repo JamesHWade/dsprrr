@@ -164,16 +164,3 @@ apply_chat_params <- function(chat, params) {
 
   cloned
 }
-
-
-#' Get default LLM configuration
-#'
-#' Checks module's stored Chat, then auto-detects from environment
-#' variables using get_default_chat().
-#'
-#' @param module The module to get an LLM for
-#' @return An ellmer Chat object
-#' @noRd
-get_default_llm <- function(module) {
-  resolve_module_llm(module, create = TRUE)
-}

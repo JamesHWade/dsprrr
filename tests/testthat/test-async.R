@@ -153,36 +153,15 @@ test_that("async streaming paths continue to reject ReAct", {
   expect_identical(provider_calls, 0L)
 })
 
-test_that("build_simple_prompt creates expected format", {
-  inputs <- list(name = "Alice", age = 30)
-  specs <- list(
-    list(name = "name"),
-    list(name = "age")
+test_that("module requests render only supplied inputs", {
+  mod <- module(signature("name, age -> answer"))
+  prompt <- function(inputs) build_module_request(mod, inputs)$prompt
+  expect_identical(
+    prompt(list(name = "Alice", age = 30)),
+    "# Input: name\nname: Alice\n# Input: age\nage: 30"
   )
-
-  result <- dsprrr:::build_simple_prompt(inputs, specs)
-
-  expect_true(grepl("Input:", result, fixed = TRUE))
-  expect_true(grepl("name: Alice", result, fixed = TRUE))
-  expect_true(grepl("age: 30", result, fixed = TRUE))
-})
-
-test_that("build_simple_prompt handles empty inputs", {
-  result <- dsprrr:::build_simple_prompt(list(), list())
-  expect_equal(result, "")
-})
-
-test_that("build_simple_prompt handles missing inputs", {
-  inputs <- list(name = "Alice")
-  specs <- list(
-    list(name = "name"),
-    list(name = "age") # Not provided in inputs
-  )
-
-  result <- dsprrr:::build_simple_prompt(inputs, specs)
-
-  expect_true(grepl("name: Alice", result, fixed = TRUE))
-  expect_false(grepl("age:", result, fixed = TRUE)) # Should not include missing input
+  expect_identical(prompt(list(name = "Alice")), "# Input: name\nname: Alice")
+  expect_identical(prompt(list()), "")
 })
 
 # Integration tests (require ellmer with async support)

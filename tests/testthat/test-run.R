@@ -206,7 +206,7 @@ test_that("format_output handles different output types", {
   expect_equal(formatted_num, "42")
 })
 
-test_that("get_default_llm returns ellmer chat object", {
+test_that("resolve_module_llm returns ellmer chat object", {
   # Create a mock module
   sig <- Signature(
     inputs = list(input(name = "text", type = "string")),
@@ -218,14 +218,14 @@ test_that("get_default_llm returns ellmer chat object", {
 
   # Skip auto-detect test if no API credentials available
   if (has_ellmer_credentials()) {
-    llm <- dsprrr:::get_default_llm(mod)
+    llm <- dsprrr:::resolve_module_llm(mod)
     expect_true(inherits(llm, "Chat"))
   }
 
   # Test with module that has chat stored
   mock_llm <- new_test_chat(chat = function(...) "test")
   mod$chat <- mock_llm
-  llm <- dsprrr:::get_default_llm(mod)
+  llm <- dsprrr:::resolve_module_llm(mod)
   expect_identical(llm, mock_llm)
 })
 

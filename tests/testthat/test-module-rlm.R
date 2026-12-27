@@ -2153,7 +2153,7 @@ test_that("llm_query_batched preserves one-query arrays", {
   )
   call_counter <- new.env(parent = emptyenv())
   call_counter$count <- 0L
-  processed <- rlm$.__enclos_env__$private$process_rlm_query_batch(
+  processed <- rlm$.__enclos_env__$private$process_rlm_query(
     request,
     call_counter,
     sub_lm
@@ -2758,7 +2758,7 @@ test_that("parallel recursive accounting uses the cleared batch baseline", {
         )
       )
     },
-    rlm$.__enclos_env__$private$process_rlm_query_batch(
+    rlm$.__enclos_env__$private$process_rlm_query(
       list(
         queries = c("q1", "q2"),
         slices = NULL,
@@ -2784,7 +2784,7 @@ test_that("parallel recursive accounting uses the cleared batch baseline", {
   )
 })
 
-test_that("process_rlm_query_batch uses bounded parallelism and preserves order", {
+test_that("RLM batch processing uses bounded parallelism and preserves order", {
   skip_on_cran()
   skip_if_not_installed("callr")
 
@@ -2829,7 +2829,7 @@ test_that("process_rlm_query_batch uses bounded parallelism and preserves order"
           make_fake_chat("third")
         )
       },
-      rlm$.__enclos_env__$private$process_rlm_query_batch(
+      rlm$.__enclos_env__$private$process_rlm_query(
         request,
         call_counter,
         rlm$sub_lm
@@ -2871,7 +2871,7 @@ test_that("process_rlm_query_batch uses bounded parallelism and preserves order"
   expect_true(pos1 < pos2 && pos2 < pos3)
 })
 
-test_that("process_rlm_query_batch propagates parallel infrastructure failure", {
+test_that("RLM batch processing propagates parallel infrastructure failure", {
   skip_on_cran()
   skip_if_not_installed("callr")
 
@@ -2910,7 +2910,7 @@ test_that("process_rlm_query_batch propagates parallel infrastructure failure", 
       ) {
         stop("parallel unavailable")
       },
-      rlm$.__enclos_env__$private$process_rlm_query_batch(
+      rlm$.__enclos_env__$private$process_rlm_query(
         request,
         call_counter,
         sub_lm
@@ -3160,21 +3160,18 @@ test_that("ellmer Chat receives RLM content as variadic UserTurn parts", {
 
 test_that("sequential RLM batches send content as separate Chat arguments", {
   skip_on_cran()
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
   captured <- list()
   sub_lm <- new_test_chat(chat = function(...) {
     captured[[length(captured) + 1L]] <<- list(...)
     "summary"
   })
-  rlm <- rlm_module("question -> answer", runner = runner, sub_lm = sub_lm)
   prompts <- list(list(
     ellmer::ContentText("Context:\ncaption"),
     ellmer::ContentImageRemote("https://example.org/photo.png", "high"),
     ellmer::ContentText("\n\nQuestion: describe it")
   ))
 
-  result <- rlm$.__enclos_env__$private$run_batched_sub_lm_queries_sequential(
+  result <- rlm_run_batched_sub_lm_queries_sequential(
     prompts,
     sub_lm
   )
@@ -3398,7 +3395,7 @@ test_that("batched RLM content queries preserve order and call budgets", {
       captured$prompts <- prompts
       list(make_fake_chat("first result"), make_fake_chat("second result"))
     },
-    rlm$.__enclos_env__$private$process_rlm_query_batch(
+    rlm$.__enclos_env__$private$process_rlm_query(
       request,
       call_counter,
       rlm$sub_lm
@@ -3437,7 +3434,7 @@ test_that("batched RLM content queries preserve order and call budgets", {
         parallel_calls <<- parallel_calls + 1L
         stop("should not call the provider")
       },
-      limited_rlm$.__enclos_env__$private$process_rlm_query_batch(
+      limited_rlm$.__enclos_env__$private$process_rlm_query(
         request,
         limited_counter,
         limited_rlm$sub_lm
@@ -3470,9 +3467,6 @@ test_that("ellmer parallel RLM requests keep nested content turns", {
     model = "gpt-test",
     credentials = function() "x"
   )
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module("question -> answer", runner = runner, sub_lm = chat)
   captured <- new.env(parent = emptyenv())
   prompts <- list(
     list(
@@ -3497,7 +3491,7 @@ test_that("ellmer parallel RLM requests keep nested content turns", {
         }
       )
     },
-    rlm$.__enclos_env__$private$run_batched_sub_lm_queries(prompts, chat)
+    rlm_run_batched_sub_lm_queries(prompts, chat)
   )
 
   expect_identical(result$results, list("ok", "ok"))
