@@ -2692,4 +2692,78 @@ test_that("optimizer_eval_program() sizes chunks from effective concurrency", {
     unit_id = "unit:dec"
   )
   expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
+
+  # Unsupported Flex sources (executable R and multi-step declarative) also fall
+  # back to 1-row sequential evaluation, while 1-step declarative Flex chunks.
+  flex_r_program <- suppressWarnings(flex(
+    "question -> answer",
+    module_src = "forward <- function(question) list(answer = question)",
+    interpreter_factory = r_code_runner,
+    source_format = "r",
+    require_sandbox = FALSE
+  ))
+  observed_chunk_sizes <- integer()
+  optimizer_eval_program(
+    flex_r_program,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = new_optimizer_budget(control_par),
+    stage = "flex_r_seq",
+    unit_id = "unit:flex_r"
+  )
+  expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
+
+  flex_two_step_src <- jsonlite::toJSON(
+    list(
+      schema_version = 1L,
+      steps = list(
+        list(
+          name = "draft",
+          primitive = "predict",
+          signature = "question -> draft",
+          inputs = list(question = "$input.question")
+        ),
+        list(
+          name = "finish",
+          primitive = "predict",
+          signature = "draft -> answer",
+          inputs = list(draft = "$step.draft.draft")
+        )
+      ),
+      outputs = list(answer = "$step.finish.answer")
+    ),
+    auto_unbox = TRUE
+  )
+  flex_two_step <- suppressWarnings(flex(
+    "question -> answer",
+    module_src = as.character(flex_two_step_src)
+  ))
+  observed_chunk_sizes <- integer()
+  optimizer_eval_program(
+    flex_two_step,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = new_optimizer_budget(control_par),
+    stage = "flex_two_step_seq",
+    unit_id = "unit:flex_two_step"
+  )
+  expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
+
+  flex_one_step <- suppressWarnings(flex("question -> answer"))
+  observed_chunk_sizes <- integer()
+  optimizer_eval_program(
+    flex_one_step,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = new_optimizer_budget(control_par),
+    stage = "flex_one_step_par",
+    unit_id = "unit:flex_one_step"
+  )
+  expect_identical(observed_chunk_sizes, c(2L, 2L))
 })

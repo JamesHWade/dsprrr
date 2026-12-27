@@ -1067,6 +1067,42 @@ optimizer_eval_effective_threads <- function(program, dataset, .llm, control) {
     return(1L)
   }
 
+  flex_step_predictor <- NULL
+  if (is_flex) {
+    if (identical(program$source_format, "r")) {
+      return(1L)
+    }
+    plan <- tryCatch(flex_execution_plan(program), error = function(e) NULL)
+    if (is.null(plan) || length(plan$steps) > 1L) {
+      return(1L)
+    }
+    if (length(plan$steps) == 1L) {
+      step <- plan$steps[[1L]]
+      flex_step_predictor <- tryCatch(
+        construct_module_kind(
+          kind = step$primitive,
+          signature = step$signature,
+          config = flex_predictor_config(program$config)
+        ),
+        error = function(e) NULL
+      )
+      if (
+        is.null(flex_step_predictor) ||
+          !identical(class(flex_step_predictor)[1L], "PredictModule") ||
+          length(module_decisions(flex_step_predictor)) > 0L ||
+          !tryCatch(
+            {
+              assert_native_reasoning_batch_supported(flex_step_predictor)
+              TRUE
+            },
+            error = function(e) FALSE
+          )
+      ) {
+        return(1L)
+      }
+    }
+  }
+
   if (is_plain_predict) {
     if (length(module_decisions(program)) > 0L) {
       return(1L)
@@ -1122,11 +1158,19 @@ optimizer_eval_effective_threads <- function(program, dataset, .llm, control) {
       return(1L)
     }
   }
-  if (is_plain_predict) {
+  batch_predict_module <- if (is_plain_predict) {
+    program
+  } else {
+    flex_step_predictor
+  }
+  if (!is.null(batch_predict_module)) {
     runtime <- tryCatch(
       {
-        runtime <- ellmer_parallel_schema_runtime(program, runtime)
-        adapter_batch_runtime(program, runtime)
+        runtime <- ellmer_parallel_schema_runtime(
+          batch_predict_module,
+          runtime
+        )
+        adapter_batch_runtime(batch_predict_module, runtime)
       },
       error = function(e) NULL
     )
