@@ -1086,10 +1086,19 @@ optimizer_eval_effective_threads <- function(program, dataset, .llm, control) {
         ),
         error = function(e) NULL
       )
+      if (is.null(flex_step_predictor)) {
+        return(1L)
+      }
+      step_inputs <- get_input_names(flex_step_predictor$signature)
+      step_provided <- intersect(step_inputs, names(step$bindings %||% list()))
       if (
-        is.null(flex_step_predictor) ||
-          !identical(class(flex_step_predictor)[1L], "PredictModule") ||
+        !identical(class(flex_step_predictor)[1L], "PredictModule") ||
           length(module_decisions(flex_step_predictor)) > 0L ||
+          length(module_expected_fields(flex_step_predictor)) > 0L ||
+          length(step_provided) == 0L ||
+          any(
+            step_provided %in% module_collection_fields(flex_step_predictor)
+          ) ||
           !tryCatch(
             {
               assert_native_reasoning_batch_supported(flex_step_predictor)

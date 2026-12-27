@@ -2766,4 +2766,19 @@ test_that("optimizer_eval_program() sizes chunks from effective concurrency", {
     unit_id = "unit:flex_one_step"
   )
   expect_identical(observed_chunk_sizes, c(2L, 2L))
+
+  # Zero-input single-step declarative Flex falls back to sequential rows
+  flex_zero_input <- suppressWarnings(flex("-> answer"))
+  observed_chunk_sizes <- integer()
+  optimizer_eval_program(
+    flex_zero_input,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = new_optimizer_budget(control_par),
+    stage = "flex_zero_input_seq",
+    unit_id = "unit:flex_zero_input"
+  )
+  expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
 })
