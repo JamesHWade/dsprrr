@@ -666,6 +666,27 @@ test_that("BootstrapFinetune formats records through active adapters and rejects
   expect_identical(custom_calls, 0L)
 })
 
+test_that("BootstrapFinetune round-trips whole-object adapter targets", {
+  schema <- ellmer::TypeObject(additional_properties = TRUE)
+  sig <- Signature(inputs = list(input("text")), output_type = schema)
+  for (adapter in list(
+    ChatAdapter(),
+    JSONAdapter(use_native_structured_output = FALSE)
+  )) {
+    mod <- module(sig, config = list(adapter = adapter))
+    for (value in list(list(answer = "nested", other = NULL), list())) {
+      record <- finetune_format_chat_record(mod, list(text = "example"), value)
+      target <- record$messages[[length(record$messages)]]$content
+      parsed <- adapter_parse(adapter, target, schema)
+      if (!length(value)) {
+        expect_identical(names(parsed), character())
+      } else {
+        expect_identical(parsed, value)
+      }
+    }
+  }
+})
+
 test_that("BootstrapFinetune preserves pre-decoding decision probability evidence", {
   local_reset_cache()
   configure_cache(enable = FALSE)

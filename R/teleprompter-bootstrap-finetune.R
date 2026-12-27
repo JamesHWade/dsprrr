@@ -288,11 +288,13 @@ finetune_prepare_json_value <- function(value, type_spec) {
     )
     return(I(prepared))
   }
-  if (
-    inherits(type_spec, "ellmer::TypeObject") &&
-      is.list(value) &&
-      !is.null(names(value))
-  ) {
+  if (inherits(type_spec, "ellmer::TypeObject") && is.list(value)) {
+    if (!length(value)) {
+      return(stats::setNames(list(), character()))
+    }
+    if (!length(adapter_output_specs(type_spec))) {
+      return(adapter_coerce_output(value, type_spec))
+    }
     props <- tryCatch(type_spec@properties, error = function(e) list())
     out <- value
     for (nm in intersect(names(out), names(props))) {
@@ -326,7 +328,12 @@ finetune_format_chat_adapter_output <- function(output, output_type) {
   output_specs <- adapter_output_specs(output_type)
   output_names <- names(output_specs)
   lines <- character()
-  if (!inherits(output_type, "ellmer::TypeObject")) {
+  if (!length(output_specs)) {
+    lines <- c(
+      "[[ ## answer ## ]]",
+      adapter_format_whole_object(output, output_type)
+    )
+  } else if (!inherits(output_type, "ellmer::TypeObject")) {
     val <- if (
       is.list(output) &&
         !is.null(names(output)) &&
