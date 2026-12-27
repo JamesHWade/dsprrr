@@ -289,14 +289,19 @@ finetune_prepare_json_value <- function(value, type_spec) {
     return(I(prepared))
   }
   if (inherits(type_spec, "ellmer::TypeObject") && is.list(value)) {
-    if (!length(value)) {
+    if (length(value) && is.null(names(value))) {
+      return(value)
+    }
+    props <- adapter_output_specs(type_spec)
+    # Retain permitted extra fields, but never export ignored properties.
+    fields <- names(props)
+    if (isTRUE(type_spec@additional_properties)) {
+      fields <- c(fields, setdiff(names(value), names(type_spec@properties)))
+    }
+    out <- value[names(value) %in% fields]
+    if (!length(out)) {
       return(stats::setNames(list(), character()))
     }
-    if (!length(adapter_output_specs(type_spec))) {
-      return(adapter_coerce_output(value, type_spec))
-    }
-    props <- tryCatch(type_spec@properties, error = function(e) list())
-    out <- value
     for (nm in intersect(names(out), names(props))) {
       out[nm] <- list(finetune_prepare_json_value(out[[nm]], props[[nm]]))
     }
@@ -328,12 +333,7 @@ finetune_format_chat_adapter_output <- function(output, output_type) {
   output_specs <- adapter_output_specs(output_type)
   output_names <- names(output_specs)
   lines <- character()
-  if (!length(output_specs)) {
-    lines <- c(
-      "[[ ## answer ## ]]",
-      adapter_format_whole_object(output, output_type)
-    )
-  } else if (!inherits(output_type, "ellmer::TypeObject")) {
+  if (!inherits(output_type, "ellmer::TypeObject")) {
     val <- if (
       is.list(output) &&
         !is.null(names(output)) &&
@@ -458,12 +458,30 @@ finetune_format_chat_record <- function(
   system_content <- request$system_prompt %||% ""
 
   if (S7::S7_inherits(active_adapter, ChatAdapter)) {
+    demos <- clean_mod$demos %||% list()
+    # A fieldless object occupies a single answer section in both the
+    # prompt and the target. Keep its JSON intact, including explicit nulls.
+    if (!length(adapter_output_specs(req_output_type))) {
+      demos <- lapply(demos, function(demo) {
+        if (!is.null(demo$output)) {
+          demo$output <- list(
+            answer = finetune_format_chat_adapter_field(
+              demo$output,
+              req_output_type
+            )
+          )
+        }
+        demo
+      })
+      target_output <- list(answer = target_output)
+      req_output_type <- ellmer::type_object(answer = req_output_type)
+    }
     sig <- adapter_effective_signature(clean_mod$signature, req_output_type)
     user_content <- adapter_format_module_prompt(
       active_adapter,
       sig,
       inputs,
-      demos = clean_mod$demos %||% list(),
+      demos = demos,
       template_prompt = adapter_rendered_template(clean_mod, inputs)
     )
     assistant_content <- finetune_format_chat_adapter_output(

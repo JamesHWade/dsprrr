@@ -666,25 +666,57 @@ test_that("BootstrapFinetune formats records through active adapters and rejects
   expect_identical(custom_calls, 0L)
 })
 
-test_that("BootstrapFinetune round-trips whole-object adapter targets", {
-  schema <- ellmer::TypeObject(additional_properties = TRUE)
+test_that("BootstrapFinetune exports whole-object targets without hidden fields", {
+  schema <- ellmer::type_object(hidden = ellmer::type_ignore())
+  schema@additional_properties <- TRUE
   sig <- Signature(inputs = list(input("text")), output_type = schema)
   for (adapter in list(
     ChatAdapter(),
     JSONAdapter(use_native_structured_output = FALSE)
   )) {
     mod <- module(sig, config = list(adapter = adapter))
-    for (value in list(list(answer = "nested", other = NULL), list())) {
+    for (value in list(
+      list(answer = "nested", other = NULL, hidden = "skip"),
+      list()
+    )) {
       record <- finetune_format_chat_record(mod, list(text = "example"), value)
       target <- record$messages[[length(record$messages)]]$content
-      parsed <- adapter_parse(adapter, target, schema)
-      if (!length(value)) {
-        expect_identical(names(parsed), character())
+      expected <- if (length(value)) {
+        '{"answer":"nested","other":null}'
       } else {
-        expect_identical(parsed, value)
+        "{}"
       }
+      if (S7::S7_inherits(adapter, ChatAdapter)) {
+        prompt <- record$messages[[length(record$messages) - 1L]]$content
+        expect_match(prompt, "[[ ## answer ## ]]", fixed = TRUE)
+        expected <- paste(
+          "[[ ## answer ## ]]",
+          expected,
+          "[[ ## completed ## ]]",
+          sep = "\n"
+        )
+      }
+      expect_identical(target, expected)
     }
   }
+})
+
+test_that("BootstrapFinetune keeps fieldless ChatAdapter demos aligned with targets", {
+  schema <- ellmer::TypeObject(additional_properties = TRUE)
+  sig <- Signature(inputs = list(input("text")), output_type = schema)
+  mod <- module(sig, config = list(adapter = ChatAdapter()))
+  value <- list(extra = NULL)
+  mod$demos <- list(list(inputs = list(text = "sample"), output = value))
+  record <- finetune_format_chat_record(
+    mod,
+    list(text = "example"),
+    value,
+    strip_demos = FALSE
+  )
+  prompt <- record$messages[[length(record$messages) - 1L]]$content
+  target <- record$messages[[length(record$messages)]]$content
+  expect_match(prompt, target, fixed = TRUE)
+  expect_match(target, '{"extra":null}', fixed = TRUE)
 })
 
 test_that("BootstrapFinetune keeps explicit optional nulls in adapter targets", {
@@ -705,7 +737,26 @@ test_that("BootstrapFinetune keeps explicit optional nulls in adapter targets", 
     mod <- module(sig, config = list(adapter = adapter))
     record <- finetune_format_chat_record(mod, list(q = "example"), value)
     target <- record$messages[[length(record$messages)]]$content
-    expect_identical(adapter_parse(adapter, target, schema), value)
+    if (S7::S7_inherits(adapter, ChatAdapter)) {
+      expect_identical(
+        target,
+        paste(
+          "[[ ## answer ## ]]",
+          "4",
+          "[[ ## note ## ]]",
+          "null",
+          "[[ ## details ## ]]",
+          '{"source":null}',
+          "[[ ## completed ## ]]",
+          sep = "\n"
+        )
+      )
+    } else {
+      expect_identical(
+        jsonlite::fromJSON(target, simplifyVector = FALSE),
+        value
+      )
+    }
   }
 })
 
