@@ -12,12 +12,26 @@ name: pkgdown.yaml
 
 permissions: read-all
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   pkgdown:
+    # Skip only confirmed middle layers. Keep in sync with R-CMD-check.
+    if: >-
+      ${{ !(
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.stack != null &&
+        github.event.pull_request.stack.number > 0 &&
+        github.event.pull_request.stack.base.ref != '' &&
+        github.event.pull_request.stack.base.sha != '' &&
+        github.event.pull_request.base.ref != '' &&
+        github.event.pull_request.base.ref != github.event.pull_request.stack.base.ref &&
+        github.event.pull_request.stack.position > 1 &&
+        github.event.pull_request.stack.position < github.event.pull_request.stack.size
+      ) }}
     runs-on: ubuntu-latest
-    # Only restrict concurrency for non-PR jobs
-    concurrency:
-      group: pkgdown-${{ github.event_name != 'pull_request' || github.run_id }}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
     permissions:
