@@ -2588,24 +2588,32 @@ Code:
               )
             }
 
-            tool_val <- tryCatch(
-              list(
-                ok = TRUE,
-                value = lifecycle_with_span(
-                  component_kind = "tool",
-                  component_name = request$name,
-                  expr = do.call(self$tools[[request$name]], request$arguments),
-                  attributes = list(
-                    tool_name = request$name,
-                    rlm_host_tool = TRUE
-                  ),
-                  payload = list(arguments = request$arguments),
-                  on_end = function(val) list(payload = list(result = val))
-                )
+            tool_span <- lifecycle_start_span(
+              component_kind = "tool",
+              component_name = request$name,
+              attributes = list(
+                tool_name = request$name,
+                rlm_host_tool = TRUE
               ),
-              interrupt = function(condition) resignal_condition(condition),
+              payload = list(arguments = request$arguments)
+            )
+            tool_ctx_token <- dsprrr_context_push(list(
+              lifecycle_call_id = tool_span$call_id
+            ))
+            tool_val <- tryCatch(
+              {
+                on.exit(dsprrr_context_pop(tool_ctx_token), add = TRUE)
+                list(
+                  ok = TRUE,
+                  value = do.call(self$tools[[request$name]], request$arguments)
+                )
+              },
+              interrupt = function(condition) {
+                lifecycle_end_span(tool_span, status = "interrupted")
+                resignal_condition(condition)
+              },
               error = function(condition) {
-                list(ok = FALSE, error = conditionMessage(condition))
+                list(ok = FALSE, condition = condition)
               }
             )
 
@@ -2623,6 +2631,10 @@ Code:
               return(promises::then(
                 tool_val$value,
                 onFulfilled = function(val) {
+                  lifecycle_end_span(
+                    tool_span,
+                    payload = list(result = val)
+                  )
                   record_and_continue(list(
                     success = TRUE,
                     value = val,
@@ -2630,6 +2642,7 @@ Code:
                   ))
                 },
                 onRejected = function(condition) {
+                  lifecycle_error_span(tool_span, error = condition)
                   record_and_continue(list(
                     success = FALSE,
                     value = NULL,
@@ -2640,9 +2653,18 @@ Code:
             }
 
             tool_outcome <- if (isTRUE(tool_val$ok)) {
+              lifecycle_end_span(
+                tool_span,
+                payload = list(result = tool_val$value)
+              )
               list(success = TRUE, value = tool_val$value, error = NULL)
             } else {
-              list(success = FALSE, value = NULL, error = tool_val$error)
+              lifecycle_error_span(tool_span, error = tool_val$condition)
+              list(
+                success = FALSE,
+                value = NULL,
+                error = conditionMessage(tool_val$condition)
+              )
             }
             record_and_continue(tool_outcome)
           }

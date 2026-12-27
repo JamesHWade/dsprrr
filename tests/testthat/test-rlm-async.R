@@ -721,3 +721,103 @@ test_that("run_async RLM llm_query_batch honors dsprrr.rlm_batch_max_active conc
     list(answer = "ans:item1|ans:item2|ans:item3|ans:item4|ans:item5")
   )
 })
+
+test_that("run_async RLM keeps async host tool spans open until promises settle", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  skip_if_not_installed("callr")
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  events <- list()
+  local_lifecycle_listener(lifecycle_listener(
+    callback = function(ev) {
+      events[[length(events) + 1L]] <<- ev
+    },
+    components = "tool",
+    include_payloads = TRUE
+  ))
+
+  ok_resolved <- FALSE
+  fail_rejected <- FALSE
+  tools <- list(
+    async_ok = function(x) {
+      promises::promise(function(resolve, reject) {
+        later::later(
+          function() {
+            ok_resolved <<- TRUE
+            resolve(paste0("ok:", x))
+          },
+          delay = 0.04
+        )
+      })
+    },
+    async_fail = function(x) {
+      promises::promise(function(resolve, reject) {
+        later::later(
+          function() {
+            fail_rejected <<- TRUE
+            reject(simpleError("async tool exploded"))
+          },
+          delay = 0.04
+        )
+      })
+    }
+  )
+
+  step <- 0L
+  main_chat <- rlm_async_mock_chat(function(prompt, type) {
+    step <<- step + 1L
+    if (step == 1L) {
+      list(
+        reasoning = "Call async_ok and async_fail host tools",
+        code = paste(
+          "a <- async_ok('v1')",
+          "b <- tryCatch(async_fail('v2'), error = function(e) conditionMessage(e))",
+          "SUBMIT(answer = paste(a, b, sep = '|'))",
+          sep = "\n"
+        )
+      )
+    } else {
+      list(reasoning = "fallback", code = "SUBMIT(answer = 'unexpected')")
+    }
+  })
+
+  mod <- rlm_module(
+    "q -> answer: string",
+    interpreter_factory = function() {
+      r_code_runner(timeout = 10, persistent = TRUE)
+    },
+    tools = tools,
+    max_iterations = 2L
+  )
+
+  outcome <- rlm_async_test_settle(
+    run_async(mod, q = "span-test", .llm = main_chat)
+  )
+  expect_null(outcome$error)
+  expect_true(ok_resolved)
+  expect_true(fail_rejected)
+  expect_identical(outcome$value, list(answer = "ok:v1|async tool exploded"))
+
+  ok_events <- Filter(
+    function(e) identical(e$component_name, "async_ok"),
+    events
+  )
+  fail_events <- Filter(
+    function(e) identical(e$component_name, "async_fail"),
+    events
+  )
+
+  ok_phases <- vapply(ok_events, `[[`, character(1), "phase")
+  expect_identical(ok_phases, c("start", "end"))
+  expect_identical(ok_events[[2L]]$payload$result, "ok:v1")
+  expect_gte(ok_events[[2L]]$duration_ms, 20)
+
+  fail_phases <- vapply(fail_events, `[[`, character(1), "phase")
+  expect_identical(fail_phases, c("start", "error"))
+  expect_identical(fail_events[[2L]]$status, "error")
+  expect_true("simpleError" %in% fail_events[[2L]]$error$class)
+  expect_gte(fail_events[[2L]]$duration_ms, 20)
+})
