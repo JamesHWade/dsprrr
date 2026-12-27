@@ -521,3 +521,288 @@ test_that("BootstrapFinetune matches prompt_cache roles, aggregates pipeline tok
     "unknown_provider"
   )
 })
+
+test_that("BootstrapFinetune formats records through active adapters and rejects custom adapters", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  trainset <- data.frame(
+    question = c("What is 2+2?", "Capital of France?"),
+    answer = c("4", "Paris"),
+    stringsAsFactors = FALSE
+  )
+
+  # 1. ChatAdapter formats both user prompt and [[ ## field ## ]] assistant target
+  chat_mod <- module(
+    signature(
+      inputs = list(input("question")),
+      output_type = ellmer::type_object(answer = ellmer::type_string()),
+      instructions = "Answer concisely."
+    ),
+    config = list(adapter = ChatAdapter())
+  )
+  captured_chat <- NULL
+  chat_backend <- finetune_backend(
+    name = "capture_chat",
+    start = function(dataset, target_model, train_kwargs, metadata) {
+      captured_chat <<- dataset
+      new_finetune_job(
+        id = "ft-chat",
+        backend = "capture_chat",
+        status = "succeeded",
+        target_model = target_model,
+        fine_tuned_model = "ft:chat-adapter"
+      )
+    }
+  )
+  chat_llm <- new_test_chat(
+    chat = function(prompt, ...) {
+      ans <- if (grepl("2\\+2", prompt)) "4" else "Paris"
+      paste0("[[ ## answer ## ]]\n", ans, "\n[[ ## completed ## ]]")
+    }
+  )
+
+  compile(
+    chat_mod,
+    BootstrapFinetune(
+      metric = metric_exact_match(field = "answer"),
+      backend = chat_backend
+    ),
+    trainset,
+    .llm = chat_llm
+  )
+
+  expect_length(captured_chat, 2L)
+  for (rec in captured_chat) {
+    msgs <- rec$messages
+    user_msg <- msgs[[length(msgs) - 1L]]$content
+    asst_msg <- msgs[[length(msgs)]]$content
+    expect_match(user_msg, "[[ ## answer ## ]]", fixed = TRUE)
+    expect_match(asst_msg, "[[ ## answer ## ]]", fixed = TRUE)
+    expect_match(asst_msg, "[[ ## completed ## ]]", fixed = TRUE)
+    parsed <- adapter_parse(
+      ChatAdapter(),
+      asst_msg,
+      chat_mod$signature@output_type
+    )
+    expect_true(parsed$answer %in% c("4", "Paris"))
+  }
+
+  # 2. JSONAdapter(use_native_structured_output = FALSE) formats prompt and JSON output
+  json_mod <- module(
+    signature(
+      inputs = list(input("question")),
+      output_type = ellmer::type_object(answer = ellmer::type_string()),
+      instructions = "Answer as JSON."
+    ),
+    config = list(adapter = JSONAdapter(use_native_structured_output = FALSE))
+  )
+  captured_json <- NULL
+  json_backend <- finetune_backend(
+    name = "capture_json",
+    start = function(dataset, target_model, train_kwargs, metadata) {
+      captured_json <<- dataset
+      new_finetune_job(
+        id = "ft-json",
+        backend = "capture_json",
+        status = "succeeded",
+        target_model = target_model,
+        fine_tuned_model = "ft:json-adapter"
+      )
+    }
+  )
+  json_llm <- new_test_chat(
+    chat = function(prompt, ...) {
+      ans <- if (grepl("2\\+2", prompt)) "4" else "Paris"
+      sprintf('{"answer":"%s"}', ans)
+    }
+  )
+
+  compile(
+    json_mod,
+    BootstrapFinetune(
+      metric = metric_exact_match(field = "answer"),
+      backend = json_backend
+    ),
+    trainset,
+    .llm = json_llm
+  )
+  expect_length(captured_json, 2L)
+  for (rec in captured_json) {
+    msgs <- rec$messages
+    expect_match(
+      msgs[[length(msgs) - 1L]]$content,
+      "Return ONLY the JSON object.",
+      fixed = TRUE
+    )
+    parsed <- adapter_parse(
+      JSONAdapter(use_native_structured_output = FALSE),
+      msgs[[length(msgs)]]$content,
+      json_mod$signature@output_type
+    )
+    expect_true(parsed$answer %in% c("4", "Paris"))
+  }
+
+  # 3. Unsupported custom Adapter subclass is rejected before provider work
+  custom_adapter_cls <- S7::new_class("TestCustomAdapter", parent = Adapter)
+  custom_mod <- module(
+    signature("question -> answer"),
+    config = list(adapter = custom_adapter_cls())
+  )
+  custom_calls <- 0L
+  expect_error(
+    compile(
+      custom_mod,
+      BootstrapFinetune(backend = chat_backend),
+      trainset,
+      .llm = new_test_chat(chat = function(...) {
+        custom_calls <<- custom_calls + 1L
+        "ignored"
+      })
+    ),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+  expect_identical(custom_calls, 0L)
+})
+
+test_that("BootstrapFinetune preserves pre-decoding decision probability evidence", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  sig <- signature(
+    inputs = list(input("issue")),
+    output_type = ellmer::type_object(
+      urgent = ellmer::type_boolean("Requires immediate attention?")
+    )
+  )
+  dec_mod <- module(sig) |>
+    with_decisions(urgent = decision_bool(threshold = 0.8))
+
+  captured <- NULL
+  backend <- finetune_backend(
+    name = "capture_dec",
+    start = function(dataset, target_model, train_kwargs, metadata) {
+      captured <<- dataset
+      new_finetune_job(
+        id = "ft-dec",
+        backend = "capture_dec",
+        status = "succeeded",
+        target_model = target_model,
+        fine_tuned_model = "ft:dec-model"
+      )
+    }
+  )
+
+  trainset <- data.frame(
+    issue = c("Database down", "Typo in footer"),
+    urgent = c(TRUE, FALSE),
+    stringsAsFactors = FALSE
+  )
+
+  dec_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      prob <- if (grepl("Database down", prompt, fixed = TRUE)) 0.94 else 0.12
+      list(urgent = list(probability = prob))
+    }
+  )
+
+  compile(
+    dec_mod,
+    BootstrapFinetune(
+      metric = function(pred, expected_row) {
+        as.numeric(identical(pred$urgent, expected_row$urgent))
+      },
+      backend = backend
+    ),
+    trainset,
+    .llm = dec_chat
+  )
+
+  expect_length(captured, 2L)
+  for (rec in captured) {
+    asst_json <- jsonlite::fromJSON(
+      rec$messages[[length(rec$messages)]]$content,
+      simplifyVector = FALSE
+    )
+    expect_true(is.list(asst_json$urgent))
+    expect_true(is.numeric(asst_json$urgent$probability))
+    decoded <- dsprrr:::decision_decode_response(
+      asst_json,
+      module_decisions(dec_mod)
+    )
+    expect_type(decoded$output$urgent, "logical")
+  }
+
+  # Also works cleanly when paired with ChatAdapter()
+  dec_chat_mod <- module(sig, config = list(adapter = ChatAdapter())) |>
+    with_decisions(urgent = decision_bool(threshold = 0.8))
+  captured_chat_dec <- NULL
+  backend_chat_dec <- finetune_backend(
+    name = "capture_chat_dec",
+    start = function(dataset, target_model, train_kwargs, metadata) {
+      captured_chat_dec <<- dataset
+      new_finetune_job(
+        id = "ft-chat-dec",
+        backend = "capture_chat_dec",
+        status = "succeeded",
+        target_model = target_model,
+        fine_tuned_model = "ft:chat-dec"
+      )
+    }
+  )
+  compile(
+    dec_chat_mod,
+    BootstrapFinetune(
+      metric = function(pred, expected_row) {
+        as.numeric(identical(pred$urgent, expected_row$urgent))
+      },
+      backend = backend_chat_dec
+    ),
+    trainset,
+    .llm = new_test_chat(chat = function(prompt, ...) {
+      prob <- if (grepl("Database down", prompt, fixed = TRUE)) 0.94 else 0.12
+      sprintf(
+        '[[ ## urgent ## ]]\n{"probability":%s}\n[[ ## completed ## ]]',
+        prob
+      )
+    })
+  )
+  expect_length(captured_chat_dec, 2L)
+  req_type <- dsprrr:::decision_request_type(
+    dec_chat_mod$signature@output_type,
+    module_decisions(dec_chat_mod)
+  )
+  for (rec in captured_chat_dec) {
+    parsed <- adapter_parse(
+      ChatAdapter(),
+      rec$messages[[length(rec$messages)]]$content,
+      req_type
+    )
+    expect_true(is.numeric(parsed$urgent$probability))
+    decoded <- dsprrr:::decision_decode_response(
+      parsed,
+      module_decisions(dec_chat_mod)
+    )
+    expect_type(decoded$output$urgent, "logical")
+  }
+
+  # Teacher missing matching with_decisions() is rejected before provider calls
+  plain_teacher <- module(sig)
+  teacher_calls <- 0L
+  expect_error(
+    compile(
+      dec_mod,
+      BootstrapFinetune(backend = backend),
+      trainset,
+      teacher = plain_teacher,
+      .llm = new_test_chat(chat_structured = function(...) {
+        teacher_calls <<- teacher_calls + 1L
+        list(urgent = TRUE)
+      })
+    ),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+  expect_identical(teacher_calls, 0L)
+})

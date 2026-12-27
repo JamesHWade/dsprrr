@@ -124,6 +124,109 @@ BootstrapFinetune <- S7::new_class(
   )
 )
 
+#' Validate that a target predictor's active adapter is supported for training export
+#' @noRd
+finetune_validate_target_adapter <- function(predictor, path = "$") {
+  active_adapter <- resolve_module_adapter(predictor)
+  if (
+    is.null(active_adapter) ||
+      S7::S7_inherits(active_adapter, ChatAdapter) ||
+      S7::S7_inherits(active_adapter, JSONAdapter)
+  ) {
+    return(active_adapter)
+  }
+  cli::cli_abort(
+    c(
+      "Unsupported adapter {.cls {class(active_adapter)[1L]}} on target {.val {path}} for training record formatting",
+      "i" = "Supported adapters are {.code NULL} (native structured output), {.fn ChatAdapter}, and {.fn JSONAdapter}."
+    ),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+}
+
+#' Validate that a teacher predictor can supply raw decision evidence for a student target
+#' @noRd
+finetune_validate_target_decisions <- function(
+  student_target,
+  teacher_target = NULL,
+  path = "$"
+) {
+  student_decisions <- module_decisions(student_target)
+  if (length(student_decisions) == 0L || is.null(teacher_target)) {
+    return(invisible(NULL))
+  }
+  teacher_decisions <- module_decisions(teacher_target)
+  missing_fields <- setdiff(names(student_decisions), names(teacher_decisions))
+  if (length(missing_fields) > 0L) {
+    cli::cli_abort(
+      c(
+        "Decision-enabled student target {.val {path}} requires a teacher with matching {.fn with_decisions} fields",
+        "x" = "Missing decision fields on teacher: {.field {missing_fields}}"
+      ),
+      class = "dsprrr_optimizer_ineligible_error"
+    )
+  }
+  for (field in names(student_decisions)) {
+    if (
+      !identical(
+        student_decisions[[field]]$kind,
+        teacher_decisions[[field]]$kind
+      )
+    ) {
+      cli::cli_abort(
+        c(
+          "Decision-enabled student target {.val {path}} has incompatible teacher decision kind for {.field {field}}",
+          "x" = "Student uses {.val {student_decisions[[field]]$kind}}, teacher uses {.val {teacher_decisions[[field]]$kind}}."
+        ),
+        class = "dsprrr_optimizer_ineligible_error"
+      )
+    }
+  }
+  invisible(NULL)
+}
+
+#' Format a structured output value using ChatAdapter marker syntax
+#' @noRd
+finetune_format_chat_adapter_output <- function(output, output_type) {
+  output_specs <- adapter_output_specs(output_type)
+  output_names <- names(output_specs)
+  lines <- character()
+  if (!inherits(output_type, "ellmer::TypeObject")) {
+    val <- if (
+      is.list(output) &&
+        !is.null(names(output)) &&
+        output_names[[1L]] %in% names(output)
+    ) {
+      output[[output_names[[1L]]]]
+    } else {
+      output
+    }
+    lines <- c(
+      paste0("[[ ## ", output_names[[1L]], " ## ]]"),
+      chat_adapter_format_value(val)
+    )
+  } else {
+    out_list <- if (is.list(output) && !is.null(names(output))) {
+      output
+    } else if (length(output_names) == 1L) {
+      stats::setNames(list(output), output_names[[1L]])
+    } else {
+      cli::cli_abort(
+        "Cannot format unnamed output for multi-field ChatAdapter signature",
+        class = "dsprrr_optimizer_ineligible_error"
+      )
+    }
+    for (name in intersect(output_names, names(out_list))) {
+      lines <- c(
+        lines,
+        paste0("[[ ## ", name, " ## ]]"),
+        chat_adapter_format_value(out_list[[name]])
+      )
+    }
+  }
+  paste(c(lines, "[[ ## completed ## ]]"), collapse = "\n")
+}
+
 #' Format a predictor trace into one chat-SFT training record
 #' @noRd
 finetune_format_chat_record <- function(
@@ -131,24 +234,86 @@ finetune_format_chat_record <- function(
   inputs,
   output,
   strip_demos = TRUE,
-  path = "$"
+  path = "$",
+  raw_output = NULL
 ) {
   clean_mod <- copy_module(predictor)
   if (isTRUE(strip_demos)) {
     clean_mod$demos <- list()
   }
+  active_adapter <- finetune_validate_target_adapter(clean_mod, path = path)
+  decisions <- module_decisions(clean_mod)
+  req_output_type <- decision_request_type(
+    clean_mod$signature@output_type,
+    decisions
+  )
+  target_output <- if (length(decisions) > 0L) {
+    if (is.null(raw_output)) {
+      cli::cli_abort(
+        c(
+          "Cannot format training record for decision-enabled target {.val {path}} without pre-decoding probability evidence",
+          "i" = "Ensure the teacher predictor runs with matching {.fn with_decisions} configuration."
+        ),
+        class = "dsprrr_optimizer_ineligible_error"
+      )
+    }
+    raw_output
+  } else {
+    output
+  }
+
   request <- build_module_request(clean_mod, inputs)
   system_content <- request$system_prompt %||% ""
-  user_content <- request$user_message %||% request$full_prompt %||% ""
 
-  assistant_content <- if (is.character(output) && length(output) == 1L) {
-    output
-  } else {
-    as.character(jsonlite::toJSON(
-      output,
+  if (S7::S7_inherits(active_adapter, ChatAdapter)) {
+    sig <- adapter_effective_signature(clean_mod$signature, req_output_type)
+    user_content <- adapter_format_module_prompt(
+      active_adapter,
+      sig,
+      inputs,
+      demos = clean_mod$demos %||% list(),
+      template_prompt = adapter_rendered_template(clean_mod, inputs)
+    )
+    assistant_content <- finetune_format_chat_adapter_output(
+      target_output,
+      req_output_type
+    )
+  } else if (
+    S7::S7_inherits(active_adapter, JSONAdapter) &&
+      !isTRUE(active_adapter@use_native_structured_output)
+  ) {
+    sig <- adapter_effective_signature(clean_mod$signature, req_output_type)
+    user_content <- adapter_format_module_prompt(
+      active_adapter,
+      sig,
+      inputs,
+      demos = clean_mod$demos %||% list(),
+      template_prompt = adapter_rendered_template(clean_mod, inputs)
+    )
+    output_specs <- adapter_output_specs(req_output_type)
+    out_obj <- if (is.list(target_output) && !is.null(names(target_output))) {
+      target_output
+    } else {
+      stats::setNames(list(target_output), names(output_specs)[[1L]])
+    }
+    assistant_content <- as.character(jsonlite::toJSON(
+      out_obj,
       auto_unbox = TRUE,
       null = "null"
     ))
+  } else {
+    user_content <- request$user_message %||% request$full_prompt %||% ""
+    assistant_content <- if (
+      is.character(target_output) && length(target_output) == 1L
+    ) {
+      target_output
+    } else {
+      as.character(jsonlite::toJSON(
+        target_output,
+        auto_unbox = TRUE,
+        null = "null"
+      ))
+    }
   }
 
   messages <- list()
@@ -244,6 +409,16 @@ compile_bootstrap_finetune <- function(
     }),
     target_paths
   )
+
+  for (path in target_paths) {
+    student_target <- graph_target_module(program, path)
+    finetune_validate_target_adapter(student_target, path = path)
+    finetune_validate_target_decisions(
+      student_target,
+      teacher_target = teacher_targets[[path]],
+      path = path
+    )
+  }
 
   input_names <- get_input_names(program$signature)
   metric <- teleprompter@metric
@@ -425,7 +600,8 @@ compile_bootstrap_finetune <- function(
           inputs = tr$inputs,
           output = tr$output,
           strip_demos = teleprompter@strip_demos,
-          path = path
+          path = path,
+          raw_output = tr$raw_output %||% NULL
         )
         records_by_path[[path]][[length(records_by_path[[path]]) + 1L]] <- rec
       }
