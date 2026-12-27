@@ -34,10 +34,6 @@ optimizer_checkpoint_hash <- function(value) {
   digest::digest(value, algo = "sha256", serialize = TRUE)
 }
 
-optimizer_checkpoint_is_secret_name <- function(name) {
-  artifact_is_secret_name(name)
-}
-
 optimizer_checkpoint_sanitize <- function(value, path = "value") {
   if (is.null(value)) {
     return(NULL)
@@ -76,14 +72,7 @@ optimizer_checkpoint_sanitize <- function(value, path = "value") {
       )
     }
     value_names <- names(value)
-    if (
-      !is.null(value_names) &&
-        any(vapply(
-          value_names,
-          optimizer_checkpoint_is_secret_name,
-          logical(1)
-        ))
-    ) {
+    if (!is.null(value_names) && any(artifact_is_secret_name(value_names))) {
       cli::cli_abort(
         "Optimizer checkpoint field {.field {path}} contains a credential-like name",
         class = "dsprrr_optimizer_checkpoint_unsafe_value"
@@ -127,11 +116,7 @@ optimizer_checkpoint_sanitize <- function(value, path = "value") {
 
   item_names <- names(value)
   if (!is.null(item_names)) {
-    secret <- vapply(
-      item_names,
-      optimizer_checkpoint_is_secret_name,
-      logical(1)
-    )
+    secret <- artifact_is_secret_name(item_names)
     if (any(secret)) {
       cli::cli_abort(
         c(

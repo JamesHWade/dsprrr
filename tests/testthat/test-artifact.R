@@ -796,6 +796,26 @@ test_that("semantic demo fields are never silently redacted", {
   ))
 })
 
+test_that("credential checks preserve the position of each field", {
+  fields <- c(
+    NA_character_,
+    "",
+    "score",
+    "openaiAPIKey",
+    "apiKeyboard",
+    "databaseDsn",
+    "redisUrl",
+    "webUrl",
+    "signingKeyPem",
+    "score"
+  )
+  expect_identical(
+    artifact_is_secret_name(fields),
+    c(FALSE, FALSE, FALSE, TRUE, FALSE, TRUE, TRUE, FALSE, TRUE, FALSE)
+  )
+  expect_identical(artifact_is_secret_name(character()), logical())
+})
+
 test_that("credential names fail closed across camel and acronym styles", {
   sentinel <- "ARTIFACT_CAMEL_SECRET_SENTINEL"
   credential_names <- c(

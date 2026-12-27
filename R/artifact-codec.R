@@ -174,7 +174,7 @@ artifact_reject_secret_named_fields <- function(value, path) {
   }
   secret <- !is.na(value_names) &
     nzchar(value_names) &
-    vapply(value_names, artifact_is_secret_name, logical(1))
+    artifact_is_secret_name(value_names)
   if (!any(secret)) {
     return(invisible(NULL))
   }
@@ -528,12 +528,7 @@ artifact_sanitize_atomic <- function(
 ) {
   item_names <- names(value)
   if (!is.null(item_names)) {
-    secret <- !is.na(item_names) &
-      vapply(
-        item_names,
-        artifact_is_secret_name,
-        logical(1)
-      )
+    secret <- !is.na(item_names) & artifact_is_secret_name(item_names)
     runtime <- if (drop_runtime_names) {
       !is.na(item_names) &
         vapply(
@@ -626,13 +621,11 @@ artifact_is_supported_data_frame <- function(value) {
 }
 
 artifact_normalize_field_name <- function(name) {
-  if (
-    !is.character(name) ||
-      length(name) != 1L ||
-      is.na(name) ||
-      !nzchar(name)
-  ) {
+  if (!is.character(name)) {
     return("")
+  }
+  if (anyNA(name)) {
+    name[is.na(name)] <- ""
   }
 
   # Split acronym-to-word before lower-to-upper so both `openaiAPIKey` and
@@ -653,6 +646,7 @@ artifact_normalize_field_name <- function(name) {
   gsub("^_+|_+$", "", normalized)
 }
 
+# Check sibling fields together so each pattern is compiled once per group.
 artifact_is_secret_name <- function(name) {
   normalized <- artifact_normalize_field_name(name)
   compact <- gsub("[^a-z0-9]+", "", tolower(name))
@@ -677,7 +671,7 @@ artifact_is_secret_name <- function(name) {
       "(_(file|path|value))?$"
     ),
     normalized
-  ) ||
+  ) |
     grepl(
       paste0(
         "(^|_)(database|db|datasource|data_source|jdbc|redis|mongo|",
@@ -700,7 +694,7 @@ artifact_is_secret_name <- function(name) {
     ),
     normalized
   )
-  boundary_match || compact_match || connection_match || key_material_match
+  boundary_match | compact_match | connection_match | key_material_match
 }
 
 artifact_is_runtime_name <- function(name) {

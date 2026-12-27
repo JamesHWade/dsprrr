@@ -1434,6 +1434,21 @@ test_that("checkpoint publication failure leaves the prior file unchanged", {
   expect_identical(first$progress$search_state$index, 1L)
 })
 
+test_that("checkpoint checks find credentials after safe sibling fields", {
+  expect_error(
+    optimizer_checkpoint_sanitize(
+      list(config = list(score = 1, clientSecret = "x", password = "y"))
+    ),
+    "value.config.clientSecret",
+    fixed = TRUE,
+    class = "dsprrr_optimizer_checkpoint_unsafe_value"
+  )
+  expect_error(
+    optimizer_checkpoint_sanitize(c(score = 1, apiKey = 2)),
+    class = "dsprrr_optimizer_checkpoint_unsafe_value"
+  )
+})
+
 test_that("checkpoint fingerprints reject secrets and stateful metrics", {
   skip_on_cran()
   path <- withr::local_tempfile(fileext = ".rds")
