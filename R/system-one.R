@@ -402,21 +402,40 @@ system_one_decode_field <- function(
     }
 
     if (is_score) {
-      if (!is.null(probs) && !is.null(names(probs))) {
-        extra_levels <- setdiff(names(probs), levels)
-        if (length(extra_levels) > 0L) {
+      if (!is.null(probs)) {
+        if (!is.null(names(probs))) {
+          extra_levels <- setdiff(names(probs), levels)
+          if (length(extra_levels) > 0L) {
+            cli::cli_abort(
+              c(
+                "System One returned unknown probability levels for {.field {field}}",
+                "x" = "Unexpected: {.val {extra_levels}}",
+                "i" = "Expected levels: {.val {levels}}"
+              ),
+              class = "dsprrr_system_one_response_error"
+            )
+          }
+          aligned <- stats::setNames(rep(0, length(levels)), levels)
+          aligned[names(probs)] <- as.numeric(probs)
+          probs <- aligned
+        }
+        if (length(probs) != length(levels)) {
           cli::cli_abort(
-            c(
-              "System One returned unknown probability levels for {.field {field}}",
-              "x" = "Unexpected: {.val {extra_levels}}",
-              "i" = "Expected levels: {.val {levels}}"
-            ),
+            "System One returned {length(probs)} probabilities for {length(levels)} levels in {.field {field}}",
             class = "dsprrr_system_one_response_error"
           )
         }
-        aligned <- stats::setNames(rep(0, length(levels)), levels)
-        aligned[names(probs)] <- as.numeric(probs)
-        probs <- aligned
+        if (any(is.na(probs) | !is.finite(probs) | probs < 0 | probs > 1)) {
+          decision_evidence_abort(
+            "System One response for {.field {field}} returned invalid probabilities"
+          )
+        }
+        total_mass <- sum(probs)
+        if (!is.finite(total_mass) || total_mass <= 0) {
+          decision_evidence_abort(
+            "Decision {.field {field}} reported no probability mass"
+          )
+        }
       }
       cont_score <- if (is.numeric(raw_answer) && length(raw_answer) == 1L) {
         as.numeric(raw_answer)
@@ -426,14 +445,8 @@ system_one_decode_field <- function(
         NA_real_
       }
       if (is.na(cont_score) && !is.null(probs)) {
-        if (length(probs) != length(levels)) {
-          cli::cli_abort(
-            "System One returned {length(probs)} probabilities for {length(levels)} levels in {.field {field}}",
-            class = "dsprrr_system_one_response_error"
-          )
-        }
         idx_vals <- seq(0, length(levels) - 1L)
-        cont_score <- sum(idx_vals * probs)
+        cont_score <- sum(idx_vals * probs) / sum(probs)
       }
       if (is.na(cont_score) || !is.finite(cont_score)) {
         cli::cli_abort(

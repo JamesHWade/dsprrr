@@ -372,6 +372,29 @@ test_that("system_one_module() validates decision settings eagerly and breaks we
     )
     expect_identical(run(mod_tie, text = "test")$kind, "a")
   }
+
+  # Ordered-enum score rejects zero-mass and negative probabilities
+  sig_score <- signature("text -> sev: enum('low', 'medium', 'high')")
+  for (bad_probs in list(
+    list(low = 0, medium = 0, high = 0),
+    list(low = -0.2, medium = 0.7, high = 0.5)
+  )) {
+    mod_bad_score <- system_one_module(
+      sig_score,
+      provider = "ollama",
+      decisions = list(sev = decision_score()),
+      .transport = function(body, url, headers) {
+        list(
+          answers = list(sev = list(probabilities = bad_probs)),
+          usage = list(prompt_tokens = 10L, completion_tokens = 0L)
+        )
+      }
+    )
+    expect_error(
+      run(mod_bad_score, text = "test"),
+      class = "dsprrr_decision_evidence_error"
+    )
+  }
 })
 
 test_that("system_one_module() preserves all enum options when partial named choice criteria are given", {
