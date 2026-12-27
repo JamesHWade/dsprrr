@@ -2176,6 +2176,119 @@ test_that("checkpointed GEPA sorts rotated promoted minibatch rows before persis
   expect_identical(eval_calls$n, 14L)
 })
 
+test_that("checkpointed GEPA continues searching when every child in a generation fails screening", {
+  dir <- local_private_storage_dir()
+  path <- file.path(dir, "gepa-all-screened-gen.rds")
+
+  valset <- data.frame(
+    question = paste0("q", 1:4),
+    answer = rep("good", 4),
+    stringsAsFactors = FALSE
+  )
+
+  mocks <- gepa_resume_test_mocks()
+  proposals <- c(
+    "InitChild",
+    "BadChild1",
+    "BadChild2",
+    "GoodChild",
+    "GoodChild"
+  )
+  testthat::local_mocked_bindings(
+    eval_program = function(program, dataset, metric, .llm = NULL, ...) {
+      instr <- program$signature@instructions
+      q <- as.character(dataset$question[[1L]])
+      score <- if (identical(instr, "GoodChild")) {
+        1
+      } else if (grepl("^BadChild", instr)) {
+        0
+      } else if (q %in% c("q1", "q3")) {
+        1
+      } else {
+        0
+      }
+      EvalResult(
+        examples = data.frame(
+          score = score,
+          error = NA_character_,
+          predicted = if (score == 1) "good" else "bad",
+          feedback = NA_character_
+        ),
+        mean_score = score,
+        n_evaluated = 1L,
+        n_errors = 0L,
+        provider_calls = 0L,
+        metric_calls = 1L,
+        provider_usage_unknown = FALSE,
+        token_usage_unknown = FALSE
+      )
+    },
+    gepa_propose_component_instructions = function(
+      instruction,
+      failed_examples,
+      .llm,
+      verbose,
+      budget,
+      unit_id
+    ) {
+      res <- mocks$propose(
+        instruction,
+        failed_examples,
+        .llm,
+        verbose,
+        budget,
+        unit_id
+      )
+      if (!is.null(res)) {
+        proposals[[min(mocks$proposal_calls$n, length(proposals))]]
+      } else {
+        NULL
+      }
+    },
+    .package = "dsprrr"
+  )
+
+  teleprompter <- GEPA(
+    metric = gepa_resume_test_metrics()[[1L]],
+    population_size = 2L,
+    generations = 3L,
+    mutation_rate = 1,
+    crossover_rate = 0,
+    minibatch_size = 2L,
+    seed = 13L,
+    verbose = FALSE
+  )
+
+  # Interrupt right after gen 2 fails screening (4 Base + 4 InitChild + 2 + 2 = 12)
+  partial <- gepa_resume_test_compile(
+    path,
+    control_args = list(max_metric_calls = 12L),
+    teleprompter = teleprompter,
+    trainset = valset,
+    valset = valset
+  )
+  expect_true(gepa_test_metadata(partial)$partial)
+
+  # Resume must continue to gen 3 from retained gen-1 parents and find GoodChild
+  resumed <- gepa_resume_test_compile(
+    path,
+    control_args = list(max_metric_calls = 100L),
+    teleprompter = teleprompter,
+    trainset = valset,
+    valset = valset,
+    resume = TRUE
+  )
+  expect_false(gepa_test_metadata(resumed)$partial)
+  expect_identical(resumed$signature@instructions, "GoodChild")
+  ext <- optimization_result(resumed)$extensions$gepa
+  expect_identical(ext$minibatch_rejections, 2L)
+  expect_identical(ext$search_state$generations_run, 3L)
+  expect_identical(
+    optimizer_checkpoint_read(path)$progress$search_state$termination,
+    "generation_limit"
+  )
+})
+
 test_that("checkpointed GEPA defers max_trials exhaustion until minibatch promotion finishes", {
   dir <- local_private_storage_dir()
   path <- file.path(dir, "gepa-val-promote-max-trials.rds")

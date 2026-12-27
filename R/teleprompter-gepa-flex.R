@@ -2305,7 +2305,7 @@ compile_gepa_components <- function(
     if (
       optimizer_budget_stopped(budget) ||
         generation == teleprompter@generations ||
-        length(generation_selectable) == 0L
+        length(selectable_records) == 0L
     ) {
       break
     }

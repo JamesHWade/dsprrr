@@ -1110,6 +1110,74 @@ test_that("GEPA minibatch_size screens out worse children and promotes winners w
   expect_identical(optimization_result(compiled_limit)$budget$trials, 2L)
 })
 
+test_that("GEPA continues searching from retained parents when an entire generation fails screening", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  valset <- data.frame(
+    question = paste0("q", 1:4),
+    answer = rep("good", 4),
+    stringsAsFactors = FALSE
+  )
+
+  # Base gets q1 and q3 right (0.5 on every 2-row rotated minibatch);
+  # Gen 2's BadChild gets 0.0 and is screened out; Gen 3's GoodChild gets 1.0.
+  task_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      if (grepl("GoodChild", prompt, fixed = TRUE)) {
+        list(answer = "good")
+      } else if (grepl("BadChild", prompt, fixed = TRUE)) {
+        list(answer = "bad")
+      } else if (
+        grepl("q1", prompt, fixed = TRUE) || grepl("q3", prompt, fixed = TRUE)
+      ) {
+        list(answer = "good")
+      } else {
+        list(answer = "bad")
+      }
+    }
+  )
+
+  proposals <- c(
+    "InitChild",
+    "BadChild1",
+    "BadChild2",
+    "GoodChild",
+    "GoodChild"
+  )
+  prop_idx <- 0L
+  reflection_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      prop_idx <<- prop_idx + 1L
+      list(instructions = proposals[[min(prop_idx, length(proposals))]])
+    }
+  )
+
+  compiled <- compile(
+    module(signature("question -> answer", instructions = "Base")),
+    GEPA(
+      metric = metric_exact_match(field = "answer"),
+      population_size = 2L,
+      generations = 3L,
+      mutation_rate = 1,
+      crossover_rate = 0,
+      minibatch_size = 2L,
+      seed = 13L,
+      verbose = FALSE
+    ),
+    valset,
+    .llm = task_chat,
+    .reflection_llm = reflection_chat
+  )
+
+  expect_identical(compiled$signature@instructions, "GoodChild")
+  ext <- optimization_result(compiled)$extensions$gepa
+  expect_identical(ext$minibatch_rejections, 2L)
+  expect_identical(ext$search_state$generations_run, 3L)
+  expect_identical(ext$all_generations[[2L]]$n_selectable, 0L)
+})
+
 test_that("GEPA minibatch_size subsamples separate discovery trainset with accurate row mapping", {
   local_reset_cache()
   configure_cache(enable = FALSE)

@@ -1789,27 +1789,20 @@ compile_gepa_checkpointed <- function(
         if (optimizer_budget_stopped(budget)) {
           break
         }
-        current_summary <- state$all_generations[[as.character(
-          state$generation
-        )]]
-        n_selectable <- if (is.null(current_summary)) {
-          sum(vapply(
-            state$all_records[state$generation_record_keys],
-            function(record) {
-              isTRUE(record$complete) && isTRUE(record$candidate_valid)
-            },
-            logical(1)
-          ))
-        } else {
-          current_summary$n_selectable
-        }
+        n_selectable_total <- sum(vapply(
+          state$all_records,
+          function(record) {
+            isTRUE(record$complete) && isTRUE(record$candidate_valid)
+          },
+          logical(1)
+        ))
         if (state$generation >= teleprompter@generations) {
           state$phase <- "complete"
           state$termination <- "generation_limit"
           save_checkpoint()
           next
         }
-        if (n_selectable == 0L) {
+        if (n_selectable_total == 0L) {
           state$phase <- "complete"
           state$termination <- "no_selectable_candidates"
           save_checkpoint()
