@@ -288,10 +288,11 @@ KNNFewShotModule <- R6::R6Class(
       query_text <- self$input_text(input_row)
 
       # Compute query embedding
-      query_embedding <- embed(self$vectorizer, query_text)
-      if (is.matrix(query_embedding)) {
-        query_embedding <- query_embedding[1, ]
-      }
+      query_embedding <- embed_matrix(
+        self$vectorizer,
+        query_text,
+        expected_width = ncol(self$train_embeddings)
+      )[1L, ]
 
       # Find k nearest neighbors
       neighbors <- find_knn_with_scores(

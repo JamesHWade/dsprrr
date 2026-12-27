@@ -1,5 +1,7 @@
 # dsprrr (development version)
 
+* `KNNFewShot()` checks training and query embeddings for numeric, finite
+  values and compatible dimensions before ranking or caching (#321).
 * `run_async()` waits for text-mode ReAct tools to finish before recording
   their observations or requesting the next action (#320).
 * `system_one_module()` validates provider evidence before decoding and

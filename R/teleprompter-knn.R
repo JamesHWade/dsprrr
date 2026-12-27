@@ -260,23 +260,7 @@ compile_knn <- function(teleprompter, program, trainset, .llm = NULL, ...) {
   cli::cli_inform(
     "Computing embeddings for {nrow(trainset)} training examples..."
   )
-  train_embeddings <- if (S7::S7_inherits(teleprompter@vectorizer, Embedder)) {
-    embed(teleprompter@vectorizer, train_texts)
-  } else {
-    teleprompter@vectorizer(train_texts)
-  }
-
-  # Validate embedding dimensions
-
-  if (!is.matrix(train_embeddings)) {
-    train_embeddings <- matrix(train_embeddings, nrow = length(train_texts))
-  }
-  if (nrow(train_embeddings) != nrow(trainset)) {
-    cli::cli_abort(c(
-      "Vectorizer returned wrong number of embeddings",
-      "x" = "Expected {nrow(trainset)} rows, got {nrow(train_embeddings)}"
-    ))
-  }
+  train_embeddings <- embed_matrix(teleprompter@vectorizer, train_texts)
 
   # Create the KNN wrapper module
   knn_module <- KNNFewShotModule$new(

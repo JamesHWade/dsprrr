@@ -585,6 +585,39 @@ test_that("KNNFewShot handles vectorizer dimension mismatches", {
 
   expect_error(
     compile(mod, tp, trainset),
-    "wrong number of embeddings"
+    "wrong number of rows",
+    class = "dsprrr_embedder_output_error"
+  )
+})
+
+test_that("KNN validates callback and Embedder rows before caching or ranking", {
+  m <- module(signature("q -> answer"))
+  data <- data.frame(q = c("a", "b"), answer = c("yes", "no"))
+  fit <- function(x) compile(m, KNNFewShot(k = 1L, vectorizer = x), data)
+  for (wrap in list(identity, function(f) embedder(f, caching = TRUE))) {
+    for (value in list("oops", NaN, Inf)) {
+      bad <- wrap(function(x) matrix(value, length(x), 2L))
+      expect_error(fit(bad), class = "dsprrr_embedder_output_error")
+    }
+    wrong <- TRUE
+    x <- wrap(function(texts) {
+      width <- if (length(texts) == 1L && wrong) 3L else 2L
+      matrix(0, length(texts), width)
+    })
+    model <- fit(x)
+    ch <- new_test_chat(chat_structured = function(...) list(answer = "ok"))
+    expect_error(
+      run(model, q = "new", .llm = ch, .cache = FALSE),
+      class = "dsprrr_embedder_output_error"
+    )
+    wrong <- FALSE
+    expect_identical(
+      run(model, q = "new", .llm = ch, .cache = FALSE)$answer,
+      "ok"
+    )
+  }
+  expect_equal(
+    fit(function(x) seq_along(x))$train_embeddings,
+    matrix(1:2, ncol = 1)
   )
 })
