@@ -95,6 +95,11 @@ clone_ellmer_chat <- function(chat, arg = "chat", reset_turns = TRUE) {
     )
   }
 
+  prefix_state <- attr(chat, "dsprrr_prompt_cache_prefix_state", exact = TRUE)
+  if (!is.null(prefix_state)) {
+    attr(cloned, "dsprrr_prompt_cache_prefix_state") <- prefix_state
+  }
+
   if (!isTRUE(reset_turns)) {
     return(cloned)
   }

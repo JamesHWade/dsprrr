@@ -73,6 +73,7 @@ PredictModule <- R6::R6Class(
       request <- build_module_request(self, inputs)
       prompt <- request$prompt
       llm <- resolve_module_llm(self, .llm = .llm)
+      llm <- prepare_chat_for_request(llm, request)
       turns_before <- batch_chat_turns(llm)
       cache_state <- new.env(parent = emptyenv())
       cache_state$status <- "unknown"

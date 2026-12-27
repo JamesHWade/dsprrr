@@ -58,6 +58,13 @@ artifact_sanitize_value <- function(
     }
     return(encode_runtime())
   }
+  if (inherits(value, "dsprrr_prompt_cache_control")) {
+    encoded <- artifact_encode_prompt_cache_control(value, path)
+    if (!is.null(encoded)) {
+      return(artifact_envelope("prompt_cache_control", encoded))
+    }
+    return(encode_runtime())
+  }
   if (
     is.function(value) ||
       inherits(value, "ellmer::ToolDef") ||
@@ -368,6 +375,66 @@ artifact_restore_content <- function(record) {
   )
 }
 
+artifact_encode_prompt_cache_control <- function(value, path) {
+  expected_fields <- c("enabled", "prefix", "ttl", "cache_key", "retention")
+  if (
+    !is.list(value) ||
+      !inherits(value, "dsprrr_prompt_cache_control") ||
+      length(class(value)) != 1L ||
+      length(setdiff(names(attributes(value)), c("class", "names"))) > 0L ||
+      !artifact_names_match(names(value), expected_fields)
+  ) {
+    return(NULL)
+  }
+  record <- list(
+    enabled = value$enabled,
+    prefix = value$prefix,
+    ttl = value$ttl,
+    cache_key = value$cache_key,
+    retention = value$retention
+  )
+  artifact_validate_prompt_cache_control_ref(record, path)
+  record
+}
+
+artifact_validate_prompt_cache_control_ref <- function(record, path) {
+  expected_fields <- c("enabled", "prefix", "ttl", "cache_key", "retention")
+  valid_prefixes <- c("instructions_and_demos", "instructions", "none")
+  valid_ttls <- c("5m", "1h", "none")
+  valid <- artifact_is_plain_list(record) &&
+    artifact_names_match(names(record), expected_fields) &&
+    rlang::is_bool(record$enabled) &&
+    artifact_is_character_scalar(record$prefix, nonempty = TRUE) &&
+    record$prefix %in% valid_prefixes &&
+    (is.null(record$ttl) ||
+      (artifact_is_character_scalar(record$ttl, nonempty = TRUE) &&
+        record$ttl %in% valid_ttls)) &&
+    (is.null(record$cache_key) ||
+      (artifact_is_character_scalar(record$cache_key, nonempty = TRUE) &&
+        nzchar(trimws(record$cache_key)))) &&
+    (is.null(record$retention) ||
+      (artifact_is_character_scalar(record$retention, nonempty = TRUE) &&
+        nzchar(trimws(record$retention))))
+  if (!isTRUE(valid)) {
+    cli::cli_abort(
+      "Malformed prompt-cache control at {.field {path}}",
+      class = "dsprrr_artifact_malformed"
+    )
+  }
+  invisible(record)
+}
+
+artifact_restore_prompt_cache_control <- function(record) {
+  artifact_validate_prompt_cache_control_ref(record, "prompt_cache_control")
+  prompt_cache_control(
+    enabled = record$enabled,
+    prefix = record$prefix,
+    ttl = record$ttl,
+    cache_key = record$cache_key,
+    retention = record$retention
+  )
+}
+
 artifact_sanitize_atomic <- function(
   value,
   path,
@@ -589,7 +656,7 @@ artifact_is_runtime_name <- function(name) {
       "traces",
       "turns"
     )
-  generated <- normalized != "prompt_style" &&
+  generated <- !normalized %in% c("prompt_style", "prompt_cache") &&
     (grepl("(^|_)prompts?($|_)", normalized) ||
       grepl("(^|_)generations?($|_)", normalized) ||
       grepl("(^|_)history($|_)", normalized) ||

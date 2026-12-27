@@ -2,6 +2,7 @@ TestChat <- R6::R6Class(
   "Chat",
   public = list(
     turns = NULL,
+    system_prompt = NULL,
     parity_state = NULL,
     chat_impl = NULL,
     chat_structured_impl = NULL,
@@ -12,6 +13,7 @@ TestChat <- R6::R6Class(
       chat_structured = function(...) list(answer = "mock response"),
       stream = function(...) character(),
       turns = list(),
+      system_prompt = NULL,
       model = "test-model",
       provider = NULL,
       extra_args = list()
@@ -20,6 +22,7 @@ TestChat <- R6::R6Class(
       self$chat_structured_impl <- chat_structured
       self$stream_impl <- stream
       self$turns <- turns
+      self$system_prompt <- system_prompt
       # ellmer >= 0.5.0 keeps model details and request args on a Model.
       private$model <- ellmer::Model(name = model, extra_args = extra_args)
       private$provider <- if (is.null(provider)) {
@@ -67,6 +70,15 @@ TestChat <- R6::R6Class(
 
     get_model_object = function() {
       private$model
+    },
+
+    get_system_prompt = function() {
+      self$system_prompt
+    },
+
+    set_system_prompt = function(value) {
+      self$system_prompt <- value
+      invisible(self)
     }
   ),
   private = list(

@@ -1077,6 +1077,7 @@ Module <- R6::R6Class(
       inputs <- list(...)
       request <- build_module_request(self, inputs)
       llm <- resolve_module_llm(self, .llm = .llm)
+      llm <- prepare_chat_for_request(llm, request)
 
       # Get stream generator from ellmer
       gen <- llm$stream(request$payload)
