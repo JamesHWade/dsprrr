@@ -2107,29 +2107,55 @@ test_that("GEPA retains a fully evaluated merge when the merge gate exhausts met
     ch
   }
 
-  # Initial population = 3 candidates (seed + 2 mutations = 6 metric calls on 2 rows).
-  # Budget = 8 metric calls -> 6 for gen 1 + 2 for the accepted merge gate on all 2 rows!
-  optimized <- compile(
-    pipe,
-    GEPA(
-      metric = metric,
-      population_size = 3L,
-      generations = 2L,
-      crossover_rate = 1,
-      mutation_rate = 0,
-      use_merge = TRUE,
-      max_merge_invocations = 5L,
-      seed = 1L,
-      verbose = FALSE
-    ),
-    dataset,
-    .llm = chat,
-    .reflection_llm = make_refl(),
-    control = optimizer_control(max_metric_calls = 8L)
-  )
+  run_merge <- function(score, control, seed = 1L) {
+    compile(
+      pipe,
+      GEPA(
+        metric = score,
+        population_size = 3L,
+        generations = 2L,
+        crossover_rate = 1,
+        mutation_rate = 0,
+        use_merge = TRUE,
+        max_merge_invocations = 5L,
+        seed = seed,
+        verbose = FALSE
+      ),
+      dataset,
+      .llm = chat,
+      .reflection_llm = make_refl(),
+      control = control
+    )
+  }
 
+  # Three initial candidates and one merge evaluate two rows each.
+  optimized <- run_merge(metric, optimizer_control(max_metric_calls = 8L))
   meta <- gepa_test_metadata(optimized)
+  expect_identical(meta$budget_summary$trials, 4L)
   expect_equal(meta$best_scores[[1L]], 1)
   expect_identical(optimized$steps[[1L]]@module$signature@instructions, "good1")
   expect_identical(optimized$steps[[2L]]@module$signature@instructions, "good2")
+
+  # With this seed the first child is a merge of complementary parents.
+  promoted <- run_merge(metric, optimizer_control(max_trials = 4L), seed = 2L)
+  promoted_meta <- gepa_test_metadata(promoted)
+  expect_identical(promoted_meta$budget_summary$trials, 4L)
+  expect_identical(promoted_meta$budget_summary$metric_calls, 8L)
+  expect_equal(promoted_meta$best_scores[[1L]], 1)
+
+  # A worse merge spends the last trial. No fallback child may run.
+  reject_merge <- function(pred, row) {
+    score <- metric(pred, row)
+    if (score == 1) 0 else score
+  }
+  rejected <- run_merge(
+    reject_merge,
+    optimizer_control(max_trials = 4L),
+    seed = 2L
+  )
+  rejected_meta <- gepa_test_metadata(rejected)
+  expect_identical(rejected_meta$budget_summary$trials, 4L)
+  expect_identical(rejected_meta$budget_summary$metric_calls, 8L)
+  expect_identical(rejected_meta$stop_reason$stage, "gepa_merge_gate")
+  expect_equal(rejected_meta$best_scores[[1L]], 0.5)
 })

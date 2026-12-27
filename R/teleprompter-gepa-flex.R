@@ -2370,7 +2370,9 @@ compile_gepa_components <- function(
       .task_llm = .llm,
       control = control,
       merge_subsample_size = minibatch_size %||% 5L,
-      merge_eval_cache = merge_eval_cache
+      merge_eval_cache = merge_eval_cache,
+      trials_per_candidate = length(metrics) +
+        !identical(discovery_dataset, validation_dataset)
     )
     merge_invocations <- merge_invocations +
       (attr(population, "merge_invocations", exact = TRUE) %||% 0L)
@@ -2456,6 +2458,12 @@ compile_gepa_components <- function(
         }
       }
     }
+  }
+
+  # A stop can strand already evaluated probes in the last population.
+  # optimizer_budget_count_trial() is idempotent for completed validation IDs.
+  for (id in attr(population, "pending_merge_trials", exact = TRUE)) {
+    optimizer_budget_count_trial(budget, "gepa_merge_gate", id)
   }
 
   optimized <- if (is.null(best_record)) {

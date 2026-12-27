@@ -1450,8 +1450,10 @@ test_that("GEPA cached subsample merge gate rejects worse merges and caches prob
   expect_true(gate2$accepted)
   expect_true(gate2$cached)
   expect_identical(probe_calls, 4L)
+  expect_identical(budget$trials, 0L)
 
   # Case B: merged scores 0 < max(parent subscores) -> rejected
+  budget <- new_optimizer_budget(optimizer_control(max_trials = 1L))
   gate_bad <- dsprrr:::gepa_gate_merged_candidate(
     merged = merged,
     parent1 = parent1_rec,
@@ -1467,6 +1469,36 @@ test_that("GEPA cached subsample merge gate rejects worse merges and caches prob
     unit_id = "gepa:test:merge_gate:3"
   )
   expect_false(gate_bad$accepted)
+  expect_identical(budget$trials, 1L)
+  expect_identical(budget$stop_reason$code, "max_trials")
+  expect_false(optimizer_budget_preflight(budget, "fallback"))
+
+  # If mutation changes an accepted merge, its rows cannot be promoted.
+  testthat::local_mocked_bindings(
+    gepa_merge_component_candidates = function(...) merged,
+    gepa_mutate_component_candidate = function(...) ancestor,
+    .package = "dsprrr"
+  )
+  parent1_rec$complete <- TRUE
+  budget <- new_optimizer_budget(optimizer_control(max_trials = 1L))
+  population <- gepa_next_component_generation(
+    records = list(parent1_rec),
+    program = program,
+    population_size = 3L,
+    mutation_rate = 1,
+    crossover_rate = 1,
+    selection = "current_best",
+    .llm = NULL,
+    budget = budget,
+    generation = 2L,
+    validation_dataset = dataset,
+    primary_metric = always_one,
+    .task_llm = good_chat,
+    merge_subsample_size = 2L
+  )
+  expect_identical(attr(population, "merge_gate_acceptances"), 1L)
+  expect_identical(budget$trials, 1L)
+  expect_identical(budget$stop_reason$code, "max_trials")
 })
 
 test_that("gepa_component_semantics accurately describes checkpoint resume support", {

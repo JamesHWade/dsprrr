@@ -797,6 +797,15 @@ gepa_gate_merged_candidate <- function(
   accepted <- isTRUE(subsample_complete) &&
     (is.na(threshold) ||
       (!is.na(merge_score) && merge_score >= threshold))
+  # Only an accepted probe that continues to validation can defer its trial.
+  # A cache hit or a preflight refusal did not evaluate any new rows.
+  if (
+    !is.null(budget) &&
+      length(sub_records) > 0L &&
+      (!accepted || optimizer_budget_stopped(budget))
+  ) {
+    optimizer_budget_count_trial(budget, "gepa_merge_gate", unit_id)
+  }
   if (isTRUE(accepted) && length(sub_records) > 0L) {
     attr(merged, "gepa_merge_subsample_records") <- list(
       candidate_id = cand_id,
@@ -838,7 +847,8 @@ gepa_next_component_generation <- function(
   .task_llm = NULL,
   control = NULL,
   merge_subsample_size = 5L,
-  merge_eval_cache = NULL
+  merge_eval_cache = NULL,
+  trials_per_candidate = 1L
 ) {
   records <- gepa_component_parent_records(records, selection)
   if (length(records) == 0L) {
@@ -865,6 +875,7 @@ gepa_next_component_generation <- function(
   merge_gate_acceptances <- 0L
   merge_gate_rejections <- 0L
   merge_gate_cache_hits <- 0L
+  pending_merge_trials <- character()
   population <- vector("list", population_size)
   for (index in seq_len(population_size)) {
     if (!is.null(budget) && optimizer_budget_stopped(budget)) {
@@ -874,9 +885,15 @@ gepa_next_component_generation <- function(
     parent2 <- gepa_component_select_parent(records, ranks, crowding)
     child <- parent1$candidate
     attr(child, "gepa_merge_subsample_records") <- NULL
+    fresh_merge <- FALSE
     if (stats::runif(1L) < crossover_rate) {
       merged <- NULL
-      if (isTRUE(use_merge) && merge_invocations < max_merges) {
+      # Earlier children still need validation. Do not spend their last
+      # available trial probing a later child before validation starts.
+      can_probe <- is.null(budget$limits$max_trials) ||
+        budget$trials + (index - 1) * trials_per_candidate <
+          budget$limits$max_trials
+      if (isTRUE(use_merge) && merge_invocations < max_merges && can_probe) {
         merge_invocations <- merge_invocations + 1L
         merged <- gepa_merge_component_candidates(
           parent1$candidate,
@@ -917,6 +934,7 @@ gepa_next_component_generation <- function(
           }
           if (isTRUE(gate$accepted)) {
             merged <- gate$candidate
+            fresh_merge <- !isTRUE(gate$cached) && length(gate$records) > 0L
             merge_gate_acceptances <- merge_gate_acceptances + 1L
           } else {
             merged <- NULL
@@ -975,9 +993,33 @@ gepa_next_component_generation <- function(
         failure_score = failure_score
       )
     }
+    if (fresh_merge && !is.null(budget)) {
+      if (is.null(attr(child, "gepa_merge_subsample_records", exact = TRUE))) {
+        # Mutation discarded the probe. The replacement is a new trial.
+        optimizer_budget_count_trial(
+          budget,
+          "gepa_merge_gate",
+          paste0("gepa:generation:", generation, ":merge_gate:", index)
+        )
+      } else {
+        # Share validation's trial ID so a later budget stop can account for
+        # queued probes without charging promoted candidates a second time.
+        pending_merge_trials <- c(
+          pending_merge_trials,
+          paste0(
+            "gepa:generation:",
+            generation,
+            ":candidate:",
+            index,
+            ":metric:1"
+          )
+        )
+      }
+    }
     population[[index]] <- child
   }
   population <- purrr::compact(population)
+  attr(population, "pending_merge_trials") <- pending_merge_trials
   attr(population, "merge_invocations") <- merge_invocations
   attr(population, "lineage_merges") <- lineage_merges
   attr(population, "merge_gate_acceptances") <- merge_gate_acceptances
