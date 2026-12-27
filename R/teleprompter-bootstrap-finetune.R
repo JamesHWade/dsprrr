@@ -646,17 +646,48 @@ compile_bootstrap_finetune <- function(
 
     row_df <- trainset[row_idx, , drop = FALSE]
     example_inputs <- finetune_extract_row_inputs(row_df, input_names)
-    collector <- new_predictor_trace_collector(teacher_targets)
-    trace_count_before <- length(teacher_prog$state$traces %||% list())
+    row_teacher <- copy_module(teacher_prog)
+    row_llm <- if (!is.null(.llm)) {
+      clone_ellmer_chat(.llm, arg = ".llm", reset_turns = TRUE)
+    } else {
+      NULL
+    }
+    if (is.null(row_llm)) {
+      row_teacher <- optimizer_clone_program_leaf_chats(row_teacher)
+      default_chat <- get_default_chat(create = FALSE)
+      if (!is.null(default_chat)) {
+        graph <- module_leaf_nodes(row_teacher, cycles = "error")
+        for (leaf in graph$module) {
+          if (
+            inherits(leaf, "PredictModule") &&
+              is.null(tryCatch(leaf$chat, error = function(e) NULL))
+          ) {
+            leaf$chat <- clone_ellmer_chat(
+              default_chat,
+              arg = "default_chat",
+              reset_turns = TRUE
+            )
+          }
+        }
+      }
+    }
+    row_teacher_targets <- stats::setNames(
+      lapply(target_paths, function(path) {
+        graph_target_module(row_teacher, path)
+      }),
+      target_paths
+    )
+    collector <- new_predictor_trace_collector(row_teacher_targets)
+    trace_count_before <- length(row_teacher$state$traces %||% list())
 
     run_out <- tryCatch(
       {
         on.exit(clear_predictor_trace_collector(collector), add = TRUE)
         with_dsprrr_context_sync(
           list(bootstrap_trace_collector = collector),
-          teacher_prog$forward(
+          row_teacher$forward(
             example_inputs,
-            .llm = .llm,
+            .llm = row_llm,
             trace = TRUE
           )
         )
@@ -687,7 +718,7 @@ compile_bootstrap_finetune <- function(
     captured <- collect_predictor_traces(collector, target_paths)
     prediction <- optimizer_forward_output(run_out)
     trace_events <- new_evaluation_trace_events(
-      teacher_prog,
+      row_teacher,
       trace_count_before
     )
     row_meta <- if (
@@ -703,7 +734,7 @@ compile_bootstrap_finetune <- function(
       program_trace_event_metadata(trace_events),
       row_meta
     )
-    row_usage <- optimizer_forward_usage(teacher_prog, run_out)
+    row_usage <- optimizer_forward_usage(row_teacher, run_out)
     row_usage$metric_calls <- if (is.null(metric)) 0L else 1L
 
     # Evaluate metric if supplied

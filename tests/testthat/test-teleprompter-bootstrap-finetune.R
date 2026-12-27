@@ -1073,3 +1073,77 @@ test_that("BootstrapFinetune unwraps list-column cells and validates teacher/stu
     class = "dsprrr_optimizer_ineligible_error"
   )
 })
+
+test_that("BootstrapFinetune isolates teacher Chat history per training row", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  seen_turns_before <- integer()
+  StatefulTestChat <- R6::R6Class(
+    "Chat",
+    inherit = TestChat,
+    public = list(
+      chat_structured = function(prompt, type = NULL, ...) {
+        seen_turns_before <<- c(seen_turns_before, length(self$turns))
+        self$turns <- c(
+          self$turns,
+          list(
+            ellmer::UserTurn(contents = list(ellmer::ContentText(prompt))),
+            ellmer::AssistantTurn(
+              contents = list(ellmer::ContentText('{"answer":"ok"}'))
+            )
+          )
+        )
+        list(answer = "ok")
+      }
+    ),
+    lock_objects = FALSE
+  )
+
+  trainset <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("ok", "ok", "ok"),
+    stringsAsFactors = FALSE
+  )
+  cap_backend <- finetune_backend(
+    name = "iso_cap",
+    start = function(dataset, target_model, train_kwargs, metadata) {
+      new_finetune_job(
+        id = "ft-iso",
+        backend = "iso_cap",
+        status = "succeeded",
+        target_model = target_model,
+        fine_tuned_model = "ft:iso"
+      )
+    }
+  )
+
+  # 1. Explicit .llm is isolated per row and caller Chat is never mutated
+  caller_chat <- StatefulTestChat$new(
+    turns = list(
+      ellmer::UserTurn(contents = list(ellmer::ContentText("prior")))
+    )
+  )
+  mod <- module(signature("question -> answer"))
+  compile(
+    mod,
+    BootstrapFinetune(backend = cap_backend),
+    trainset,
+    .llm = caller_chat
+  )
+  expect_identical(seen_turns_before, c(0L, 0L, 0L))
+  expect_length(caller_chat$get_turns(), 1L)
+
+  # 2. Module-bound Chat is also isolated per row when .llm is omitted
+  seen_turns_before <- integer()
+  bound_chat <- StatefulTestChat$new()
+  mod_bound <- module(signature("question -> answer"), chat = bound_chat)
+  compile(
+    mod_bound,
+    BootstrapFinetune(backend = cap_backend),
+    trainset
+  )
+  expect_identical(seen_turns_before, c(0L, 0L, 0L))
+  expect_length(bound_chat$get_turns(), 0L)
+})
