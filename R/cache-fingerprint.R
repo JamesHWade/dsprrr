@@ -606,14 +606,8 @@ cache_provider_fingerprint <- function(llm) {
   )
 }
 
-#' Build a versioned fingerprint for an actual Chat request
-#' @noRd
-cache_request_fingerprint <- function(
-  llm,
-  payload,
-  output_type,
-  rollout_id = NULL
-) {
+# Output-affecting Chat state shared by cache keys and checkpoint checks.
+cache_chat_fingerprint <- function(llm) {
   cache_require_trusted_ellmer_chat(
     llm,
     error_class = "dsprrr_cache_fingerprint_error"
@@ -667,11 +661,26 @@ cache_request_fingerprint <- function(
     provider = cache_provider_fingerprint(llm),
     system_prompt = cache_opaque_value(system_prompt),
     history = lapply(turns, cache_turn_fingerprint),
-    tools = list(),
-    request = cache_payload_fingerprint(payload),
-    output_schema = cache_output_schema(output_type),
-    rollout_id = cache_opaque_value(
-      if (is.null(rollout_id)) NULL else as.character(rollout_id)
+    tools = list()
+  )
+}
+
+#' Build a versioned fingerprint for an actual Chat request
+#' @noRd
+cache_request_fingerprint <- function(
+  llm,
+  payload,
+  output_type,
+  rollout_id = NULL
+) {
+  c(
+    cache_chat_fingerprint(llm),
+    list(
+      request = cache_payload_fingerprint(payload),
+      output_schema = cache_output_schema(output_type),
+      rollout_id = cache_opaque_value(
+        if (is.null(rollout_id)) NULL else as.character(rollout_id)
+      )
     )
   )
 }
