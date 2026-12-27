@@ -49,7 +49,7 @@
 #'   Training continues on the live Chat. Without this callback, Chats from
 #'   `step` or `as_chat` must already refer to immutable policy versions.
 #' @param dir Directory where [rl_jsonl_backend()] writes per-step `.jsonl`
-#'   GRPO batch files.
+#'   GRPO batch files. Repeated step numbers receive a unique suffix.
 #' @param chat_factory Optional function `function(session, model, template_chat)`
 #'   used by [rl_jsonl_backend()] to build an updated policy `Chat`.
 #'
@@ -181,7 +181,7 @@ rl_jsonl_backend <- function(
         },
         character(1)
       )
-      writeLines(lines, con = path, useBytes = TRUE)
+      path <- publish_training_jsonl(lines, path)
       session$step_files <- c(session$step_files, path)
       next_model <- if (is.null(chat_factory)) {
         session$current_model

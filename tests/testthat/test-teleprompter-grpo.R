@@ -1885,3 +1885,15 @@ test_that("GRPO honors explicit .llm over target-local Chats and populates canon
   expect_identical(cap_val_res$status, "partial")
   expect_identical(cap_val_res$budget$stop_reason$code, "max_trials")
 })
+
+test_that("restarting a JSONL session preserves previous step files", {
+  backend <- rl_jsonl_backend(withr::local_tempdir())
+  step <- function(x) {
+    backend$step(backend$start("m", list()), list(list(answer = x)), 1L)
+  }
+  first <- step("first")
+  second <- step("second")
+  expect_match(readLines(first$metrics$step_file), "first")
+  expect_match(readLines(second$metrics$step_file), "second")
+  expect_identical(first$metrics$step_file, first$session$step_files)
+})

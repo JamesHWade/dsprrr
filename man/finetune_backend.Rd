@@ -38,7 +38,8 @@ returning an ellmer \code{Chat} pointing at the fine-tuned model, or \code{NULL}
 when the backend only exports training data.}
 
 \item{dir}{Directory where \code{\link[=finetune_jsonl_backend]{finetune_jsonl_backend()}} writes \code{.jsonl}
-training files. Created automatically if needed.}
+training files. Created automatically if needed. Reusing a label adds a
+unique suffix to preserve earlier exports.}
 
 \item{chat_factory}{Optional function \verb{function(job, template_chat = NULL)}
 used by \code{\link[=finetune_jsonl_backend]{finetune_jsonl_backend()}} to build an ellmer \code{Chat} after export.}
