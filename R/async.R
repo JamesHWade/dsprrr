@@ -237,7 +237,8 @@ run_async <- function(
   inputs <- list(...)
   request <- build_module_request(module, inputs)
   reserved_llm <- resolve_module_llm(module, .llm = .llm)
-  assert_async_chat_method_supported(reserved_llm)
+  active_adapter <- resolve_module_adapter(module)
+  assert_async_chat_method_supported(reserved_llm, adapter = active_adapter)
   reservation <- reserve_async_chat(reserved_llm, operation = "run_async")
   released <- FALSE
   release <- function() {
@@ -403,7 +404,6 @@ run_async <- function(
   }
 
   type <- decision_request_type(module$signature@output_type, decisions)
-  active_adapter <- resolve_module_adapter(module)
   provider_result <- tryCatch(
     with_dsprrr_context(invocation_context, {
       if (!is.null(active_adapter)) {
@@ -673,11 +673,52 @@ release_async_chat <- function(chat, token) {
 }
 
 
-assert_async_chat_method_supported <- function(chat) {
-  method <- tryCatch(chat[["chat_structured_async"]], error = function(e) NULL)
-  if (!is.function(method)) {
+assert_async_chat_method_supported <- function(chat, adapter = NULL) {
+  has_method <- function(name) {
+    is.function(tryCatch(chat[[name]], error = function(e) NULL))
+  }
+
+  if (is.null(adapter)) {
+    if (!has_method("chat_structured_async")) {
+      cli::cli_abort(
+        "The resolved Chat does not support `chat_structured_async()`",
+        class = "dsprrr_async_chat_method_unsupported"
+      )
+    }
+    return(invisible(chat))
+  }
+
+  if (S7::S7_inherits(adapter, JSONAdapter)) {
+    if (isTRUE(adapter@use_native_structured_output)) {
+      if (!isTRUE(adapter@fallback)) {
+        if (!has_method("chat_structured_async")) {
+          cli::cli_abort(
+            "The resolved Chat does not support `chat_structured_async()`",
+            class = "dsprrr_async_chat_method_unsupported"
+          )
+        }
+        return(invisible(chat))
+      }
+      if (!has_method("chat_structured_async") && !has_method("chat_async")) {
+        cli::cli_abort(
+          "The resolved Chat supports neither `chat_structured_async()` nor `chat_async()`",
+          class = "dsprrr_async_chat_method_unsupported"
+        )
+      }
+      return(invisible(chat))
+    }
+    if (!has_method("chat_async")) {
+      cli::cli_abort(
+        "The resolved Chat does not support `chat_async()`",
+        class = "dsprrr_async_chat_method_unsupported"
+      )
+    }
+    return(invisible(chat))
+  }
+
+  if (!has_method("chat_async")) {
     cli::cli_abort(
-      "The resolved Chat does not support `chat_structured_async()`",
+      "The resolved Chat does not support `chat_async()`",
       class = "dsprrr_async_chat_method_unsupported"
     )
   }

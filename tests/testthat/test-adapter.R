@@ -1207,3 +1207,286 @@ test_that("native-tool ReAct routes structured finalization through active adapt
     expect_identical(nrow(suppressMessages(inspect_history())), 0L)
   })
 })
+
+test_that("run_async validates Chat methods according to active adapter", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  make_chat_async_only <- function(reply) {
+    turns <- list()
+    env <- new.env(parent = emptyenv())
+    env$get_model <- function() "test-model"
+    env$get_turns <- function(...) turns
+    env$set_turns <- function(x) {
+      turns <<- x
+      invisible(env)
+    }
+    env$last_turn <- function(role = "assistant") NULL
+    env$chat_async <- function(...) {
+      promises::promise_resolve(reply)
+    }
+    structure(env, class = c("Chat", "R6"))
+  }
+
+  # ChatAdapter(fallback = FALSE) only requires chat_async()
+  mod_chat <- module(
+    signature("q -> answer: string"),
+    config = list(adapter = ChatAdapter(fallback = FALSE))
+  )
+  out_chat <- NULL
+  promises::then(
+    run_async(
+      mod_chat,
+      q = "hi",
+      .llm = make_chat_async_only(
+        "[[ ## answer ## ]]\nchat-ok\n[[ ## completed ## ]]"
+      ),
+      .cache = FALSE
+    ),
+    function(v) {
+      out_chat <<- v
+    }
+  )
+  while (!later::loop_empty()) {
+    later::run_now()
+  }
+  expect_identical(out_chat, list(answer = "chat-ok"))
+
+  # JSONAdapter(use_native_structured_output = FALSE) only requires chat_async()
+  mod_json_text <- module(
+    signature("q -> answer: string"),
+    config = list(
+      adapter = JSONAdapter(use_native_structured_output = FALSE)
+    )
+  )
+  out_json <- NULL
+  promises::then(
+    run_async(
+      mod_json_text,
+      q = "hi",
+      .llm = make_chat_async_only('{"answer": "json-ok"}'),
+      .cache = FALSE
+    ),
+    function(v) {
+      out_json <<- v
+    }
+  )
+  while (!later::loop_empty()) {
+    later::run_now()
+  }
+  expect_identical(out_json, list(answer = "json-ok"))
+
+  # JSONAdapter(use_native_structured_output = TRUE, fallback = TRUE) falls back to chat_async()
+  mod_json_fb <- module(
+    signature("q -> answer: string"),
+    config = list(
+      adapter = JSONAdapter(
+        use_native_structured_output = TRUE,
+        fallback = TRUE
+      )
+    )
+  )
+  out_json_fb <- NULL
+  promises::then(
+    run_async(
+      mod_json_fb,
+      q = "hi",
+      .llm = make_chat_async_only('{"answer": "fallback-ok"}'),
+      .cache = FALSE
+    ),
+    function(v) {
+      out_json_fb <<- v
+    }
+  )
+  while (!later::loop_empty()) {
+    later::run_now()
+  }
+  expect_identical(out_json_fb, list(answer = "fallback-ok"))
+
+  # JSONAdapter(use_native_structured_output = TRUE, fallback = FALSE) still requires chat_structured_async()
+  mod_json_strict <- module(
+    signature("q -> answer: string"),
+    config = list(
+      adapter = JSONAdapter(
+        use_native_structured_output = TRUE,
+        fallback = FALSE
+      )
+    )
+  )
+  expect_error(
+    run_async(
+      mod_json_strict,
+      q = "hi",
+      .llm = make_chat_async_only('{"answer": "nope"}'),
+      .cache = FALSE
+    ),
+    class = "dsprrr_async_chat_method_unsupported"
+  )
+})
+
+test_that("sync native-tool ReAct aggregates every adapter finalization turn", {
+  turns <- list()
+  chat_calls <- 0L
+  struct_calls <- 0L
+
+  make_turn <- function(role, text, input = 0, output = 0, cost = 0, dur = 0) {
+    if (identical(role, "user")) {
+      return(ellmer::UserTurn(contents = list(ellmer::ContentText(text))))
+    }
+    ellmer::AssistantTurn(
+      contents = list(ellmer::ContentText(text)),
+      tokens = c(input, output, 0),
+      cost = cost,
+      duration = dur
+    )
+  }
+
+  fake_chat <- structure(new.env(parent = emptyenv()), class = c("Chat", "R6"))
+  fake_chat$get_model <- function() "test-model"
+  fake_chat$get_turns <- function(...) turns
+  fake_chat$set_turns <- function(x) {
+    turns <<- x
+    invisible(fake_chat)
+  }
+  fake_chat$get_tools <- function() list()
+  fake_chat$set_tools <- function(x) invisible(fake_chat)
+  fake_chat$register_tool <- function(x) invisible(fake_chat)
+  fake_chat$last_turn <- function(role = "assistant") {
+    matching <- Filter(function(t) identical(t@role, role), turns)
+    if (length(matching) == 0L) NULL else matching[[length(matching)]]
+  }
+  fake_chat$chat <- function(..., echo = "none") {
+    chat_calls <<- chat_calls + 1L
+    if (chat_calls == 1L) {
+      turns <<- c(
+        turns,
+        list(
+          make_turn("user", "question"),
+          make_turn(
+            "assistant",
+            "tool loop summary",
+            input = 10,
+            output = 5,
+            cost = 0.01,
+            dur = 0.1
+          )
+        )
+      )
+      return("tool loop summary")
+    }
+    # First adapter finalization attempt: malformed markers triggers fallback
+    turns <<- c(
+      turns,
+      list(
+        make_turn("user", "finalize markers"),
+        make_turn(
+          "assistant",
+          "unformatted final response",
+          input = 20,
+          output = 8,
+          cost = 0.02,
+          dur = 0.2
+        )
+      )
+    )
+    "unformatted final response"
+  }
+  fake_chat$chat_structured <- function(..., type = NULL, echo = "none") {
+    struct_calls <<- struct_calls + 1L
+    turns <<- c(
+      turns,
+      list(
+        make_turn("user", "finalize json"),
+        make_turn(
+          "assistant",
+          '{"answer":"done"}',
+          input = 30,
+          output = 12,
+          cost = 0.03,
+          dur = 0.3
+        )
+      )
+    )
+    list(answer = "done")
+  }
+
+  mod <- react(
+    "q -> answer: string",
+    config = list(adapter = ChatAdapter(fallback = TRUE))
+  )
+  res <- run(
+    mod,
+    q = "test",
+    .llm = fake_chat,
+    .return_format = "structured"
+  )
+
+  expect_identical(res$output, list(answer = "done"))
+  expect_identical(chat_calls, 2L)
+  expect_identical(struct_calls, 1L)
+  expect_equal(res$metadata$input_tokens, 60)
+  expect_equal(res$metadata$output_tokens, 25)
+  expect_equal(res$metadata$total_tokens, 85)
+  expect_equal(res$metadata$cost, 0.06)
+  expect_equal(res$metadata$duration_s, 0.6)
+  trace <- mod$state$traces[[1L]]
+  expect_equal(trace$tokens$input_tokens, 60)
+  expect_equal(trace$tokens$output_tokens, 25)
+  expect_equal(trace$cost, 0.06)
+  expect_length(trace$all_turns, 3L)
+})
+
+test_that("ChatAdapter distinguishes a completed output field from the end marker", {
+  sig_single <- signature("q -> completed: boolean")
+  resp_with_sentinel <- paste(
+    "[[ ## completed ## ]]",
+    "true",
+    "[[ ## completed ## ]]",
+    sep = "\n"
+  )
+  expect_identical(
+    adapter_parse(ChatAdapter(), resp_with_sentinel, sig_single@output_type),
+    list(completed = TRUE)
+  )
+
+  # Without a second trailing sentinel marker
+  resp_no_sentinel <- "[[ ## completed ## ]]\nfalse"
+  expect_identical(
+    adapter_parse(ChatAdapter(), resp_no_sentinel, sig_single@output_type),
+    list(completed = FALSE)
+  )
+
+  # Multi-field signature where completed precedes another field + trailing sentinel text
+  sig_multi <- signature("q -> completed: boolean, note: string")
+  resp_multi <- paste(
+    "[[ ## completed ## ]]",
+    "true",
+    "[[ ## note ## ]]",
+    "all set",
+    "[[ ## completed ## ]]",
+    "extra trailing text",
+    sep = "\n"
+  )
+  expect_identical(
+    adapter_parse(ChatAdapter(), resp_multi, sig_multi@output_type),
+    list(completed = TRUE, note = "all set")
+  )
+
+  # Empty string value for a completed: string field followed by sentinel
+  sig_str <- signature("q -> completed: string")
+  resp_empty_val <- "[[ ## completed ## ]]\n\n[[ ## completed ## ]]"
+  expect_identical(
+    adapter_parse(ChatAdapter(), resp_empty_val, sig_str@output_type),
+    list(completed = "")
+  )
+
+  # Lone empty sentinel still fails as missing required field
+  expect_error(
+    adapter_parse(
+      ChatAdapter(),
+      "[[ ## completed ## ]]",
+      sig_single@output_type
+    ),
+    class = "dsprrr_adapter_parse_error"
+  )
+})

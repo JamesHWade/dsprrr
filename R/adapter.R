@@ -574,9 +574,6 @@ S7::method(adapter_parse, ChatAdapter) <- function(
   sections <- list()
   for (i in seq_along(matches)) {
     key <- field_keys[[i]]
-    if (identical(tolower(key), "completed")) {
-      next
-    }
     start_pos <- matches[[i]] + match_lengths[[i]]
     end_pos <- if (i < length(matches)) {
       matches[[i + 1L]] - 1L
@@ -587,6 +584,13 @@ S7::method(adapter_parse, ChatAdapter) <- function(
       substr(response, start_pos, end_pos)
     } else {
       ""
+    }
+    is_end_marker <- identical(tolower(key), "completed") &&
+      (!(key %in% output_names) ||
+        (i == length(matches) &&
+          (!nzchar(trimws(raw_val)) || key %in% names(sections))))
+    if (is_end_marker) {
+      next
     }
     sections[[key]] <- raw_val
   }
@@ -1293,18 +1297,35 @@ adapter_call_llm_async <- function(
           lookup = lookup
         )))
       }
-      args <- c(prompt_parts(request$payload), list(type = output_type))
-      run_context <- chat_run_context(llm, "chat_structured_async")
-      if (!is.null(run_context)) {
-        args$run_context <- run_context
-      }
-      native_promise <- tryCatch(
-        {
-          res <- do.call(llm$chat_structured_async, args)
-          if (inherits(res, "promise")) res else promises::promise_resolve(res)
-        },
-        error = function(e) promises::promise_reject(e)
+      chat_structured_async <- tryCatch(
+        llm[["chat_structured_async"]],
+        error = function(e) NULL
       )
+      native_promise <- if (!is.function(chat_structured_async)) {
+        promises::promise_reject(
+          rlang::error_cnd(
+            class = "dsprrr_async_chat_method_unsupported",
+            message = "The resolved Chat does not support `chat_structured_async()`"
+          )
+        )
+      } else {
+        args <- c(prompt_parts(request$payload), list(type = output_type))
+        run_context <- chat_run_context(llm, "chat_structured_async")
+        if (!is.null(run_context)) {
+          args$run_context <- run_context
+        }
+        tryCatch(
+          {
+            res <- do.call(chat_structured_async, args)
+            if (inherits(res, "promise")) {
+              res
+            } else {
+              promises::promise_resolve(res)
+            }
+          },
+          error = function(e) promises::promise_reject(e)
+        )
+      }
       return(promises::then(
         native_promise,
         onFulfilled = function(val) {

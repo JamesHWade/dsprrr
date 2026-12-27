@@ -636,6 +636,22 @@ ReactModule <- R6::R6Class(
         )
       }
 
+      # Capture every assistant turn added during finalization (including any
+      # fallback attempts made by an active adapter) so usage totals and traces
+      # account for all finalization provider calls.
+      if (is.null(submit_completion)) {
+        post_final_turns <- get_turns_safe(llm)
+        if (length(post_final_turns) > n_turns_after) {
+          finalization_turns <- Filter(
+            function(turn) identical(turn@role, "assistant"),
+            post_final_turns[seq(n_turns_after + 1L, length(post_final_turns))]
+          )
+          if (length(finalization_turns) > 0L) {
+            all_turns <- c(all_turns, finalization_turns)
+          }
+        }
+      }
+
       # Calculate metrics
       end_time <- Sys.time()
       latency_ms <- as.numeric(difftime(end_time, start_time, units = "secs")) *
