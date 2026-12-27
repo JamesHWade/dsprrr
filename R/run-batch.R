@@ -242,6 +242,7 @@ evaluate_sequential_batch <- function(
       {
         process_batch_item(
           input_set = input_sets[[i]],
+          request = request,
           module = module,
           llm = row_llm,
           index = i,

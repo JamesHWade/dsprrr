@@ -485,7 +485,7 @@ finetune_format_chat_record <- function(
       sig,
       inputs,
       demos = demos,
-      template_prompt = adapter_rendered_template(clean_mod, inputs)
+      template_prompt = request$template_prompt
     )
     assistant_content <- finetune_format_chat_adapter_output(
       target_output,
@@ -501,7 +501,7 @@ finetune_format_chat_record <- function(
       sig,
       inputs,
       demos = clean_mod$demos %||% list(),
-      template_prompt = adapter_rendered_template(clean_mod, inputs)
+      template_prompt = request$template_prompt
     )
     output_specs <- adapter_output_specs(req_output_type)
     prepared <- finetune_prepare_json_value(target_output, req_output_type)

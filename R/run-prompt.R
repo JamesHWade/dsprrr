@@ -76,48 +76,35 @@ build_module_request <- function(module, inputs, prompt_cache = NULL) {
   )
   instructions <- module$signature@instructions %||% ""
 
-  if (
-    !is.null(resolved_cache) &&
-      isTRUE(resolved_cache$enabled) &&
-      !identical(resolved_cache$prefix, "none")
-  ) {
-    parts <- build_prompt_parts(module, inputs)
-    if (identical(resolved_cache$prefix, "instructions_and_demos")) {
-      static_parts <- c(
+  parts <- build_prompt_parts(module, inputs)
+  prefix <- if (isTRUE(resolved_cache$enabled)) resolved_cache$prefix
+  cache_demos <- identical(prefix, "instructions_and_demos")
+  system_prompt <- if (cache_demos) {
+    paste(
+      c(
         if (nzchar(instructions)) instructions,
         if (nzchar(parts$demos)) parts$demos
-      )
-      system_prefix <- paste(static_parts, collapse = "\n\n")
-      return(build_prompt_request(
-        prompt = parts$user_prompt,
-        instructions = instructions,
-        inputs = inputs,
-        system_prompt = system_prefix,
-        prompt_cache = resolved_cache
-      ))
-    }
-
-    if (identical(resolved_cache$prefix, "instructions")) {
-      user_parts <- c(
-        if (nzchar(parts$demos)) c(parts$demos, ""),
-        parts$user_prompt
-      )
-      return(build_prompt_request(
-        prompt = paste(user_parts, collapse = "\n"),
-        instructions = instructions,
-        inputs = inputs,
-        system_prompt = instructions,
-        prompt_cache = resolved_cache
-      ))
-    }
+      ),
+      collapse = "\n\n"
+    )
+  } else if (identical(prefix, "instructions")) {
+    instructions
   }
-
-  build_prompt_request(
-    prompt = build_prompt(module, inputs),
+  request <- build_prompt_request(
+    prompt = if (cache_demos) {
+      parts$user_prompt
+    } else {
+      combine_prompt_parts(parts)
+    },
     instructions = instructions,
     inputs = inputs,
+    system_prompt = system_prompt,
     prompt_cache = resolved_cache
   )
+  if (nzchar(module$template)) {
+    request$template_prompt <- parts$user_prompt
+  }
+  request
 }
 
 #' Split a module's rendered prompt into static demos and dynamic user input
@@ -178,7 +165,10 @@ build_prompt_parts <- function(module, inputs) {
 #'
 #' @noRd
 build_prompt <- function(module, inputs) {
-  parts <- build_prompt_parts(module, inputs)
+  combine_prompt_parts(build_prompt_parts(module, inputs))
+}
+
+combine_prompt_parts <- function(parts) {
   prompt_parts <- character()
 
   if (nzchar(parts$demos)) {

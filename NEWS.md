@@ -1,5 +1,7 @@
 # dsprrr (development version)
 
+* Predict renders templates once and records the prompts and request counts
+  for adapter attempts, including retries and cache replays (#314, #315).
 * Predict modules validate custom adapters and their fallbacks before
   execution. Built-in adapters retain their identities after loading (#324, #325).
 * `run_stream()` delivers completed fields for adapters. Raw streams

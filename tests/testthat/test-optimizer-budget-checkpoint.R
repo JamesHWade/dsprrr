@@ -2782,3 +2782,43 @@ test_that("optimizer_eval_program() sizes chunks from effective concurrency", {
   )
   expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
 })
+
+test_that("COPRO stops after a single row consumes the provider budget on retry", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  for (cap in 1:2) {
+    calls <- 0L
+    ch <- new_test_chat(
+      chat = function(...) {
+        calls <<- calls + 1L
+        "missing markers"
+      },
+      chat_structured = function(...) {
+        calls <<- calls + 1L
+        list(answer = "yes")
+      }
+    )
+    m <- module(
+      signature("question -> answer"),
+      config = list(adapter = ChatAdapter())
+    )
+    d <- data.frame(question = c("q1", "q2"), answer = c("yes", "yes"))
+    tp <- COPRO(
+      metric = metric_exact_match(field = "answer"),
+      prompt_model = new_test_chat(chat = function(...) "Proposal"),
+      breadth = 1L,
+      depth = 1L,
+      seed = 42L,
+      init_temperature = NULL
+    )
+    fit <- compile(
+      m,
+      tp,
+      d,
+      .llm = ch,
+      control = optimizer_control(max_provider_calls = cap)
+    )
+    expect_identical(calls, 2L)
+    expect_equal(optimization_result(fit)$budget$provider_calls, calls)
+  }
+})

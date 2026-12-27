@@ -1055,20 +1055,53 @@ adapter_effective_signature <- function(signature, output_type) {
   )
 }
 
-#' Render a PredictModule's template when present for adapter formatting
-#' @noRd
-adapter_rendered_template <- function(module, inputs, use_template = TRUE) {
-  if (
-    !isTRUE(use_template) ||
-      !inherits(module, "PredictModule") ||
-      !is.character(module$template) ||
-      length(module$template) != 1L ||
-      is.na(module$template) ||
-      !nzchar(module$template)
-  ) {
-    return(NULL)
+# A retry can fail without appending a turn. Record the actual request at
+# dispatch, independently of the provider's history and the GRPO collector.
+adapter_attempt <- function(
+  request,
+  formatted = NULL,
+  inputs = list(),
+  replay = FALSE
+) {
+  state <- request$attempts
+  if (!is.null(formatted)) {
+    request <- build_prompt_request(
+      formatted,
+      inputs = inputs,
+      system_prompt = request$system_prompt,
+      prompt_cache = request$prompt_cache
+    )
   }
-  build_prompt_parts(module, inputs)$user_prompt
+  if (!is.null(state)) {
+    state$prompts <- c(state$prompts, request$full_prompt)
+    state$calls <- (state$calls %||% 0L) + as.integer(!replay)
+    state$request <- request[c(
+      "prompt",
+      "full_prompt",
+      "payload",
+      "user_message"
+    )]
+  }
+  request$payload
+}
+
+adapter_completed_request <- function(request) {
+  last <- request$attempts$request
+  if (length(last)) {
+    request[names(last)] <- last
+  }
+  request
+}
+
+adapter_usage <- function(request, usage) {
+  if (!is.null(request$attempts)) {
+    usage$provider_calls <- max(
+      request$attempts$calls %||% 0L,
+      usage$provider_calls,
+      na.rm = TRUE
+    )
+  }
+  usage
 }
 
 #' Format a prompt for an Adapter while preserving module templates
@@ -1132,11 +1165,13 @@ adapter_call_llm <- function(
     list()
   }
   sig <- adapter_effective_signature(module$signature, output_type)
-  template_prompt <- adapter_rendered_template(
-    module,
-    inputs,
-    use_template = use_template
-  )
+  template_prompt <- if (use_template) request$template_prompt
+  if (!is.null(request$system_prompt)) {
+    sig <- with_instructions(sig, "")
+    if (identical(request$prompt_cache$prefix, "instructions_and_demos")) {
+      demos <- list()
+    }
+  }
 
   # Only GRPO needs the sampled exchanges. Capture text before parsing or
   # repair, and keep retries in order on the same predictor invocation.
@@ -1156,7 +1191,7 @@ adapter_call_llm <- function(
       demos = demos,
       template_prompt = template_prompt
     )
-    payload <- adapter_build_payload(formatted, inputs)
+    payload <- adapter_attempt(request, formatted, inputs)
     text_response <- adapter_chat_text(llm, payload)
     parsed <- tryCatch(
       adapter_parse(adapter, text_response, output_type),
@@ -1220,7 +1255,10 @@ adapter_call_llm <- function(
           output_type = output_type,
           .cache = .cache,
           rollout_id = rollout_id,
-          .observer = .observer
+          .observer = function(status, ...) {
+            adapter_attempt(request, replay = identical(status, "hit"))
+            if (is.function(.observer)) .observer(status, ...)
+          }
         ),
         error = function(e) e
       )
@@ -1251,7 +1289,7 @@ adapter_call_llm <- function(
       demos = demos,
       template_prompt = template_prompt
     )
-    payload <- adapter_build_payload(formatted, inputs)
+    payload <- adapter_attempt(request, formatted, inputs)
     text_response <- adapter_chat_text(llm, payload)
     parsed <- adapter_parse(adapter, text_response, output_type)
     return(list(
@@ -1271,7 +1309,7 @@ adapter_call_llm <- function(
     demos = demos,
     template_prompt = template_prompt
   )
-  payload <- adapter_build_payload(formatted, inputs)
+  payload <- adapter_attempt(request, formatted, inputs)
   text_response <- adapter_chat_text(llm, payload)
   parsed <- adapter_parse(adapter, text_response, output_type)
   list(
@@ -1315,11 +1353,13 @@ adapter_call_llm_async <- function(
     list()
   }
   sig <- adapter_effective_signature(module$signature, output_type)
-  template_prompt <- adapter_rendered_template(
-    module,
-    inputs,
-    use_template = use_template
-  )
+  template_prompt <- if (use_template) request$template_prompt
+  if (!is.null(request$system_prompt)) {
+    sig <- with_instructions(sig, "")
+    if (identical(request$prompt_cache$prefix, "instructions_and_demos")) {
+      demos <- list()
+    }
+  }
 
   call_chat_async <- function(payload) {
     if (cancelled()) {
@@ -1348,7 +1388,7 @@ adapter_call_llm_async <- function(
       demos = demos,
       template_prompt = template_prompt
     )
-    payload <- adapter_build_payload(formatted, inputs)
+    payload <- adapter_attempt(request, formatted, inputs)
     return(promises::then(
       call_chat_async(payload),
       onFulfilled = function(text_response) {
@@ -1429,7 +1469,7 @@ adapter_call_llm_async <- function(
         demos = demos,
         template_prompt = template_prompt
       )
-      payload <- adapter_build_payload(formatted, inputs)
+      payload <- adapter_attempt(request, formatted, inputs)
       promises::then(
         call_chat_async(payload),
         function(text_response) {
@@ -1455,6 +1495,7 @@ adapter_call_llm_async <- function(
         async = TRUE
       )
       if (identical(lookup$status, "hit")) {
+        adapter_attempt(request, replay = TRUE)
         return(promises::promise_resolve(list(
           output = lookup$result,
           adapter = "JSONAdapter",
@@ -1474,6 +1515,7 @@ adapter_call_llm_async <- function(
           )
         )
       } else {
+        adapter_attempt(request)
         args <- c(prompt_parts(request$payload), list(type = output_type))
         run_context <- chat_run_context(llm, "chat_structured_async")
         if (!is.null(run_context)) {
@@ -1524,7 +1566,7 @@ adapter_call_llm_async <- function(
     demos = demos,
     template_prompt = template_prompt
   )
-  payload <- adapter_build_payload(formatted, inputs)
+  payload <- adapter_attempt(request, formatted, inputs)
   promises::then(
     call_chat_async(payload),
     function(text_response) {
