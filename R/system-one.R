@@ -343,6 +343,10 @@ system_one_decode_field <- function(
     )
   }
 
+  provider_conf <- if (is.list(raw_answer) && !is.null(raw_answer$confidence)) {
+    decision_probability(raw_answer$confidence, field, "confidence")
+  }
+
   # Boolean / noul primitive
   if (
     inherits(type_spec, "ellmer::TypeBasic") &&
@@ -370,13 +374,6 @@ system_one_decode_field <- function(
     threshold <- if (is.list(dec_spec)) dec_spec$threshold %||% 0.5 else 0.5
     value <- isTRUE(prob >= threshold)
     conf <- abs(prob - threshold) / max(threshold, 1 - threshold)
-    provider_conf <- if (
-      is.list(raw_answer) && !is.null(raw_answer$confidence)
-    ) {
-      as.numeric(raw_answer$confidence)
-    } else {
-      NA_real_
-    }
     record <- list(
       kind = "bool",
       value = value,
@@ -386,7 +383,7 @@ system_one_decode_field <- function(
       confidence = conf,
       probabilities = c(`FALSE` = 1 - prob, `TRUE` = prob)
     )
-    if (!is.na(provider_conf)) {
+    if (!is.null(provider_conf)) {
       record$provider_confidence <- provider_conf
     }
     return(list(value = value, record = record))
@@ -468,8 +465,8 @@ system_one_decode_field <- function(
       }
       lvl_idx <- findInterval(cont_score, cuts)
       value <- levels[[lvl_idx + 1L]]
-      conf <- if (is.list(raw_answer) && !is.null(raw_answer$confidence)) {
-        as.numeric(raw_answer$confidence)
+      conf <- if (!is.null(provider_conf)) {
+        provider_conf
       } else if (!is.null(probs)) {
         max(probs, na.rm = TRUE)
       } else {
@@ -531,6 +528,9 @@ system_one_decode_field <- function(
       aligned
     }
 
+    if (!is.null(probs)) {
+      probs <- validate_choice_probs(probs)
+    }
     weights <- if (is.list(dec_spec)) dec_spec$weights else NULL
     if (!is.null(weights)) {
       if (is.null(probs) || length(probs) == 0L) {
@@ -538,7 +538,6 @@ system_one_decode_field <- function(
           "System One response for {.field {field}} omitted probabilities needed to apply choice weights"
         )
       }
-      probs <- validate_choice_probs(probs)
       w <- stats::setNames(rep(1, length(levels)), levels)
       matched <- intersect(names(weights), levels)
       w[matched] <- as.numeric(weights[matched])
@@ -562,7 +561,6 @@ system_one_decode_field <- function(
       if (!is.null(explicit_choice)) {
         chosen <- as.character(explicit_choice)
       } else if (!is.null(probs)) {
-        probs <- validate_choice_probs(probs)
         chosen <- levels[[which.max(probs)]]
       } else {
         chosen <- ""
@@ -571,7 +569,7 @@ system_one_decode_field <- function(
       chosen <- ""
     }
 
-    if (!chosen %in% levels) {
+    if (!rlang::is_string(chosen) || !chosen %in% levels) {
       cli::cli_abort(
         c(
           "System One returned unknown choice {.val {chosen}} for {.field {field}}",
@@ -581,12 +579,10 @@ system_one_decode_field <- function(
       )
     }
 
-    conf <- if (is.list(raw_answer) && !is.null(raw_answer$confidence)) {
-      as.numeric(raw_answer$confidence)
-    } else if (!is.null(probs) && chosen %in% names(probs)) {
-      as.numeric(probs[[chosen]])
+    conf <- if (!is.null(provider_conf)) {
+      provider_conf
     } else if (!is.null(probs)) {
-      max(probs, na.rm = TRUE)
+      probs[[chosen]]
     } else {
       NA_real_
     }
@@ -627,11 +623,7 @@ system_one_decode_field <- function(
   } else {
     cont_score
   }
-  conf <- if (is.list(raw_answer) && !is.null(raw_answer$confidence)) {
-    as.numeric(raw_answer$confidence)
-  } else {
-    NA_real_
-  }
+  conf <- provider_conf %||% NA_real_
   probs <- if (is.list(raw_answer) && !is.null(raw_answer$probabilities)) {
     unlist(raw_answer$probabilities)
   } else {

@@ -488,6 +488,59 @@ test_that("system_one_module() persists and restores cleanly via save_program() 
   expect_identical(res$kind, "bug")
 })
 
+test_that("explicit choices use the selected option's validated evidence", {
+  predict_choice <- function(probabilities) {
+    mod <- system_one_module(
+      "issue -> kind: enum('bug', 'feature')",
+      provider = "ollama",
+      .transport = function(body, url, headers) {
+        list(
+          answers = list(
+            kind = list(choice = "bug", probabilities = probabilities)
+          )
+        )
+      }
+    )
+    run(mod, issue = "test", .return_format = "structured")
+  }
+
+  result <- predict_choice(list(0.1, 0.9))
+  expect_identical(result$output$kind, "bug")
+  expect_equal(result$metadata$min_confidence, 0.1)
+  expect_equal(
+    result$metadata$decisions$kind$probabilities,
+    c(bug = 0.1, feature = 0.9)
+  )
+  expect_error(
+    predict_choice(list(bug = -0.1, feature = 1.1)),
+    class = "dsprrr_decision_evidence_error"
+  )
+  expect_error(
+    predict_choice(list(bug = 0.2, unknown = 0.8)),
+    class = "dsprrr_system_one_response_error"
+  )
+})
+
+test_that("System One rejects malformed provider confidence", {
+  for (confidence in list(-0.1, Inf, list(0.7, 0.3))) {
+    mod <- system_one_module(
+      "issue -> urgent: bool",
+      provider = "ollama",
+      .transport = function(body, url, headers) {
+        list(
+          answers = list(
+            urgent = list(probability = 0.8, confidence = confidence)
+          )
+        )
+      }
+    )
+    expect_error(
+      run(mod, issue = "test"),
+      class = "dsprrr_decision_evidence_error"
+    )
+  }
+})
+
 test_that("system_one_module() validates probability evidence for unweighted choices", {
   sig <- signature("issue -> kind: enum('bug', 'feature')")
 
