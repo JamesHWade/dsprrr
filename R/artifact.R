@@ -533,6 +533,7 @@ artifact_module_class <- function(module) {
   AssertModule = "assert",
   KNNFewShotModule = "knn_few_shot",
   FnModule = "fn",
+  SystemOneModule = "system_one",
   ProgramOfThoughtModule = "program_of_thought",
   CodeActModule = "codeact",
   RLMModule = "rlm",
@@ -811,6 +812,53 @@ artifact_serialize_fields <- function(
         "forward_fn"
       )
     ),
+    SystemOneModule = {
+      spec <- attr(module, "dsprrr_system_one_spec", exact = TRUE)
+      if (!is.list(spec)) {
+        cli::cli_abort(
+          "SystemOneModule is missing persistence specification",
+          class = "dsprrr_artifact_malformed"
+        )
+      }
+      if (!is.null(spec$base_url)) {
+        decoded_url <- tryCatch(
+          utils::URLdecode(spec$base_url),
+          error = function(e) spec$base_url
+        )
+        if (grepl("@", decoded_url, fixed = TRUE)) {
+          cli::cli_abort(
+            "SystemOneModule base_url cannot contain embedded credentials",
+            class = "dsprrr_artifact_unsafe_value"
+          )
+        }
+      }
+      list(
+        model = spec$model,
+        provider = spec$provider,
+        base_url = spec$base_url,
+        criteria = artifact_sanitize_value(
+          spec$criteria %||% list(),
+          paste0(node_path, ".fields.criteria"),
+          registry,
+          trusted,
+          exclusions,
+          drop_runtime_names = FALSE
+        ),
+        decisions = artifact_sanitize_value(
+          lapply(spec$decisions %||% list(), function(d) {
+            if (inherits(d, "dsprrr_decision_spec")) unclass(d) else d
+          }),
+          paste0(node_path, ".fields.decisions"),
+          registry,
+          trusted,
+          exclusions,
+          drop_runtime_names = FALSE
+        ),
+        timeout = spec$timeout,
+        state_fn = runtime(spec$state_fn, "state_fn"),
+        transport = runtime(spec$transport, "transport")
+      )
+    },
     ProgramOfThoughtModule = list(
       runner = runtime(module$runner, "runner"),
       interpreter_factory = runtime(
@@ -1468,6 +1516,37 @@ artifact_construct_module <- function(node, children, registry, trusted) {
       chat = NULL,
       name = config$name
     ),
+    SystemOneModule = {
+      restored_criteria <- artifact_restore_value(
+        fields$criteria %||% list(),
+        registry,
+        trusted
+      )
+      restored_decisions <- lapply(
+        artifact_restore_value(fields$decisions %||% list(), registry, trusted),
+        function(d) {
+          if (is.list(d) && !is.null(d$kind)) {
+            structure(d, class = "dsprrr_decision_spec")
+          } else {
+            d
+          }
+        }
+      )
+      system_one_module(
+        signature = signature,
+        model = fields$model,
+        provider = fields$provider,
+        base_url = fields$base_url,
+        api_key = NULL,
+        criteria = restored_criteria,
+        decisions = restored_decisions,
+        state_fn = runtime(fields$state_fn),
+        timeout = fields$timeout,
+        name = config$name,
+        config = config,
+        .transport = runtime(fields$transport)
+      )
+    },
     ProgramOfThoughtModule = ProgramOfThoughtModule$new(
       signature = signature,
       runner = runtime(fields$runner),

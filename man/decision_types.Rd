@@ -76,6 +76,7 @@ Other decisions:
 \code{\link[=ReAnchor]{ReAnchor()}},
 \code{\link[=decision_evidence]{decision_evidence()}},
 \code{\link[=decision_settings]{decision_settings()}},
+\code{\link[=system_one_module]{system_one_module()}},
 \code{\link[=with_decisions]{with_decisions()}}
 }
 \concept{decisions}

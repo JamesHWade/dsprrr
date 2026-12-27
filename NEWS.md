@@ -1,5 +1,11 @@
 # dsprrr (development version)
 
+* Added System One / Decisions API support via `system_one_module()`
+  (OpenRouter `/api/v1/decisions`, TypeSafe `/v1/systemone`, and Ollama
+  `/v1/systemone`) mapping signature fields to `choice`, `noul`, and `score`
+  primitives, and enabled structured `.metadata` telemetry (`tokens`, `cost`,
+  `model`, `prompt`, `confidence`, `probabilities`, `decisions`) in
+  `module_fn()` traces (#188).
 * Added a unified `Embedder` abstraction (`Embedder`, `embedder()`, `embed()`,
   `as_vectorizer()`) with batching, per-text in-memory caching, L2
   normalization, `ragnar::embed_*()` provider routing, and first-class support

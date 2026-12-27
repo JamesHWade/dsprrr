@@ -342,12 +342,13 @@ reference:
   - title: Calibrated decisions
     desc: >
       Experimental. Yes/no and label outputs decoded locally from probability
-      evidence, with thresholds you can tune.
+      evidence, with thresholds you can tune, plus System One decision models.
     contents:
     - decision_types
     - with_decisions
     - decision_settings
     - decision_evidence
+    - system_one_module
 
   - title: Models and caching
     desc: Choose the chat a call uses and control the response cache.

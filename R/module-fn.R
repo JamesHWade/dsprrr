@@ -20,7 +20,13 @@
 #' @param config Optional list of settings stored on the module.
 #'
 #' @details
-#' Function-backed modules record traces but not token counts or costs.
+#' Function-backed modules record traces automatically. To integrate custom API
+#' or non-generative models (such as System One decision models) with
+#' [summarize_traces()], [export_traces()], [session_cost()], and
+#' [decision_evidence()], return a named list containing a `.metadata` element
+#' with optional `tokens` (list of `input_tokens`, `output_tokens`,
+#' `cached_input_tokens`, `total_tokens`), `cost`, `model`, `prompt`,
+#' `confidence`, `probabilities`, or `decisions` fields.
 #' [compile()] and the optimizers refuse them, because there is no prompt to
 #' optimize.
 #'
@@ -146,23 +152,55 @@ FnModule <- R6::R6Class(
       ) *
         1000
 
+      telemetry <- fn_module_extract_telemetry(metadata, llm)
+      provider_fields <- c(
+        "model",
+        "provider",
+        "provider_calls",
+        "prompt",
+        "tokens",
+        "cost",
+        names(telemetry$tokens)
+      )
+      if (is.null(llm) && !any(provider_fields %in% names(metadata))) {
+        # Pipelines sum explicit counts, including zero for ordinary R steps.
+        metadata$provider_calls <- 0L
+      } else {
+        metadata$model <- telemetry$model
+      }
+      metadata$input_tokens <- telemetry$tokens$input_tokens
+      metadata$output_tokens <- telemetry$tokens$output_tokens
+      metadata$cached_input_tokens <- telemetry$tokens$cached_input_tokens
+      metadata$total_tokens <- telemetry$tokens$total_tokens
+      metadata$cost <- telemetry$cost
+
       if (trace) {
         trace_entry <- list(
           timestamp = end_time,
           inputs = inputs,
           output = output,
-          prompt = NA_character_,
+          prompt = telemetry$prompt,
           latency_ms = metadata$latency_ms,
-          tokens = list(
-            input_tokens = NA_integer_,
-            output_tokens = NA_integer_,
-            cached_input_tokens = NA_integer_,
-            total_tokens = NA_integer_
-          ),
-          cost = NA_real_,
-          model = fn_module_model_name(llm)
+          tokens = telemetry$tokens,
+          cost = telemetry$cost,
+          model = telemetry$model,
+          metadata = metadata
         )
+        for (extra_field in c("confidence", "probabilities", "decisions")) {
+          if (!is.null(metadata[[extra_field]])) {
+            trace_entry[[extra_field]] <- metadata[[extra_field]]
+          }
+        }
         self$state$traces <- append(self$state$traces, list(trace_entry))
+        if (
+          !is.na(telemetry$cost) ||
+            !is.na(telemetry$tokens$total_tokens) ||
+            !is.na(telemetry$tokens$input_tokens) ||
+            !is.na(telemetry$tokens$output_tokens) ||
+            !is.na(telemetry$tokens$cached_input_tokens)
+        ) {
+          add_to_global_history(trace_entry, source = "FnModule")
+        }
       }
 
       tibble::tibble(
@@ -193,6 +231,12 @@ FnModule <- R6::R6Class(
 
       new_module$state <- lapply(self$state, function(x) x)
 
+      spec <- attr(self, "dsprrr_system_one_spec", exact = TRUE)
+      if (!is.null(spec)) {
+        attr(new_module, "dsprrr_system_one_spec") <- spec
+        class(new_module) <- class(self)
+      }
+
       artifact_copy_runtime(self, new_module)
     },
 
@@ -206,6 +250,11 @@ FnModule <- R6::R6Class(
         chat = self$chat,
         config = list()
       )
+      spec <- attr(self, "dsprrr_system_one_spec", exact = TRUE)
+      if (!is.null(spec)) {
+        attr(new_module, "dsprrr_system_one_spec") <- spec
+        class(new_module) <- class(self)
+      }
       artifact_copy_runtime(self, new_module)
     },
 
@@ -215,6 +264,91 @@ FnModule <- R6::R6Class(
     graph_is_parameter = function() FALSE
   )
 )
+
+#' Extract normalized token, cost, model, and prompt telemetry from .metadata
+#' @noRd
+fn_module_extract_telemetry <- function(metadata, llm = NULL) {
+  as_opt_int <- function(val) {
+    if (
+      is.null(val) ||
+        length(val) != 1L ||
+        !is.numeric(val) ||
+        is.na(val) ||
+        !is.finite(val)
+    ) {
+      return(NA_integer_)
+    }
+    as.integer(val)
+  }
+  as_opt_num <- function(val) {
+    if (
+      is.null(val) ||
+        length(val) != 1L ||
+        !is.numeric(val) ||
+        is.na(val) ||
+        !is.finite(val)
+    ) {
+      return(NA_real_)
+    }
+    as.numeric(val)
+  }
+
+  raw_tokens <- if (is.list(metadata$tokens)) metadata$tokens else list()
+  input_tokens <- as_opt_int(
+    raw_tokens$input_tokens %||%
+      raw_tokens$prompt_tokens %||%
+      metadata$input_tokens
+  )
+  output_tokens <- as_opt_int(
+    raw_tokens$output_tokens %||%
+      raw_tokens$completion_tokens %||%
+      metadata$output_tokens
+  )
+  cached_input_tokens <- as_opt_int(
+    raw_tokens$cached_input_tokens %||% metadata$cached_input_tokens
+  )
+  total_tokens <- as_opt_int(
+    raw_tokens$total_tokens %||% metadata$total_tokens
+  )
+  if (is.na(total_tokens) && !is.na(input_tokens)) {
+    total_tokens <- as.integer(
+      input_tokens + if (is.na(output_tokens)) 0L else output_tokens
+    )
+  }
+
+  cost <- as_opt_num(metadata$cost)
+  model <- if (
+    is.character(metadata$model) &&
+      length(metadata$model) == 1L &&
+      !is.na(metadata$model) &&
+      nzchar(metadata$model)
+  ) {
+    metadata$model
+  } else {
+    fn_module_model_name(llm)
+  }
+  prompt <- if (
+    is.character(metadata$prompt) &&
+      length(metadata$prompt) == 1L &&
+      !is.na(metadata$prompt)
+  ) {
+    metadata$prompt
+  } else {
+    NA_character_
+  }
+
+  list(
+    tokens = list(
+      input_tokens = input_tokens,
+      output_tokens = output_tokens,
+      cached_input_tokens = cached_input_tokens,
+      total_tokens = total_tokens
+    ),
+    cost = cost,
+    model = model,
+    prompt = prompt
+  )
+}
 
 #' Extract the model name from a Chat for trace recording
 #' @noRd
@@ -256,7 +390,10 @@ call_fn_module_forward <- function(forward, inputs, .llm = NULL, ...) {
 #' Normalize function-backed module output to the signature contract
 #' @noRd
 normalize_fn_module_output <- function(result, signature) {
-  metadata <- list()
+  metadata <- attr(result, "dsprrr_fn_metadata", exact = TRUE) %||% list()
+  if (!is.null(attr(result, "dsprrr_fn_metadata", exact = TRUE))) {
+    attr(result, "dsprrr_fn_metadata") <- NULL
+  }
   if (is.list(result) && ".metadata" %in% names(result)) {
     metadata <- result$.metadata
     result$.metadata <- NULL

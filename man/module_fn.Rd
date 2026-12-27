@@ -34,7 +34,13 @@ Use it for rule-based baselines, for steps that call other code or
 services, or for your own logic around several model calls.
 }
 \details{
-Function-backed modules record traces but not token counts or costs.
+Function-backed modules record traces automatically. To integrate custom API
+or non-generative models (such as System One decision models) with
+\code{\link[=summarize_traces]{summarize_traces()}}, \code{\link[=export_traces]{export_traces()}}, \code{\link[=session_cost]{session_cost()}}, and
+\code{\link[=decision_evidence]{decision_evidence()}}, return a named list containing a \code{.metadata} element
+with optional \code{tokens} (list of \code{input_tokens}, \code{output_tokens},
+\code{cached_input_tokens}, \code{total_tokens}), \code{cost}, \code{model}, \code{prompt},
+\code{confidence}, \code{probabilities}, or \code{decisions} fields.
 \code{\link[=compile]{compile()}} and the optimizers refuse them, because there is no prompt to
 optimize.
 }
@@ -82,6 +88,7 @@ Other program constructors:
 \code{\link[=rag_module]{rag_module()}},
 \code{\link[=react]{react()}},
 \code{\link[=rlm]{rlm()}},
-\code{\link[=rlm_module]{rlm_module()}}
+\code{\link[=rlm_module]{rlm_module()}},
+\code{\link[=system_one_module]{system_one_module()}}
 }
 \concept{program constructors}

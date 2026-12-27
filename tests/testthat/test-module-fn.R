@@ -201,5 +201,61 @@ test_that("FnModule supports deepcopy and eval_program without mutating original
 
   expect_equal(eval_res@mean_score, 1)
   expect_identical(eval_res@n_evaluated, 2L)
+  expect_identical(eval_res@provider_calls, 0L)
+  expect_false(eval_res@provider_usage_unknown)
   expect_identical(length(add_one$state$traces), 0L)
+})
+
+test_that("provider-free function steps preserve pipeline call counts", {
+  prepare <- module_fn("text -> word", function(text) {
+    list(word = text, .metadata = list(source = "rule"))
+  })
+  result <- run(prepare, text = "a", .return_format = "structured")
+  expect_null(result$metadata$model)
+  expect_identical(result$metadata$provider_calls, 0L)
+  expect_identical(prepare$state$traces[[1L]]$model, NA_character_)
+
+  lookup <- module_fn("word -> answer", function(word) {
+    list(answer = word, .metadata = list(model = "test", provider_calls = 1L))
+  })
+  evaluated <- eval_program(
+    pipeline(prepare, lookup),
+    data.frame(text = c("a", "b"), answer = c("a", "b")),
+    metric_exact_match(field = "answer"),
+    .cache = FALSE
+  )
+  expect_identical(evaluated@provider_calls, 2L)
+  expect_false(evaluated@provider_usage_unknown)
+})
+
+test_that("function modules keep uncertain and explicit provider usage", {
+  chat_step <- module_fn("text -> answer", function(text, .llm) .llm$chat(text))
+  result <- run(
+    chat_step,
+    text = "a",
+    .llm = new_test_chat(),
+    .cache = FALSE,
+    .return_format = "structured"
+  )
+  expect_identical(result$metadata$model, "test-model")
+  expect_identical(
+    optimizer_metadata_provider_calls(chat_step, result$metadata),
+    NA_integer_
+  )
+
+  for (metadata in list(
+    list(model = "external"),
+    list(tokens = list(output_tokens = 3L)),
+    list(cost = 0.01),
+    list(provider_calls = NA_integer_)
+  )) {
+    mod <- module_fn("text -> answer", function(text) {
+      list(answer = text, .metadata = metadata)
+    })
+    res <- run(mod, text = "a", .return_format = "structured")
+    expect_identical(
+      optimizer_metadata_provider_calls(mod, res$metadata),
+      NA_integer_
+    )
+  }
 })
