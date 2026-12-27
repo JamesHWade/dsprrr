@@ -59,6 +59,157 @@ system_one_resolve_api_key <- function(provider, api_key = NULL) {
   val
 }
 
+#' Validate decision specifications against System One output field specs
+#' @noRd
+system_one_validate_decisions <- function(decisions, specs) {
+  if (length(decisions) == 0L) {
+    return(list())
+  }
+  dec_names <- names(decisions)
+  if (
+    is.null(dec_names) || !all(nzchar(dec_names)) || anyDuplicated(dec_names)
+  ) {
+    decision_abort("All decision specifications must have unique field names")
+  }
+  unknown_fields <- setdiff(dec_names, names(specs))
+  if (length(unknown_fields) > 0L) {
+    decision_abort(
+      "Decision field{?s} {.field {unknown_fields}} {?is/are} not declared in the signature output"
+    )
+  }
+
+  validated <- list()
+  for (field in dec_names) {
+    spec <- decisions[[field]]
+    if (is.null(spec)) {
+      next
+    }
+    if (
+      !inherits(spec, "dsprrr_decision_spec") &&
+        !(is.list(spec) &&
+          is.character(spec$kind) &&
+          length(spec$kind) == 1L &&
+          !is.na(spec$kind))
+    ) {
+      decision_abort(c(
+        "Decision for {.field {field}} must be created with a decision helper",
+        "i" = "Use {.fn decision_bool}, {.fn decision_score}, or {.fn decision_choice}."
+      ))
+    }
+    type_spec <- specs[[field]]
+    kind <- spec$kind
+    resolved <- spec
+
+    if (identical(kind, "bool")) {
+      if (
+        !inherits(type_spec, "ellmer::TypeBasic") ||
+          !identical(type_spec@type, "boolean")
+      ) {
+        decision_abort(
+          "{.fn decision_bool} requires {.field {field}} to be a boolean output"
+        )
+      }
+      resolved$threshold <- validate_decision_threshold(
+        spec$threshold %||% 0.5,
+        field
+      )
+      if (!is.null(spec$criteria)) {
+        crit <- as.list(spec$criteria)
+        if (
+          is.null(names(crit)) ||
+            !all(names(crit) %in% c("true", "false")) ||
+            anyDuplicated(names(crit))
+        ) {
+          decision_abort(
+            "Boolean criteria for {.field {field}} must be named {.val true} and/or {.val false}"
+          )
+        }
+        resolved$criteria <- lapply(crit, validate_decision_text, field = field)
+      }
+    } else if (identical(kind, "score")) {
+      if (inherits(type_spec, "ellmer::TypeEnum")) {
+        levels <- as.character(type_spec@values)
+        if (anyDuplicated(levels)) {
+          decision_abort("Enum values for {.field {field}} must be distinct")
+        }
+        n <- length(levels)
+        if (n < 2L || n > 10L) {
+          decision_abort(
+            "{.fn decision_score} requires 2 to 10 ordered levels for {.field {field}}"
+          )
+        }
+        if (!is.null(spec$cuts)) {
+          resolved$cuts <- validate_decision_cuts(spec$cuts, n, field)
+        }
+        if (!is.null(spec$criteria)) {
+          crit <- as.list(spec$criteria)
+          if (length(crit) != n || !is.null(names(spec$criteria))) {
+            decision_abort(
+              "Score criteria for {.field {field}} must be an unnamed list or vector with one entry per level"
+            )
+          }
+          resolved$criteria <- unname(lapply(
+            crit,
+            validate_decision_text,
+            field = field
+          ))
+        }
+      } else if (
+        inherits(type_spec, "ellmer::TypeBasic") &&
+          type_spec@type %in% c("number", "integer")
+      ) {
+        if (!is.null(spec$cuts)) {
+          decision_abort(
+            "{.arg cuts} is only supported for ordered enum {.fn decision_score} outputs"
+          )
+        }
+      } else {
+        decision_abort(
+          "{.fn decision_score} requires {.field {field}} to be an enum or numeric output"
+        )
+      }
+    } else if (identical(kind, "choice")) {
+      if (!inherits(type_spec, "ellmer::TypeEnum")) {
+        decision_abort(
+          "{.fn decision_choice} requires {.field {field}} to be an enum output"
+        )
+      }
+      levels <- as.character(type_spec@values)
+      if (anyDuplicated(levels)) {
+        decision_abort("Enum values for {.field {field}} must be distinct")
+      }
+      if (!is.null(spec$weights)) {
+        resolved$weights <- unlist(validate_decision_weights(
+          spec$weights,
+          levels,
+          field
+        ))
+      }
+      if (!is.null(spec$criteria)) {
+        crit <- as.list(spec$criteria)
+        if (
+          is.null(names(crit)) ||
+            !all(names(crit) %in% levels) ||
+            anyDuplicated(names(crit))
+        ) {
+          decision_abort(
+            "Choice criteria for {.field {field}} must be named by its enum values"
+          )
+        }
+        resolved$criteria <- lapply(crit, validate_decision_text, field = field)
+      }
+    } else {
+      decision_abort(
+        "Unsupported decision kind {.val {kind}} for {.field {field}}"
+      )
+    }
+
+    validated[[field]] <- resolved
+  }
+
+  validated
+}
+
 #' Map a Signature's output fields to System One / Decisions API question specs
 #' @noRd
 system_one_build_questions <- function(
@@ -73,6 +224,7 @@ system_one_build_questions <- function(
   } else {
     list(output = output_type)
   }
+  decisions <- system_one_validate_decisions(decisions, specs)
 
   questions <- list()
   for (field in names(specs)) {
@@ -173,7 +325,7 @@ system_one_build_questions <- function(
     }
   }
 
-  list(questions = questions, specs = specs)
+  list(questions = questions, specs = specs, decisions = decisions)
 }
 
 #' Decode one System One answer record into native output + decision evidence
@@ -349,9 +501,11 @@ system_one_decode_field <- function(
           "System One response for {.field {field}} returned invalid probabilities"
         )
       }
-      w <- rep(1, length(probs))
-      names(w) <- names(probs)
-      matched <- intersect(names(weights), names(w))
+      aligned <- stats::setNames(rep(0, length(levels)), levels)
+      aligned[names(probs)] <- as.numeric(probs)
+      probs <- aligned
+      w <- stats::setNames(rep(1, length(levels)), levels)
+      matched <- intersect(names(weights), levels)
       w[matched] <- as.numeric(weights[matched])
       weighted <- probs * w
       best <- max(weighted)
@@ -363,7 +517,7 @@ system_one_decode_field <- function(
       raw_winner <- which.max(probs)
       tied <- which(weighted == best)
       selected <- if (raw_winner %in% tied) raw_winner else tied[[1L]]
-      chosen <- names(probs)[[selected]]
+      chosen <- levels[[selected]]
     } else if (is.character(raw_answer) && length(raw_answer) == 1L) {
       chosen <- raw_answer
     } else if (is.list(raw_answer)) {
@@ -625,7 +779,7 @@ system_one_module <- function(
     )
   }
 
-  # Validate schema mapping eagerly at construction time
+  # Validate schema mapping and decision specs eagerly at construction time
   built <- system_one_build_questions(
     signature = signature,
     criteria = criteria,
@@ -633,6 +787,7 @@ system_one_module <- function(
   )
   questions <- built$questions
   specs <- built$specs
+  decisions <- built$decisions
   is_object_output <- inherits(signature@output_type, "ellmer::TypeObject")
 
   transport_fn <- .transport %||%

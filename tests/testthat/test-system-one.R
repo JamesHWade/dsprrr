@@ -297,6 +297,66 @@ test_that("system_one_module() rejects choices with zero remaining weighted prob
   )
 })
 
+test_that("system_one_module() validates decision settings eagerly and breaks weighted ties in enum order", {
+  sig_bool <- signature("text -> urgent: bool")
+  expect_error(
+    system_one_module(
+      sig_bool,
+      provider = "ollama",
+      decisions = list(urgent = decision_bool(threshold = 2))
+    ),
+    class = "dsprrr_decision_config_error"
+  )
+
+  sig_choice <- signature("text -> kind: enum('a', 'b', 'c')")
+  expect_error(
+    system_one_module(
+      sig_choice,
+      provider = "ollama",
+      decisions = list(kind = decision_choice(weights = c(bloked = 0)))
+    ),
+    class = "dsprrr_decision_config_error"
+  )
+  expect_error(
+    system_one_module(
+      sig_choice,
+      provider = "ollama",
+      decisions = list(kind = decision_choice(weights = c(a = 0, b = 0, c = 0)))
+    ),
+    class = "dsprrr_decision_config_error"
+  )
+  expect_error(
+    system_one_module(
+      sig_choice,
+      provider = "ollama",
+      decisions = list(unknown_field = decision_choice())
+    ),
+    class = "dsprrr_decision_config_error"
+  )
+
+  # Weighted tie resolves in declared enum order regardless of JSON member order
+  for (prob_payload in list(
+    list(c = 0.5, b = 0.25, a = 0.25),
+    list(a = 0.25, b = 0.25, c = 0.5),
+    list(b = 0.25, c = 0.5, a = 0.25)
+  )) {
+    mod_tie <- system_one_module(
+      sig_choice,
+      provider = "ollama",
+      decisions = list(kind = decision_choice(weights = c(c = 0))),
+      .transport = function(body, url, headers) {
+        list(
+          answers = list(
+            kind = list(choice = "c", probabilities = prob_payload)
+          ),
+          usage = list(prompt_tokens = 10L, completion_tokens = 0L)
+        )
+      }
+    )
+    expect_identical(run(mod_tie, text = "test")$kind, "a")
+  }
+})
+
 test_that("system_one_module() preserves all enum options when partial named choice criteria are given", {
   seen_questions <- NULL
   transport <- function(body, url, headers) {
