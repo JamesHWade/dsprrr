@@ -127,6 +127,58 @@ test_that("module, provider, and cache lifecycle events share stable schema and 
   expect_no_error(capture.output(print(mod_end), type = "message"))
 })
 
+test_that("synchronous adapter text requests emit nested provider spans", {
+  adapter <- JSONAdapter(use_native_structured_output = FALSE)
+  mod <- module(signature("q -> answer"), config = list(adapter = adapter))
+  response <- '{"answer":"ok"}'
+  chat <- new_test_chat(model = "text-model", chat = function(...) response)
+  collector <- collect_lifecycle_events(
+    components = c("module", "provider"),
+    include_payloads = TRUE
+  )
+  out <- with_lifecycle_listener(
+    collector$listener,
+    run(mod, q = "example", .llm = chat, .cache = FALSE)
+  )
+  expect_identical(out, list(answer = "ok"))
+  events <- collector$store$events
+  expect_identical(
+    vapply(events, `[[`, character(1), "phase"),
+    c("start", "start", "end", "end")
+  )
+  requests <- Filter(\(e) e$component_kind == "provider", events)
+  expect_length(requests, 2L)
+  expect_identical(requests[[1L]]$component_name, "chat")
+  expect_identical(requests[[1L]]$parent_id, events[[1L]]$call_id)
+  expect_identical(requests[[1L]]$call_id, requests[[2L]]$call_id)
+  expect_match(requests[[1L]]$payload$prompt, "example")
+  expect_identical(requests[[2L]]$payload$response, response)
+  expect_identical(requests[[2L]]$usage$model, "text-model")
+})
+
+test_that("synchronous adapter provider errors close the text request span", {
+  mod <- module(
+    signature("q -> answer"),
+    config = list(adapter = ChatAdapter())
+  )
+  chat <- new_test_chat(chat = function(...) stop("text request failed"))
+  collector <- collect_lifecycle_events(components = "provider")
+  expect_error(
+    with_lifecycle_listener(
+      collector$listener,
+      run(mod, q = "example", .llm = chat, .cache = FALSE)
+    ),
+    "text request failed"
+  )
+  events <- collector$store$events
+  expect_identical(
+    vapply(events, `[[`, character(1), "phase"),
+    c("start", "error")
+  )
+  expect_identical(events[[1L]]$call_id, events[[2L]]$call_id)
+  expect_identical(events[[2L]]$status, "error")
+})
+
 test_that("pipeline steps nest under parent pipeline module span", {
   local_reset_cache()
   step1 <- module_fn("text -> upper", function(text) {

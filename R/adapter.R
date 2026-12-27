@@ -1007,7 +1007,12 @@ adapter_chat_text <- function(llm, payload) {
   if ("echo" %in% chat_formals) {
     args$echo <- "none"
   }
-  response <- do.call(llm$chat, args)
+  response <- with_sync_provider_span(
+    llm,
+    "chat",
+    payload,
+    do.call(llm$chat, args)
+  )
   if (is.character(response) && length(response) == 1L) {
     return(response)
   }

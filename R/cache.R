@@ -573,11 +573,21 @@ increment_cache_stats <- function(type) {
 chat_structured_parts <- function(llm, prompt, output_type) {
   args <- c(prompt_parts(prompt), list(type = output_type, echo = "none"))
   args$run_context <- chat_run_context(llm)
+  with_sync_provider_span(
+    llm,
+    "chat_structured",
+    prompt,
+    do.call(llm$chat_structured, args)
+  )
+}
+
+# Measure each request independently of cache replay, parsing, and retries.
+with_sync_provider_span <- function(llm, method, prompt, expr) {
   turns_before <- batch_chat_turns(llm)
   lifecycle_with_span(
     component_kind = "provider",
-    component_name = "chat_structured",
-    expr = do.call(llm$chat_structured, args),
+    component_name = method,
+    expr = expr,
     attributes = list(
       model = tryCatch(llm$get_model(), error = function(e) NA_character_),
       provider = tryCatch(detect_provider_name(llm), error = function(e) {

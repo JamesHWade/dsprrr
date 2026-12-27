@@ -1011,6 +1011,14 @@ test_that("ChatAdapter fallback hitting JSONAdapter cache still counts the initi
   sig <- signature("q -> answer: string")
   mod <- module(sig, config = list(adapter = ChatAdapter(fallback = TRUE)))
 
+  provider_calls <- character()
+  local_lifecycle_listener(lifecycle_listener(
+    function(event) {
+      provider_calls <<- c(provider_calls, event$component_name)
+    },
+    components = "provider",
+    phases = "end"
+  ))
   chat_calls <- 0L
   struct_calls <- 0L
   make_fb_chat <- function() {
@@ -1032,6 +1040,7 @@ test_that("ChatAdapter fallback hitting JSONAdapter cache still counts the initi
 
   expect_identical(chat_calls, 2L)
   expect_identical(struct_calls, 1L)
+  expect_identical(provider_calls, c("chat", "chat_structured", "chat"))
   expect_identical(res1$output[[1L]], list(answer = "from-fallback"))
   expect_identical(res2$output[[1L]], list(answer = "from-fallback"))
   # Second call still made a real ChatAdapter text request -> must NOT be marked cache == "hit" (0 provider calls)
