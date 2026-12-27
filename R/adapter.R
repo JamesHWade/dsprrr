@@ -327,7 +327,7 @@ adapter_coerce_output <- function(parsed, output_type) {
     as.list(parsed)[present]
   }
   for (field in present) {
-    result[[field]] <- tryCatch(
+    value <- tryCatch(
       rlm_coerce_value_to_type(parsed[[field]], specs[[field]], path = field),
       error = function(e) {
         cli::cli_abort(
@@ -340,6 +340,8 @@ adapter_coerce_output <- function(parsed, output_type) {
         )
       }
     )
+    # A supplied optional null is distinct from an omitted field.
+    result[field] <- list(value)
   }
   result
 }
@@ -365,6 +367,7 @@ chat_adapter_format_value <- function(value) {
     return(as.character(jsonlite::toJSON(
       value,
       auto_unbox = TRUE,
+      null = "null",
       pretty = FALSE
     )))
   }
@@ -647,11 +650,12 @@ S7::method(adapter_parse, ChatAdapter) <- function(
 
   parsed <- list()
   for (name in intersect(output_names, names(sections))) {
-    parsed[[name]] <- chat_adapter_parse_field(
+    value <- chat_adapter_parse_field(
       sections[[name]],
       output_specs[[name]],
       field_name = name
     )
+    parsed[name] <- list(value)
   }
 
   adapter_coerce_output(parsed, output_type)
@@ -859,7 +863,11 @@ S7::method(adapter_format, JSONAdapter) <- function(
           } else {
             stats::setNames(list(out), output_names[[1L]])
           }
-          as.character(jsonlite::toJSON(out_obj, auto_unbox = TRUE))
+          as.character(jsonlite::toJSON(
+            out_obj,
+            auto_unbox = TRUE,
+            null = "null"
+          ))
         }
         demo_lines <- c(demo_lines, paste0("JSON: ", demo_json))
       }
@@ -1235,8 +1243,12 @@ adapter_call_llm_async <- function(
         class = "dsprrr_async_chat_method_unsupported"
       )
     }
-    res <- do.call(chat_async, prompt_parts(payload))
-    if (inherits(res, "promise")) res else promises::promise_resolve(res)
+    with_async_provider_span(
+      llm,
+      "chat_async",
+      payload,
+      do.call(chat_async, prompt_parts(payload))
+    )
   }
 
   if (S7::S7_inherits(adapter, ChatAdapter)) {
@@ -1358,14 +1370,12 @@ adapter_call_llm_async <- function(
           args$run_context <- run_context
         }
         tryCatch(
-          {
-            res <- do.call(chat_structured_async, args)
-            if (inherits(res, "promise")) {
-              res
-            } else {
-              promises::promise_resolve(res)
-            }
-          },
+          with_async_provider_span(
+            llm,
+            "chat_structured_async",
+            request$payload,
+            do.call(chat_structured_async, args)
+          ),
           error = function(e) promises::promise_reject(e)
         )
       }

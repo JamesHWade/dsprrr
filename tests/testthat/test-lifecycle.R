@@ -459,6 +459,7 @@ test_that("async lifecycle listeners stay isolated and preserve parent-child nes
   }
 
   qa <- module(signature("question -> answer"))
+  adapted <- module(qa$signature, config = list(adapter = JSONAdapter()))
   col_a <- collect_lifecycle_events(name = "task_a")
   col_b <- collect_lifecycle_events(name = "task_b")
 
@@ -474,7 +475,7 @@ test_that("async lifecycle listeners stay isolated and preserve parent-child nes
   p_b <- with_lifecycle_listener(
     col_b$listener,
     run_async(
-      qa,
+      adapted,
       question = "b",
       .llm = make_async_chat("async-b", 0.01),
       .cache = FALSE
@@ -523,6 +524,55 @@ test_that("async lifecycle listeners stay isolated and preserve parent-child nes
 
   check_task_tree(col_a$store$events, "async-a")
   check_task_tree(col_b$store$events, "async-b")
+})
+
+test_that("async adapter retries close each provider span under the same module", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  mod <- module(
+    signature("q -> answer"),
+    config = list(adapter = JSONAdapter())
+  )
+  chat <- new_test_chat()
+  chat$chat_async <- function(...) promises::promise_resolve('{"answer":"ok"}')
+  for (reject in c(TRUE, FALSE)) {
+    chat$chat_structured_async <- function(...) {
+      if (reject) {
+        return(promises::promise_reject(simpleError("native request failed")))
+      }
+      stop("native launch failed")
+    }
+    collector <- collect_lifecycle_events(components = c("module", "provider"))
+    result <- NULL
+    pending <- with_lifecycle_listener(
+      collector$listener,
+      run_async(mod, q = "test", .llm = chat, .cache = FALSE)
+    )
+    promises::then(pending, function(value) {
+      result <<- value
+    })
+    deadline <- Sys.time() + 5
+    while (is.null(result) && Sys.time() < deadline) {
+      later::run_now(0.01)
+    }
+    expect_identical(result, list(answer = "ok"))
+    events <- collector$store$events
+    expect_identical(
+      vapply(events, `[[`, character(1), "phase"),
+      c("start", "start", "error", "start", "end", "end")
+    )
+    requests <- Filter(\(e) e$component_kind == "provider", events)
+    expect_identical(
+      vapply(requests, `[[`, character(1), "component_name"),
+      rep(c("chat_structured_async", "chat_async"), each = 2L)
+    )
+    expect_identical(
+      vapply(requests, `[[`, character(1), "parent_id"),
+      rep(events[[1L]]$call_id, 4L)
+    )
+    ids <- vapply(requests, `[[`, character(1), "call_id")
+    expect_identical(ids, rep(unique(ids), each = 2L))
+  }
 })
 
 test_that("run_stream adapts on_status through unified lifecycle events", {

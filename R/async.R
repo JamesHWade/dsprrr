@@ -290,8 +290,6 @@ run_async <- function(
   if (length(module_span$listeners) > 0L) {
     invocation_context$lifecycle_listeners <- module_span$listeners
   }
-  provider_span <- NULL
-
   commit_async_trace <- function(trace, keep_local_on_error = FALSE) {
     trace_result <- commit_async_trace_transaction(
       module,
@@ -359,16 +357,11 @@ run_async <- function(
   record_failure <- function(error, error_stage) {
     with_dsprrr_context_sync(
       invocation_context,
-      {
-        if (!is.null(provider_span)) {
-          lifecycle_error_span(provider_span, error = error)
-        }
-        lifecycle_error_span(
-          module_span,
-          error = error,
-          attributes = list(error_stage = error_stage)
-        )
-      }
+      lifecycle_error_span(
+        module_span,
+        error = error,
+        attributes = list(error_stage = error_stage)
+      )
     )
     if (isTRUE(trace_recorded$value)) {
       return(invisible(NULL))
@@ -437,32 +430,17 @@ run_async <- function(
         if (identical(lookup$status, "hit")) {
           lookup$result
         } else {
-          provider_span <- lifecycle_start_span(
-            component_kind = "provider",
-            component_name = "chat_structured_async",
-            attributes = list(
-              model = tryCatch(llm$get_model(), error = function(e) {
-                NA_character_
-              }),
-              provider = tryCatch(
-                detect_provider_name(llm),
-                error = function(e) NA_character_
-              ),
-              backend = "async"
-            ),
-            payload = list(prompt = request$payload),
-            parent_id = module_span$call_id,
-            listeners = module_span$listeners
-          )
           args <- c(prompt_parts(request$payload), list(type = type))
           run_context <- chat_run_context(llm, "chat_structured_async")
           if (!is.null(run_context)) {
             args$run_context <- run_context
           }
-          with_dsprrr_otel_parent(
-            module_span$call_id,
+          with_async_provider_span(
+            llm,
+            "chat_structured_async",
+            request$payload,
             do.call(llm$chat_structured_async, args),
-            listeners = module_span$listeners
+            turns_before = turns_before
           )
         }
       }
@@ -498,23 +476,6 @@ run_async <- function(
       promises::then(
         provider_promise,
         onFulfilled = function(response) {
-          if (!is.null(provider_span)) {
-            provider_usage <- tryCatch(
-              lifecycle_build_usage(
-                metadata = chat_usage_metadata(
-                  llm,
-                  turns_before = turns_before
-                ),
-                chat = llm
-              ),
-              error = function(e) NULL
-            )
-            lifecycle_end_span(
-              provider_span,
-              usage = provider_usage,
-              payload = list(response = response)
-            )
-          }
           tryCatch(
             with_dsprrr_context_sync(invocation_context, {
               decoded <- tryCatch(
@@ -595,6 +556,67 @@ run_async <- function(
   attr(result, "dsprrr_trace_context") <- invocation_trace_fields
   handed_to_promise <- TRUE
   result
+}
+
+
+# Scope one span to the actual request, before parsing or starting a fallback.
+with_async_provider_span <- function(
+  llm,
+  method,
+  payload,
+  expr,
+  turns_before = batch_chat_turns(llm)
+) {
+  force(turns_before)
+  span <- lifecycle_start_span(
+    component_kind = "provider",
+    component_name = method,
+    attributes = list(
+      model = tryCatch(llm$get_model(), error = function(e) NA_character_),
+      provider = tryCatch(detect_provider_name(llm), error = function(e) {
+        NA_character_
+      }),
+      backend = "async"
+    ),
+    payload = list(prompt = payload)
+  )
+  fail <- function(error) lifecycle_error_span(span, error = error)
+  withCallingHandlers(
+    {
+      result <- with_dsprrr_otel_parent(
+        span$parent_id,
+        expr,
+        listeners = span$listeners
+      )
+      if (!inherits(result, "promise")) {
+        result <- promises::promise_resolve(result)
+      }
+      promises::then(
+        result,
+        onFulfilled = function(response) {
+          usage <- tryCatch(
+            lifecycle_build_usage(
+              metadata = chat_usage_metadata(llm, turns_before = turns_before),
+              chat = llm
+            ),
+            error = function(e) NULL
+          )
+          lifecycle_end_span(
+            span,
+            usage = usage,
+            payload = list(response = response)
+          )
+          response
+        },
+        onRejected = function(error) {
+          fail(error)
+          resignal_condition(error)
+        }
+      )
+    },
+    error = fail,
+    interrupt = fail
+  )
 }
 
 
