@@ -614,6 +614,412 @@ gepa_record_invalid_candidate <- function(
   TRUE
 }
 
+gepa_minibatch_indices <- function(n, minibatch_size = NULL, step = 1L) {
+  n <- as.integer(n)
+  if (n <= 0L) {
+    return(integer())
+  }
+  if (is.null(minibatch_size) || minibatch_size >= n) {
+    return(seq_len(n))
+  }
+  k <- as.integer(minibatch_size)
+  offset <- ((as.integer(step) - 1L) * k) %% n
+  sort(((offset + seq_len(k) - 1L) %% n) + 1L)
+}
+
+gepa_discovery_target_rows <- function(discovery_dataset, teleprompter) {
+  n <- nrow(discovery_dataset)
+  minibatch_size <- gepa_teleprompter_property(
+    teleprompter,
+    "minibatch_size",
+    NULL
+  )
+  if (is.null(minibatch_size) || minibatch_size >= n) {
+    as.integer(n)
+  } else {
+    as.integer(minibatch_size)
+  }
+}
+
+gepa_parent_minibatch_score <- function(
+  candidate,
+  selectable_records,
+  row_indices
+) {
+  parent_ids <- gepa_component_candidate_lineage(candidate)$parents
+  if (length(parent_ids) == 0L || length(selectable_records) == 0L) {
+    return(NULL)
+  }
+  candidate_id <- gepa_component_candidate_id(candidate)
+  if (candidate_id %in% parent_ids) {
+    return(NULL)
+  }
+  parent_scores <- numeric()
+  for (record in selectable_records) {
+    rec_id <- record$candidate_id %||%
+      gepa_component_candidate_id(record$candidate)
+    if (!rec_id %in% parent_ids) {
+      next
+    }
+    eval_res <- record$primary_eval
+    if (!S7::S7_inherits(eval_res, EvalResult)) {
+      next
+    }
+    examples <- eval_res@examples
+    row_ids <- if ("row_id" %in% names(examples)) {
+      as.integer(examples$row_id)
+    } else {
+      seq_len(nrow(examples))
+    }
+    matched <- match(row_indices, row_ids)
+    if (anyNA(matched)) {
+      next
+    }
+    parent_scores <- c(
+      parent_scores,
+      failure_adjusted_mean(as.numeric(examples$score[matched]))
+    )
+  }
+  if (length(parent_scores) == 0L) {
+    return(NULL)
+  }
+  if (all(is.na(parent_scores))) {
+    return(NA_real_)
+  }
+  max(parent_scores, na.rm = TRUE)
+}
+
+gepa_score_row_prediction <- function(
+  prediction,
+  expected_row,
+  metric,
+  row_index,
+  primary_row = NULL,
+  program_trace = NULL
+) {
+  prediction_failed <- !is.null(primary_row) &&
+    optimizer_error_present(primary_row$error) &&
+    (is.null(prediction) ||
+      (length(prediction) == 1L && is.atomic(prediction) && is.na(prediction)))
+
+  if (prediction_failed) {
+    return(list(
+      row_index = as.integer(row_index),
+      score = NA_real_,
+      error = as.character(primary_row$error),
+      predicted = prediction,
+      feedback = as.character(primary_row$feedback %||% NA_character_),
+      program_trace = program_trace,
+      input_tokens = 0L,
+      output_tokens = 0L,
+      total_tokens = 0L,
+      total_cost = 0,
+      provider_calls = 0L,
+      metric_calls = 0L,
+      provider_usage_unknown = FALSE,
+      tokens_unknown = FALSE,
+      latency_ms = 0
+    ))
+  }
+
+  err_msg <- NA_character_
+  feedback <- NA_character_
+  score <- tryCatch(
+    {
+      normalized <- normalize_metric_result(
+        invoke_metric(metric, prediction, expected_row, program_trace)
+      )
+      feedback <- normalized$feedback
+      as.numeric(normalized$score)
+    },
+    error = function(e) {
+      err_msg <<- conditionMessage(e)
+      cli::cli_warn(
+        c(
+          "Metric evaluation failed for row {row_index}",
+          "x" = err_msg
+        ),
+        class = "dsprrr_metric_error"
+      )
+      NA_real_
+    }
+  )
+
+  list(
+    row_index = as.integer(row_index),
+    score = score,
+    error = err_msg,
+    predicted = prediction,
+    feedback = feedback,
+    program_trace = program_trace,
+    input_tokens = 0L,
+    output_tokens = 0L,
+    total_tokens = 0L,
+    total_cost = 0,
+    provider_calls = 0L,
+    metric_calls = 1L,
+    provider_usage_unknown = FALSE,
+    tokens_unknown = FALSE,
+    latency_ms = 0
+  )
+}
+
+gepa_enrich_promoted_records <- function(records, eval_result) {
+  if (
+    !is.list(records) ||
+      length(records) == 0L ||
+      !S7::S7_inherits(eval_result, EvalResult) ||
+      nrow(eval_result@examples) == 0L
+  ) {
+    return(records)
+  }
+  ex <- eval_result@examples
+  ex_row_ids <- if ("row_id" %in% names(ex)) {
+    as.integer(ex$row_id)
+  } else {
+    seq_len(nrow(ex))
+  }
+  has_pred <- "predicted" %in% names(ex)
+  has_trace <- "program_trace" %in% names(ex)
+  lapply(records, function(rec) {
+    idx <- as.integer(rec$row_index %||% NA_integer_)
+    pos <- match(idx, ex_row_ids)
+    if (!is.na(pos)) {
+      if (has_pred) {
+        rec["predicted"] <- list(ex$predicted[[pos]])
+      }
+      if (has_trace) {
+        rec["program_trace"] <- list(ex$program_trace[[pos]])
+      }
+    }
+    rec
+  })
+}
+
+gepa_score_predictions_with_metric <- function(
+  dataset,
+  metric,
+  budget = NULL,
+  stage,
+  unit_id,
+  primary_eval = NULL,
+  primary_rows = NULL,
+  partial_records = list(),
+  on_progress = NULL,
+  checkpoint_projection = NULL
+) {
+  n <- nrow(dataset)
+  records <- optimizer_eval_restore_records(partial_records)
+
+  if (n == 0L) {
+    if (!is.null(budget) && !optimizer_budget_unit_completed(budget, unit_id)) {
+      can_start <- optimizer_budget_preflight(
+        budget,
+        stage,
+        planned = list(trials = 1L),
+        unit_id = unit_id,
+        work_unit = "optimizer_trial",
+        max_started = 0L
+      )
+      if (!can_start) {
+        return(list(
+          eval_result = optimizer_combine_eval_records(list(), dataset),
+          completed = FALSE,
+          rows = list()
+        ))
+      }
+      optimizer_budget_count_trial(budget, stage, unit_id)
+      optimizer_budget_complete_unit(budget, unit_id)
+      if (is.function(on_progress)) {
+        on_progress(list())
+      }
+    }
+    return(list(
+      eval_result = optimizer_combine_eval_records(list(), dataset),
+      completed = TRUE,
+      rows = list()
+    ))
+  }
+
+  # Index primary predictions by dataset row_index
+  primary_by_row <- vector("list", n)
+  if (!is.null(primary_rows)) {
+    for (row in primary_rows) {
+      idx <- as.integer(row$row_index)
+      if (!is.na(idx) && idx >= 1L && idx <= n) {
+        primary_by_row[[idx]] <- row
+      }
+    }
+  } else if (S7::S7_inherits(primary_eval, EvalResult)) {
+    ex <- primary_eval@examples
+    ex_row_ids <- if ("row_id" %in% names(ex)) {
+      as.integer(ex$row_id)
+    } else {
+      seq_len(nrow(ex))
+    }
+    has_pred <- "predicted" %in% names(ex)
+    has_err <- "error" %in% names(ex)
+    has_fb <- "feedback" %in% names(ex)
+    has_trace <- "program_trace" %in% names(ex)
+    for (pos in seq_len(nrow(ex))) {
+      idx <- ex_row_ids[[pos]]
+      if (!is.na(idx) && idx >= 1L && idx <= n) {
+        primary_by_row[[idx]] <- list(
+          row_index = idx,
+          predicted = if (has_pred) ex$predicted[[pos]] else NA,
+          error = if (has_err) {
+            as.character(ex$error[[pos]] %||% NA_character_)
+          } else {
+            NA_character_
+          },
+          feedback = if (has_fb) {
+            as.character(ex$feedback[[pos]] %||% NA_character_)
+          } else {
+            NA_character_
+          },
+          program_trace = if (has_trace) ex$program_trace[[pos]] else NULL
+        )
+      }
+    }
+  }
+
+  if (length(records) == 0L && !is.null(budget)) {
+    can_start <- optimizer_budget_preflight(
+      budget,
+      stage,
+      planned = list(trials = 1L),
+      unit_id = unit_id,
+      work_unit = "optimizer_trial",
+      max_started = 0L
+    )
+    if (!can_start) {
+      return(list(
+        eval_result = optimizer_combine_eval_records(records, dataset),
+        completed = FALSE,
+        rows = records
+      ))
+    }
+  }
+
+  completed_rows <- if (length(records) == 0L) {
+    integer()
+  } else {
+    vapply(records, `[[`, integer(1), "row_index")
+  }
+
+  for (row_index in seq_len(n)) {
+    if (row_index %in% completed_rows) {
+      next
+    }
+    row_unit_id <- paste0(unit_id, ":row:", row_index)
+    if (!is.null(budget)) {
+      if (
+        !optimizer_budget_preflight(
+          budget,
+          stage,
+          planned = list(metric_calls = 1L),
+          unit_id = row_unit_id,
+          work_unit = "evaluation_row",
+          max_started = 0L
+        )
+      ) {
+        break
+      }
+    }
+
+    primary_row <- primary_by_row[[row_index]]
+    prediction <- if (is.null(primary_row)) NA else primary_row$predicted
+    program_trace <- if (is.null(primary_row)) {
+      NULL
+    } else {
+      primary_row$program_trace
+    }
+    row_record <- gepa_score_row_prediction(
+      prediction = prediction,
+      expected_row = dataset[row_index, , drop = FALSE],
+      metric = metric,
+      row_index = row_index,
+      primary_row = primary_row,
+      program_trace = program_trace
+    )
+
+    if (!is.null(budget)) {
+      record_optimizer_usage(
+        budget,
+        list(
+          metric_calls = as.integer(row_record$metric_calls),
+          provider_calls = 0L,
+          input_tokens = 0L,
+          output_tokens = 0L,
+          total_tokens = 0L,
+          total_cost = 0,
+          provider_usage_unknown = FALSE,
+          token_usage_unknown = FALSE
+        ),
+        stage = stage,
+        unit_id = row_unit_id,
+        work_unit = "evaluation_row",
+        max_started = 1L
+      )
+      row_error <- optimizer_error_present(row_record$error) ||
+        is.na(row_record$score)
+      record_optimizer_outcome(
+        budget,
+        success = !row_error,
+        stage = stage,
+        condition = if (
+          row_error && optimizer_error_present(row_record$error)
+        ) {
+          optimizer_error_condition(row_record$error)
+        } else if (row_error) {
+          simpleError("Metric returned NA score")
+        } else {
+          NULL
+        }
+      )
+      optimizer_budget_complete_unit(budget, row_unit_id)
+    }
+
+    records[[length(records) + 1L]] <- row_record
+    if (is.function(on_progress)) {
+      projected <- if (is.function(checkpoint_projection)) {
+        checkpoint_projection(records)
+      } else {
+        records
+      }
+      on_progress(projected)
+    }
+    if (!is.null(budget) && optimizer_budget_stopped(budget)) {
+      break
+    }
+  }
+
+  eval_result <- optimizer_combine_eval_records(records, dataset)
+  if (!is.null(budget)) {
+    if (length(records) > 0L) {
+      optimizer_budget_count_trial(budget, stage, unit_id)
+    }
+    if (length(records) == n) {
+      optimizer_budget_complete_unit(budget, unit_id)
+    }
+  }
+  completed <- if (is.null(budget)) {
+    length(records) == n
+  } else {
+    optimizer_budget_unit_completed(budget, unit_id)
+  }
+  projected_rows <- if (is.function(checkpoint_projection)) {
+    checkpoint_projection(records)
+  } else {
+    records
+  }
+  list(
+    eval_result = eval_result,
+    completed = completed,
+    rows = projected_rows
+  )
+}
+
 gepa_evaluate_component_candidate <- function(
   program,
   candidate,
@@ -1259,6 +1665,8 @@ gepa_build_details <- function(
   search_state = list(),
   all_generations = list(),
   invalid_candidate_count = 0L,
+  minibatch_size = NULL,
+  minibatch_rejections = 0L,
   optimization_skipped = NULL,
   skip_reason = NULL
 ) {
@@ -1278,7 +1686,9 @@ gepa_build_details <- function(
     },
     merge_invocations = merge_invocations,
     successful_merge_count = successful_merge_count,
-    track_best_outputs = track_best_outputs
+    track_best_outputs = track_best_outputs,
+    minibatch_size = minibatch_size,
+    minibatch_rejections = as.integer(minibatch_rejections)
   )
   if (!is.null(optimization_skipped)) {
     out$optimization_skipped <- optimization_skipped
@@ -1402,6 +1812,11 @@ compile_gepa_components <- function(
     "track_best_outputs",
     FALSE
   ))
+  minibatch_size <- gepa_teleprompter_property(
+    teleprompter,
+    "minibatch_size",
+    NULL
+  )
   if (is.null(max_merge_invocations)) {
     max_merge_invocations <- Inf
   } else {
@@ -1453,6 +1868,8 @@ compile_gepa_components <- function(
         candidate_ids = character(),
         next_generation = 1L
       ),
+      minibatch_size = minibatch_size,
+      minibatch_rejections = 0L,
       optimization_skipped = TRUE,
       skip_reason = "no_mutable_components"
     )
@@ -1490,6 +1907,8 @@ compile_gepa_components <- function(
   merge_invocations <- 0L
   lineage_merges <- 0L
   generations_run <- 0L
+  minibatch_rejections <- 0L
+  screening_step <- 0L
 
   for (generation in seq_len(teleprompter@generations)) {
     generations_run <- generation
@@ -1526,26 +1945,164 @@ compile_gepa_components <- function(
         seq_along(metrics)
       )
 
+      # Minibatch screening: evaluate newly mutated/merged children on a
+      # minibatch before committing to full validation. Reuse minibatch row
+      # records when promoted so zero LLM calls are wasted.
+      screened_out <- FALSE
+      promoted_mb_records <- NULL
+      if (
+        !is.null(minibatch_size) &&
+          minibatch_size < nrow(validation_dataset) &&
+          isTRUE(candidate_valid) &&
+          !optimizer_budget_stopped(budget)
+      ) {
+        mb_indices <- gepa_minibatch_indices(
+          nrow(validation_dataset),
+          minibatch_size,
+          step = screening_step + 1L
+        )
+        parent_threshold <- gepa_parent_minibatch_score(
+          candidate,
+          c(
+            selectable_records,
+            Filter(gepa_component_record_selectable, records)
+          ),
+          mb_indices
+        )
+        if (!is.null(parent_threshold)) {
+          screening_step <- screening_step + 1L
+          mb_mat <- gepa_materialize_component_candidate(
+            program,
+            candidate,
+            failure_score = failure_score
+          )
+          if (mb_mat$ok) {
+            mb_records <- list()
+            mb_eval <- with_rollout_scope(
+              candidate_unit_id,
+              optimizer_eval_program(
+                mb_mat$program,
+                validation_dataset,
+                metrics[[1L]],
+                .llm = .llm,
+                control = control,
+                budget = budget,
+                stage = "gepa_minibatch_screen",
+                unit_id = metric_unit_ids[[1L]],
+                on_progress = function(rows, row_index, current_budget) {
+                  mb_records <<- rows
+                },
+                row_indices = mb_indices,
+                complete_unit = FALSE,
+                .propagate_provider_errors = TRUE
+              )
+            )
+            if (optimizer_budget_stopped(budget)) {
+              if (length(mb_records) > 0L) {
+                optimizer_budget_count_trial(
+                  budget,
+                  "gepa_minibatch_screen",
+                  metric_unit_ids[[1L]]
+                )
+              }
+              break
+            }
+            mb_score <- mb_eval@mean_score
+            if (
+              !is.na(parent_threshold) &&
+                (is.na(mb_score) || mb_score < parent_threshold)
+            ) {
+              optimizer_budget_count_trial(
+                budget,
+                "gepa_minibatch_screen",
+                metric_unit_ids[[1L]]
+              )
+              minibatch_rejections <- minibatch_rejections + 1L
+              screened_out <- TRUE
+            } else {
+              promoted_mb_records <- gepa_enrich_promoted_records(
+                mb_records,
+                mb_eval
+              )
+            }
+          }
+        }
+      }
+      if (isTRUE(screened_out)) {
+        next
+      }
+
       for (metric_index in seq_along(metrics)) {
         if (optimizer_budget_stopped(budget)) {
           break
         }
-        evaluated <- with_rollout_scope(
-          candidate_unit_id,
-          gepa_evaluate_component_candidate(
+        evaluated <- if (metric_index == 1L && !is.null(promoted_mb_records)) {
+          mat <- gepa_materialize_component_candidate(
             program,
             candidate,
-            validation_dataset,
+            failure_score = failure_score
+          )
+          eval_res <- with_rollout_scope(
+            candidate_unit_id,
+            optimizer_eval_program(
+              mat$program,
+              validation_dataset,
+              metrics[[1L]],
+              .llm = .llm,
+              control = control,
+              budget = budget,
+              stage = "gepa_metric_1",
+              unit_id = metric_unit_ids[[1L]],
+              partial_records = promoted_mb_records,
+              .propagate_provider_errors = TRUE
+            )
+          )
+          list(
+            eval_result = eval_res,
+            materialization = mat,
+            completed = optimizer_budget_unit_completed(
+              budget,
+              metric_unit_ids[[1L]]
+            ),
+            failure_kind = NULL
+          )
+        } else if (
+          metric_index > 1L &&
+            isTRUE(candidate_valid) &&
+            S7::S7_inherits(primary_eval, EvalResult)
+        ) {
+          scored <- gepa_score_predictions_with_metric(
+            dataset = validation_dataset,
             metric = metrics[[metric_index]],
-            .llm = .llm,
-            control = control,
             budget = budget,
             stage = paste0("gepa_metric_", metric_index),
             unit_id = metric_unit_ids[[metric_index]],
-            failure_score = failure_score,
-            .propagate_provider_errors = TRUE
+            primary_eval = primary_eval
           )
-        )
+          list(
+            eval_result = scored$eval_result,
+            materialization = NULL,
+            completed = scored$completed,
+            failure_kind = NULL
+          )
+        } else {
+          with_rollout_scope(
+            candidate_unit_id,
+            gepa_evaluate_component_candidate(
+              program,
+              candidate,
+              validation_dataset,
+              metric = metrics[[metric_index]],
+              .llm = .llm,
+              control = control,
+              budget = budget,
+              stage = paste0("gepa_metric_", metric_index),
+              unit_id = metric_unit_ids[[metric_index]],
+              failure_score = failure_score,
+              .propagate_provider_errors = TRUE
+            )
+          )
+        }
         eval_result <- evaluated$eval_result
         if (!S7::S7_inherits(eval_result, EvalResult)) {
           cli::cli_abort(
@@ -1587,23 +2144,55 @@ compile_gepa_components <- function(
           !optimizer_budget_stopped(budget)
       ) {
         discovery_unit_id <- paste0(candidate_unit_id, ":discovery")
-        discovery <- with_rollout_scope(
-          candidate_unit_id,
-          gepa_evaluate_component_candidate(
+        if (
+          !is.null(minibatch_size) &&
+            minibatch_size < nrow(discovery_dataset)
+        ) {
+          disc_step <- (generation - 1L) * length(population) + index
+          disc_indices <- gepa_minibatch_indices(
+            nrow(discovery_dataset),
+            minibatch_size,
+            step = disc_step
+          )
+          disc_mat <- gepa_materialize_component_candidate(
             program,
             candidate,
-            discovery_dataset,
-            metric = metrics[[1L]],
-            .llm = .llm,
-            control = control,
-            budget = budget,
-            stage = "gepa_discovery_metric",
-            unit_id = discovery_unit_id,
-            failure_score = failure_score,
-            .propagate_provider_errors = TRUE
+            failure_score = failure_score
           )
-        )
-        discovery_eval <- discovery$eval_result
+          discovery_eval <- with_rollout_scope(
+            candidate_unit_id,
+            optimizer_eval_program(
+              disc_mat$program,
+              discovery_dataset,
+              metrics[[1L]],
+              .llm = .llm,
+              control = control,
+              budget = budget,
+              stage = "gepa_discovery_metric",
+              unit_id = discovery_unit_id,
+              row_indices = disc_indices,
+              .propagate_provider_errors = TRUE
+            )
+          )
+        } else {
+          discovery <- with_rollout_scope(
+            candidate_unit_id,
+            gepa_evaluate_component_candidate(
+              program,
+              candidate,
+              discovery_dataset,
+              metric = metrics[[1L]],
+              .llm = .llm,
+              control = control,
+              budget = budget,
+              stage = "gepa_discovery_metric",
+              unit_id = discovery_unit_id,
+              failure_score = failure_score,
+              .propagate_provider_errors = TRUE
+            )
+          )
+          discovery_eval <- discovery$eval_result
+        }
         if (!S7::S7_inherits(discovery_eval, EvalResult)) {
           cli::cli_abort(
             "GEPA discovery evaluation returned an invalid result",
@@ -1716,7 +2305,7 @@ compile_gepa_components <- function(
     if (
       optimizer_budget_stopped(budget) ||
         generation == teleprompter@generations ||
-        length(generation_selectable) == 0L
+        length(selectable_records) == 0L
     ) {
       break
     }
@@ -1844,7 +2433,9 @@ compile_gepa_components <- function(
         function(record) isTRUE(record$candidate_valid),
         logical(1)
       )
-    )
+    ),
+    minibatch_size = minibatch_size,
+    minibatch_rejections = minibatch_rejections
   )
   aggregate_scores <- validation_result$val_aggregate_scores
   candidate_ids <- names(aggregate_scores)

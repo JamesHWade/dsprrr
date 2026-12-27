@@ -1,5 +1,9 @@
 # dsprrr (development version)
 
+* Upgraded `GEPA()` with single-pass multi-metric scoring (evaluating model
+  inference once per candidate across all metrics in both standard and
+  checkpointed runs) and optional `minibatch_size` screening for discovery and
+  child acceptance (#221).
 * Added an LLM-backed grounded instruction proposer and optional `prompt_model`,
   `init_temperature`, and `propose_instructions` controls to `MIPROv2()`,
   grounding instruction proposals in dataset summaries and sampled

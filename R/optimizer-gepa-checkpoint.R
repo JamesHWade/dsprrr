@@ -18,8 +18,55 @@ gepa_checkpoint_new_active_candidate <- function(
     discovery_complete = FALSE,
     discovery_metric_calls = 0L,
     completed_metrics = 0L,
-    candidate_valid = isTRUE(candidate$valid)
+    candidate_valid = isTRUE(candidate$valid),
+    minibatch_screen_complete = FALSE
   )
+}
+
+gepa_checkpoint_parent_minibatch_score <- function(
+  candidate,
+  all_records,
+  row_indices
+) {
+  parent_ids <- gepa_component_candidate_lineage(candidate)$parents
+  if (length(parent_ids) == 0L || length(all_records) == 0L) {
+    return(NULL)
+  }
+  candidate_id <- gepa_component_candidate_id(candidate)
+  if (candidate_id %in% parent_ids) {
+    return(NULL)
+  }
+  parent_scores <- numeric()
+  for (record in all_records) {
+    if (!isTRUE(record$complete) || !isTRUE(record$candidate_valid)) {
+      next
+    }
+    if (!record$candidate_id %in% parent_ids) {
+      next
+    }
+    rows <- record$metric_rows[[1L]]
+    if (length(rows) == 0L) {
+      next
+    }
+    row_ids <- vapply(rows, function(row) as.integer(row$row_index), integer(1))
+    matched <- match(as.integer(row_indices), row_ids)
+    if (anyNA(matched)) {
+      next
+    }
+    scores <- vapply(
+      rows[matched],
+      function(row) as.numeric(row$score),
+      numeric(1)
+    )
+    parent_scores <- c(parent_scores, failure_adjusted_mean(scores))
+  }
+  if (length(parent_scores) == 0L) {
+    return(NULL)
+  }
+  if (all(is.na(parent_scores))) {
+    return(NA_real_)
+  }
+  max(parent_scores, na.rm = TRUE)
 }
 
 gepa_checkpoint_eval_from_rows <- function(rows, dataset) {
@@ -469,7 +516,9 @@ gepa_checkpoint_eval_one <- function(
   unit_id,
   active_evaluation,
   on_progress,
-  failure_score = 0
+  failure_score = 0,
+  row_indices = NULL,
+  complete_unit = TRUE
 ) {
   materialization <- gepa_materialize_component_candidate(
     program,
@@ -599,6 +648,8 @@ gepa_checkpoint_eval_one <- function(
     },
     checkpoint_projection = gepa_checkpoint_project_rows,
     clone_program_per_row = TRUE,
+    row_indices = row_indices,
+    complete_unit = complete_unit,
     .propagate_provider_errors = TRUE
   )
   list(
@@ -723,6 +774,11 @@ gepa_checkpoint_no_mutable_result <- function(
       generations_run = 0L,
       candidate_ids = character(),
       next_generation = 1L
+    ),
+    minibatch_size = gepa_teleprompter_property(
+      teleprompter,
+      "minibatch_size",
+      NULL
     ),
     optimization_skipped = TRUE,
     skip_reason = "no_mutable_components"
@@ -951,7 +1007,13 @@ gepa_checkpoint_finalize <- function(
         function(record) isTRUE(record$candidate_valid),
         logical(1)
       )
-    )
+    ),
+    minibatch_size = gepa_teleprompter_property(
+      teleprompter,
+      "minibatch_size",
+      NULL
+    ),
+    minibatch_rejections = state$minibatch_rejections %||% 0L
   )
   aggregate_scores <- validation_result$val_aggregate_scores
   candidate_ids <- names(aggregate_scores)
@@ -1147,6 +1209,11 @@ compile_gepa_checkpointed <- function(
     } else {
       as.integer(max_merge_setting)
     },
+    minibatch_size = gepa_teleprompter_property(
+      teleprompter,
+      "minibatch_size",
+      NULL
+    ),
     execution_policy = "sequential_rows_with_fresh_task_chat_v1",
     task_chat_source = task_chat_source,
     reflection_chat_source = reflection_chat_source,
@@ -1226,6 +1293,7 @@ compile_gepa_checkpointed <- function(
       if (identical(state$phase, "initializing")) {
         if (state$next_proposal_index > teleprompter@population_size) {
           state$next_proposal_index <- 1L
+          state$generation_screened_out <- 0L
           state$phase <- "evaluating"
           save_checkpoint()
           next
@@ -1262,6 +1330,7 @@ compile_gepa_checkpointed <- function(
           state$next_proposal_index <- 1L
           state$candidate_index <- 1L
           state$generation_record_keys <- character()
+          state$generation_screened_out <- 0L
           state["active_candidate"] <- list(NULL)
           state["active_evaluation"] <- list(NULL)
           state$phase <- "evaluating"
@@ -1335,6 +1404,156 @@ compile_gepa_checkpointed <- function(
           ":candidate:",
           state$candidate_index
         )
+
+        # Minibatch screening: evaluate children on a validation minibatch
+        # before committing to full validation; reuse rows on promotion.
+        val_minibatch <- gepa_teleprompter_property(
+          teleprompter,
+          "minibatch_size",
+          NULL
+        )
+        screened_out <- FALSE
+        if (
+          !isTRUE(state$active_candidate$minibatch_screen_complete) &&
+            state$active_candidate$completed_metrics == 0L
+        ) {
+          candidate <- gepa_checkpoint_decode_candidate(
+            state$active_candidate$candidate,
+            program,
+            component_specs
+          )
+          can_screen <- !is.null(val_minibatch) &&
+            val_minibatch < nrow(validation_dataset) &&
+            isTRUE(state$active_candidate$candidate_valid)
+          if (!can_screen) {
+            state$active_candidate$minibatch_screen_complete <- TRUE
+            save_checkpoint()
+          } else {
+            mb_unit_id <- paste0(candidate_unit_id, ":metric:1")
+            resuming_screen <- !is.null(state$active_evaluation) &&
+              identical(state$active_evaluation$role, "minibatch_screen")
+            if (!resuming_screen) {
+              next_step <- as.integer(state$screening_step + 1L)
+              mb_indices <- gepa_minibatch_indices(
+                nrow(validation_dataset),
+                val_minibatch,
+                step = next_step
+              )
+              parent_threshold <- gepa_checkpoint_parent_minibatch_score(
+                candidate,
+                state$all_records,
+                mb_indices
+              )
+              mb_mat <- if (!is.null(parent_threshold)) {
+                gepa_materialize_component_candidate(
+                  program,
+                  candidate,
+                  failure_score = failure_score
+                )
+              } else {
+                NULL
+              }
+              if (is.null(parent_threshold) || !isTRUE(mb_mat$ok)) {
+                state$active_candidate$minibatch_screen_complete <- TRUE
+                save_checkpoint()
+              } else {
+                state$screening_step <- next_step
+                state$active_evaluation <- list(
+                  role = "minibatch_screen",
+                  metric_index = 1L,
+                  unit_id = mb_unit_id,
+                  rows = list()
+                )
+                save_checkpoint()
+              }
+            }
+
+            if (
+              !isTRUE(state$active_candidate$minibatch_screen_complete) &&
+                !is.null(state$active_evaluation) &&
+                identical(state$active_evaluation$role, "minibatch_screen")
+            ) {
+              mb_indices <- gepa_minibatch_indices(
+                nrow(validation_dataset),
+                val_minibatch,
+                step = state$screening_step
+              )
+              evaluated <- with_rollout_scope(
+                candidate_unit_id,
+                gepa_checkpoint_eval_one(
+                  program,
+                  candidate,
+                  validation_dataset,
+                  metric = metrics[[1L]],
+                  .llm = .llm,
+                  control = control,
+                  budget = budget,
+                  stage = "gepa_minibatch_screen",
+                  unit_id = mb_unit_id,
+                  active_evaluation = state$active_evaluation,
+                  on_progress = function(rows) {
+                    state$active_evaluation$rows <<- rows
+                    save_checkpoint()
+                  },
+                  failure_score = failure_score,
+                  row_indices = mb_indices,
+                  complete_unit = FALSE
+                )
+              )
+              completed_indices <- vapply(
+                evaluated$rows,
+                function(row) as.integer(row$row_index),
+                integer(1)
+              )
+              if (!all(as.integer(mb_indices) %in% completed_indices)) {
+                state$active_evaluation$rows <- evaluated$rows
+                save_checkpoint()
+                break
+              }
+              parent_threshold <- gepa_checkpoint_parent_minibatch_score(
+                candidate,
+                state$all_records,
+                mb_indices
+              )
+              mb_score <- evaluated$eval_result@mean_score
+              if (
+                !is.null(parent_threshold) &&
+                  !is.na(parent_threshold) &&
+                  (is.na(mb_score) || mb_score < parent_threshold)
+              ) {
+                optimizer_budget_count_trial(
+                  budget,
+                  "gepa_minibatch_screen",
+                  mb_unit_id
+                )
+                state$minibatch_rejections <- as.integer(
+                  state$minibatch_rejections + 1L
+                )
+                state$generation_screened_out <- as.integer(
+                  state$generation_screened_out + 1L
+                )
+                state["active_candidate"] <- list(NULL)
+                state["active_evaluation"] <- list(NULL)
+                state$candidate_index <- as.integer(state$candidate_index + 1L)
+                save_checkpoint()
+                screened_out <- TRUE
+              } else {
+                state$active_candidate$minibatch_screen_complete <- TRUE
+                state$active_evaluation <- list(
+                  role = "metric",
+                  metric_index = 1L,
+                  unit_id = mb_unit_id,
+                  rows = evaluated$rows
+                )
+                save_checkpoint()
+              }
+            }
+          }
+        }
+        if (isTRUE(screened_out)) {
+          next
+        }
+
         while (state$active_candidate$completed_metrics < length(metrics)) {
           if (optimizer_budget_stopped(budget)) {
             break
@@ -1355,26 +1574,55 @@ compile_gepa_checkpointed <- function(
             program,
             component_specs
           )
-          evaluated <- with_rollout_scope(
-            candidate_unit_id,
-            gepa_checkpoint_eval_one(
-              program,
-              candidate,
-              validation_dataset,
+          evaluated <- if (
+            metric_index > 1L &&
+              !is_trace_metric(metrics[[metric_index]]) &&
+              isTRUE(state$active_candidate$candidate_valid) &&
+              length(state$active_candidate$metric_rows) >= 1L &&
+              length(state$active_candidate$metric_rows[[1L]]) > 0L
+          ) {
+            scored <- gepa_score_predictions_with_metric(
+              dataset = validation_dataset,
               metric = metrics[[metric_index]],
-              .llm = .llm,
-              control = control,
               budget = budget,
               stage = paste0("gepa_metric_", metric_index),
               unit_id = unit_id,
-              active_evaluation = state$active_evaluation,
+              primary_rows = state$active_candidate$metric_rows[[1L]],
+              partial_records = state$active_evaluation$rows,
               on_progress = function(rows) {
                 state$active_evaluation$rows <<- rows
                 save_checkpoint()
               },
-              failure_score = failure_score
+              checkpoint_projection = gepa_checkpoint_project_rows
             )
-          )
+            list(
+              eval_result = scored$eval_result,
+              completed = scored$completed,
+              rows = scored$rows,
+              failure_kind = NULL
+            )
+          } else {
+            with_rollout_scope(
+              candidate_unit_id,
+              gepa_checkpoint_eval_one(
+                program,
+                candidate,
+                validation_dataset,
+                metric = metrics[[metric_index]],
+                .llm = .llm,
+                control = control,
+                budget = budget,
+                stage = paste0("gepa_metric_", metric_index),
+                unit_id = unit_id,
+                active_evaluation = state$active_evaluation,
+                on_progress = function(rows) {
+                  state$active_evaluation$rows <<- rows
+                  save_checkpoint()
+                },
+                failure_score = failure_score
+              )
+            )
+          }
           if (!isTRUE(evaluated$completed)) {
             state$active_evaluation$rows <- evaluated$rows
             save_checkpoint()
@@ -1410,10 +1658,7 @@ compile_gepa_checkpointed <- function(
           save_checkpoint()
         }
 
-        if (
-          optimizer_budget_stopped(budget) ||
-            state$active_candidate$completed_metrics < length(metrics)
-        ) {
+        if (state$active_candidate$completed_metrics < length(metrics)) {
           break
         }
         if (!isTRUE(state$active_candidate$candidate_valid)) {
@@ -1441,6 +1686,26 @@ compile_gepa_checkpointed <- function(
             program,
             component_specs
           )
+          disc_minibatch <- gepa_teleprompter_property(
+            teleprompter,
+            "minibatch_size",
+            NULL
+          )
+          disc_row_indices <- if (
+            !is.null(disc_minibatch) &&
+              disc_minibatch < nrow(discovery_dataset)
+          ) {
+            disc_step <- (state$generation - 1L) *
+              length(state$population) +
+              state$candidate_index
+            gepa_minibatch_indices(
+              nrow(discovery_dataset),
+              disc_minibatch,
+              step = disc_step
+            )
+          } else {
+            NULL
+          }
           evaluated <- with_rollout_scope(
             candidate_unit_id,
             gepa_checkpoint_eval_one(
@@ -1458,7 +1723,8 @@ compile_gepa_checkpointed <- function(
                 state$active_evaluation$rows <<- rows
                 save_checkpoint()
               },
-              failure_score = failure_score
+              failure_score = failure_score,
+              row_indices = disc_row_indices
             )
           )
           if (!isTRUE(evaluated$completed)) {
@@ -1523,27 +1789,20 @@ compile_gepa_checkpointed <- function(
         if (optimizer_budget_stopped(budget)) {
           break
         }
-        current_summary <- state$all_generations[[as.character(
-          state$generation
-        )]]
-        n_selectable <- if (is.null(current_summary)) {
-          sum(vapply(
-            state$all_records[state$generation_record_keys],
-            function(record) {
-              isTRUE(record$complete) && isTRUE(record$candidate_valid)
-            },
-            logical(1)
-          ))
-        } else {
-          current_summary$n_selectable
-        }
+        n_selectable_total <- sum(vapply(
+          state$all_records,
+          function(record) {
+            isTRUE(record$complete) && isTRUE(record$candidate_valid)
+          },
+          logical(1)
+        ))
         if (state$generation >= teleprompter@generations) {
           state$phase <- "complete"
           state$termination <- "generation_limit"
           save_checkpoint()
           next
         }
-        if (n_selectable == 0L) {
+        if (n_selectable_total == 0L) {
           state$phase <- "complete"
           state$termination <- "no_selectable_candidates"
           save_checkpoint()
@@ -1625,6 +1884,7 @@ compile_gepa_checkpointed <- function(
           state["active_proposal"] <- list(NULL)
           if (state$next_proposal_index > teleprompter@population_size) {
             state$next_proposal_index <- 1L
+            state$generation_screened_out <- 0L
             state$phase <- "evaluating"
           }
         } else {
@@ -1640,6 +1900,7 @@ compile_gepa_checkpointed <- function(
             state$next_proposal_index <- 1L
             state$candidate_index <- 1L
             state$generation_record_keys <- character()
+            state$generation_screened_out <- 0L
             state["active_candidate"] <- list(NULL)
             state["active_evaluation"] <- list(NULL)
             state$phase <- "evaluating"

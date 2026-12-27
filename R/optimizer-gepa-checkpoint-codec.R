@@ -450,7 +450,10 @@ gepa_checkpoint_initial_state <- function(program, component_specs) {
     lineage_merges = 0L,
     all_generations = list(),
     termination = NULL,
-    no_mutable_components = length(component_specs) == 0L
+    no_mutable_components = length(component_specs) == 0L,
+    screening_step = 0L,
+    minibatch_rejections = 0L,
+    generation_screened_out = 0L
   )
 }
 
@@ -474,7 +477,10 @@ gepa_checkpoint_state_fields <- function() {
     "lineage_merges",
     "all_generations",
     "termination",
-    "no_mutable_components"
+    "no_mutable_components",
+    "screening_step",
+    "minibatch_rejections",
+    "generation_screened_out"
   )
 }
 
@@ -600,6 +606,13 @@ gepa_validate_state_header <- function(state, component_specs, teleprompter) {
       max = state$merge_invocations
     ) &&
     rlang::is_bool(state$no_mutable_components) &&
+    gepa_is_scalar_int(state$screening_step, min = 0L) &&
+    gepa_is_scalar_int(state$minibatch_rejections, min = 0L) &&
+    gepa_is_scalar_int(
+      state$generation_screened_out,
+      min = 0L,
+      max = state$minibatch_rejections
+    ) &&
     (is.null(state$termination) ||
       gepa_is_scalar_string(state$termination, nonempty = TRUE)) &&
     (is.null(state$best_record_key) ||
@@ -781,7 +794,11 @@ gepa_validate_committed_records <- function(
           record$metric_rows[[1L]]
         )
       } else {
-        if (length(record$discovery_rows) != nrow(discovery_dataset)) {
+        expected_discovery_rows <- gepa_discovery_target_rows(
+          discovery_dataset,
+          teleprompter
+        )
+        if (length(record$discovery_rows) != expected_discovery_rows) {
           gepa_checkpoint_malformed(
             "GEPA checkpoint discovery rows are incomplete.",
             record_key = key
@@ -960,10 +977,19 @@ gepa_validate_generation_summaries <- function(
       )
     }
     if (identical(state$phase, "complete") && !state$no_mutable_components) {
+      max_rec_gen <- if (length(state$all_records) == 0L) {
+        0L
+      } else {
+        max(vapply(state$all_records, `[[`, integer(1), "generation"))
+      }
+      gen_mismatch <- if (state$minibatch_rejections == 0L) {
+        state$generations_completed != max_rec_gen
+      } else {
+        max_rec_gen > state$generations_completed
+      }
       if (
         length(state$all_records) == 0L ||
-          state$generations_completed !=
-            max(vapply(state$all_records, `[[`, integer(1), "generation")) ||
+          gen_mismatch ||
           !identical(names(state$all_generations), completed_summary_names)
       ) {
         gepa_checkpoint_malformed(
@@ -981,6 +1007,7 @@ gepa_validate_active_candidate <- function(
   metric_names,
   validation_dataset,
   discovery_dataset,
+  teleprompter,
   budget
 ) {
   active <- state$active_candidate
@@ -997,7 +1024,8 @@ gepa_validate_active_candidate <- function(
     "discovery_complete",
     "discovery_metric_calls",
     "completed_metrics",
-    "candidate_valid"
+    "candidate_valid",
+    "minibatch_screen_complete"
   )
   valid <- gepa_is_named_record(active, expected_active) &&
     identical(active$generation, state$generation) &&
@@ -1014,7 +1042,8 @@ gepa_validate_active_candidate <- function(
       min = 0L,
       max = length(metric_names)
     ) &&
-    rlang::is_bool(active$candidate_valid)
+    rlang::is_bool(active$candidate_valid) &&
+    rlang::is_bool(active$minibatch_screen_complete)
   if (!valid) {
     gepa_checkpoint_malformed("GEPA checkpoint active candidate is malformed")
   }
@@ -1107,9 +1136,13 @@ gepa_validate_active_candidate <- function(
         )
       }
     } else if (isTRUE(active$candidate_valid)) {
+      expected_discovery_rows <- gepa_discovery_target_rows(
+        discovery_dataset,
+        teleprompter
+      )
       if (
         active$completed_metrics != length(metric_names) ||
-          length(active$discovery_rows) != nrow(discovery_dataset) ||
+          length(active$discovery_rows) != expected_discovery_rows ||
           !gepa_checkpoint_same_number(
             active$discovery_metric_calls,
             gepa_checkpoint_sum_metric_calls(active$discovery_rows)
@@ -1157,14 +1190,14 @@ gepa_validate_active_evaluation <- function(
   valid <- gepa_is_named_record(evaluation, expected_eval) &&
     gepa_is_scalar_string(
       evaluation$role,
-      choices = c("metric", "discovery")
+      choices = c("metric", "discovery", "minibatch_screen")
     ) &&
     gepa_is_scalar_int(
       evaluation$metric_index,
       min = 1L,
       max = length(metric_names)
     ) &&
-    (!identical(evaluation$role, "discovery") ||
+    (!evaluation$role %in% c("discovery", "minibatch_screen") ||
       evaluation$metric_index == 1L) &&
     gepa_is_scalar_string(evaluation$unit_id) &&
     is.list(evaluation$rows)
@@ -1209,8 +1242,11 @@ gepa_validate_active_evaluation <- function(
   if (
     is.null(active_candidate) ||
       !identical(evaluation$unit_id, expected_unit) ||
-      (!identical(evaluation$role, "discovery") &&
+      (!evaluation$role %in% c("discovery", "minibatch_screen") &&
         evaluation$metric_index != active_candidate$completed_metrics + 1L) ||
+      (identical(evaluation$role, "minibatch_screen") &&
+        (active_candidate$completed_metrics != 0L ||
+          isTRUE(active_candidate$minibatch_screen_complete))) ||
       !rows_consistent
   ) {
     gepa_checkpoint_malformed(
@@ -1333,7 +1369,8 @@ gepa_validate_phase_cursors <- function(state, teleprompter) {
   } else if (state$phase %in% c("evaluating", "selecting")) {
     if (
       length(state$population) != teleprompter@population_size ||
-        length(state$generation_record_keys) != state$candidate_index - 1L ||
+        length(state$generation_record_keys) + state$generation_screened_out !=
+          state$candidate_index - 1L ||
         (state$phase == "selecting" &&
           state$candidate_index != length(state$population) + 1L) ||
         (state$candidate_index <= length(state$population) &&
@@ -1440,6 +1477,7 @@ gepa_checkpoint_state_validate <- function(
     metric_names = metric_names,
     validation_dataset = validation_dataset,
     discovery_dataset = discovery_dataset,
+    teleprompter = teleprompter,
     budget = budget
   )
   gepa_validate_active_evaluation(

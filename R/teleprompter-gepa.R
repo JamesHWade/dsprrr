@@ -109,6 +109,10 @@
 #' @param reflection_temperature Optional temperature for the initial rewrites
 #'   and subsequent reflection calls. The default `NULL` keeps the reflection
 #'   chat's settings. Task evaluation keeps its own settings.
+#' @param minibatch_size Optional positive integer minibatch size for discovery
+#'   failure mining and screening newly mutated/merged children before full
+#'   validation evaluation. `NULL` (the default) evaluates every candidate on
+#'   the full dataset.
 #' @param mutation_rate Probability that a child is rewritten by reflection
 #'   (default `0.1`).
 #' @param crossover_rate Probability that a child combines two parents
@@ -268,7 +272,15 @@ GEPA <- S7::new_class(
       "track_best_outputs",
       default = FALSE
     ),
-    reflection_temperature = prop_optional_temperature("reflection_temperature")
+    reflection_temperature = prop_optional_temperature(
+      "reflection_temperature"
+    ),
+    minibatch_size = prop_optional_seed(
+      default = NULL,
+      whole_number = TRUE,
+      min = 1L,
+      message = "minibatch_size must be a positive integer or NULL"
+    )
   )
 )
 
@@ -443,7 +455,17 @@ gepa_failed_examples <- function(
   failed_idx <- failed_idx[seq_len(min(length(failed_idx), 5))]
 
   lapply(failed_idx, function(i) {
-    row <- dataset[i, , drop = FALSE]
+    dataset_row_idx <- row_ids[[i]] %||% i
+    if (
+      !is.numeric(dataset_row_idx) ||
+        length(dataset_row_idx) != 1L ||
+        is.na(dataset_row_idx) ||
+        dataset_row_idx < 1L ||
+        dataset_row_idx > nrow(dataset)
+    ) {
+      dataset_row_idx <- i
+    }
+    row <- dataset[dataset_row_idx, , drop = FALSE]
     inputs <- row[input_names]
     expected <- if (!is.null(output_col) && output_col %in% names(row)) {
       row[[output_col]]
@@ -550,6 +572,10 @@ print_gepa <- function(x, ...) {
   cli::cli_text("{.field mutation_rate}: {x@mutation_rate}")
   cli::cli_text("{.field crossover_rate}: {x@crossover_rate}")
   cli::cli_text("{.field selection}: {x@selection}")
+
+  if (!is.null(x@minibatch_size)) {
+    cli::cli_text("{.field minibatch_size}: {x@minibatch_size}")
+  }
 
   if (!is.null(x@seed)) {
     cli::cli_text("{.field seed}: {x@seed}")
