@@ -1124,7 +1124,10 @@ optimizer_eval_effective_threads <- function(program, dataset, .llm, control) {
   }
   if (is_plain_predict) {
     runtime <- tryCatch(
-      ellmer_parallel_schema_runtime(program, runtime),
+      {
+        runtime <- ellmer_parallel_schema_runtime(program, runtime)
+        adapter_batch_runtime(program, runtime)
+      },
       error = function(e) NULL
     )
     if (is.null(runtime)) {
