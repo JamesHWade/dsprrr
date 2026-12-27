@@ -928,3 +928,160 @@ test_that("text-based ReAct rejects submit finalization and preserves async trac
     res$metadata$program_artifact_id
   )
 })
+
+test_that("adapter-configured batches fall back cleanly under auto and reject explicit parallel backends", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  mod <- module(
+    signature("q -> answer: string"),
+    config = list(adapter = ChatAdapter())
+  )
+  seen_chat_calls <- 0L
+  test_chat <- new_test_chat(
+    chat = function(prompt, ...) {
+      seen_chat_calls <<- seen_chat_calls + 1L
+      "[[ ## answer ## ]]\nfrom-chat-adapter\n[[ ## completed ## ]]"
+    },
+    chat_structured = function(...) {
+      stop("Native chat_structured must not bypass ChatAdapter")
+    }
+  )
+
+  # Mock normalize_concurrency_runtime to simulate a trusted parallel-capable Chat
+  testthat::local_mocked_bindings(
+    normalize_concurrency_runtime = function(
+      control,
+      .llm = NULL,
+      .chat = .llm
+    ) {
+      list(
+        requested_backend = control$backend,
+        effective_backend = if (identical(control$backend, "auto")) {
+          "ellmer"
+        } else {
+          control$backend
+        },
+        effective_workers = as.integer(control$max_active),
+        fallback_reason = NA_character_,
+        max_errors = control$max_errors,
+        task_timeout = control$task_timeout,
+        total_timeout = control$total_timeout,
+        cancel = control$cancel
+      )
+    },
+    .package = "dsprrr"
+  )
+
+  # backend = "auto" falls back to sequential and runs every row through ChatAdapter
+  auto_out <- run(
+    mod,
+    q = c("first", "second"),
+    .llm = test_chat,
+    .concurrency = concurrency_control(backend = "auto", max_active = 2L)
+  )
+  expect_identical(seen_chat_calls, 2L)
+  expect_identical(
+    auto_out,
+    list(list(answer = "from-chat-adapter"), list(answer = "from-chat-adapter"))
+  )
+
+  # Explicit parallel backend ("ellmer" or "mirai") rejects cleanly before provider work
+  expect_error(
+    run(
+      mod,
+      q = c("first", "second"),
+      .llm = test_chat,
+      .concurrency = concurrency_control(backend = "ellmer", max_active = 2L)
+    ),
+    class = "dsprrr_adapter_batch_unsupported"
+  )
+  expect_identical(seen_chat_calls, 2L)
+})
+
+test_that("async ChatAdapter fallback stores native JSONAdapter misses in cache while counting initial call", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  clear_cache()
+  on.exit(clear_cache(), add = TRUE)
+  configure_cache(enable_memory = TRUE, enable_disk = FALSE)
+
+  testthat::local_mocked_bindings(
+    ellmer_chat_cache_methods_supported = function(chat, async = FALSE) TRUE,
+    cache_request_fingerprint = function(
+      llm,
+      payload,
+      output_type,
+      rollout_id = NULL
+    ) {
+      list(payload = payload, rollout_id = rollout_id)
+    },
+    cache_turn_snapshot = function(llm) list(),
+    cache_turn_delta = function(llm, before) list(turns = list()),
+    cache_replay_turn_delta = function(llm, turn_delta) TRUE,
+    .package = "dsprrr"
+  )
+
+  sig <- signature("q -> answer: string")
+  mod <- module(sig, config = list(adapter = ChatAdapter(fallback = TRUE)))
+
+  chat_calls <- 0L
+  struct_calls <- 0L
+  make_async_fb_chat <- function() {
+    ch <- new_test_chat()
+    ch$chat_async <- function(...) {
+      chat_calls <<- chat_calls + 1L
+      promises::promise_resolve("unstructured reply without markers")
+    }
+    ch$chat_structured_async <- function(...) {
+      struct_calls <<- struct_calls + 1L
+      promises::promise_resolve(list(answer = "from-async-fallback"))
+    }
+    ch
+  }
+
+  settle <- function(p) {
+    out <- NULL
+    err <- NULL
+    promises::then(
+      p,
+      onFulfilled = function(v) {
+        out <<- v
+      },
+      onRejected = function(e) {
+        err <<- e
+      }
+    )
+    while (!later::loop_empty()) {
+      later::run_now()
+    }
+    if (!is.null(err)) {
+      stop(err)
+    }
+    out
+  }
+
+  res1 <- settle(run_async(
+    mod,
+    q = "same-async",
+    .llm = make_async_fb_chat(),
+    .cache = TRUE,
+    .return_format = "structured"
+  ))
+  res2 <- settle(run_async(
+    mod,
+    q = "same-async",
+    .llm = make_async_fb_chat(),
+    .cache = TRUE,
+    .return_format = "structured"
+  ))
+
+  expect_identical(chat_calls, 2L)
+  expect_identical(struct_calls, 1L)
+  expect_identical(res1$output, list(answer = "from-async-fallback"))
+  expect_identical(res2$output, list(answer = "from-async-fallback"))
+  expect_false(identical(res2$metadata$cache, "hit"))
+  expect_false(identical(res2$metadata$provider_calls, 0L))
+})

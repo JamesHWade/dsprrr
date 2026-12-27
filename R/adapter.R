@@ -1232,6 +1232,17 @@ adapter_call_llm_async <- function(
             use_template = use_template
           ),
           function(fb_res) {
+            if (
+              is.list(fb_res$lookup) &&
+                identical(fb_res$lookup$status, "miss") &&
+                !is.null(fb_res$lookup$key)
+            ) {
+              cache_structured_store(
+                lookup = fb_res$lookup,
+                llm = llm,
+                result = fb_res$output
+              )
+            }
             fb_res$adapter <- paste0("ChatAdapter->", fb_res$adapter)
             fb_res$fallback <- TRUE
             # Initial ChatAdapter call already hit the provider; do not report a cache hit.
