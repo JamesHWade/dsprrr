@@ -591,6 +591,7 @@ ReactModule <- R6::R6Class(
         )
       }
 
+      adapter_res <- NULL
       result <- if (!is.null(submit_completion)) {
         submit_completion$value
       } else if (!is.null(active_adapter)) {
@@ -834,7 +835,9 @@ ReactModule <- R6::R6Class(
           inputs,
           result,
           trajectory = sampled_steps,
-          system_prompt = system_prompt
+          system_prompt = system_prompt,
+          adapter_exchanges = adapter_res$exchanges,
+          react_prompt = request$payload
         )
       }
 

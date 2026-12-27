@@ -118,8 +118,10 @@ GRPO trains one policy per backend session. All mutable predictors
 must use the same model and endpoint. Pass \code{.llm} to \code{\link[=compile]{compile()}} to
 override their local Chats with one policy. Training records include
 the system prompt used for each call, including the Chat's own
-instructions and any module prefix. ReAct records also retain full tool
-observations, including text beyond the display limit.
+instructions and any module prefix. Adapter retries keep the original
+exchange and the retry together. If a native structured response has no
+recorded JSON text, GRPO serializes the returned value. ReAct records
+retain full tool observations, including text beyond the display limit.
 
 The compiled program keeps the initial fallback Chat on predictors
 without their own Chat, including frozen predictors. \code{\link[=multi_chain_comparison]{multi_chain_comparison()}}

@@ -8,8 +8,9 @@
   each score reflects the current policy. Backends that update weights in
   place can use `snapshot_chat` to preserve the winning policy for inference.
   Compiled pipelines retain the fallback Chat used by frozen predictors.
-  Training records preserve each call's system prompt and the full text
-  of ReAct tool observations. Before starting a session, GRPO checks
+  Training records preserve each call's system prompt, adapter replies
+  and retries, and the full text of ReAct tool observations.
+  Before starting a session, GRPO checks
   that mutable predictors share one model and endpoint.
   Policy updates and selected checkpoints now reach the Chats that
   multi-chain comparison and RLM use to run their predictors.

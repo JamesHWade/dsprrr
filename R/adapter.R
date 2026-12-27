@@ -1017,7 +1017,9 @@ adapter_chat_text <- function(llm, payload) {
     do.call(llm$chat, args)
   )
   if (is.character(response) && length(response) == 1L) {
-    return(response)
+    # ellmer_output carries a display class that interferes with JSON
+    # repair and cannot be serialized in training records.
+    return(as.character(response))
   }
   turn <- tryCatch(llm$last_turn(role = "assistant"), error = function(e) NULL)
   if (!is.null(turn) && inherits(turn, "S7_object")) {
@@ -1080,6 +1082,25 @@ adapter_format_module_prompt <- function(
   }
 }
 
+# A native structured call can leave the original JSON on the Chat even
+# when conversion failed. Never use a turn from an earlier request.
+adapter_native_response_text <- function(llm, turns_before) {
+  turns <- verified_chat_turn_delta(llm, turns_before)
+  if (!length(turns)) {
+    return(NULL)
+  }
+  turn <- turns[[length(turns)]]
+  if (!inherits(turn, "ellmer::AssistantTurn")) {
+    return(NULL)
+  }
+  for (part in turn@contents) {
+    if (inherits(part, "ellmer::ContentJson")) {
+      return(part@string)
+    }
+  }
+  if (nzchar(turn@text)) turn@text
+}
+
 #' Execute a module request through an active Adapter (sync)
 #' @noRd
 adapter_call_llm <- function(
@@ -1106,6 +1127,16 @@ adapter_call_llm <- function(
     use_template = use_template
   )
 
+  # Only GRPO needs the sampled exchanges. Capture text before parsing or
+  # repair, and keep retries in order on the same predictor invocation.
+  collector <- dsprrr_context_get("bootstrap_trace_collector")
+  capture <- isTRUE(collector$full_trajectory)
+  exchange <- function(payload, text) {
+    if (capture) {
+      list(list(payload = payload, text = text))
+    }
+  }
+
   if (S7::S7_inherits(adapter, ChatAdapter)) {
     formatted <- adapter_format_module_prompt(
       adapter,
@@ -1125,6 +1156,7 @@ adapter_call_llm <- function(
         output = parsed,
         adapter = "ChatAdapter",
         fallback = FALSE,
+        exchanges = exchange(payload, text_response),
         prompt = formatted
       ))
     }
@@ -1160,11 +1192,16 @@ adapter_call_llm <- function(
     }
     fb_res$adapter <- paste0("ChatAdapter->", fb_res$adapter)
     fb_res$fallback <- TRUE
+    fb_res$exchanges <- c(exchange(payload, text_response), fb_res$exchanges)
     return(fb_res)
   }
 
   if (S7::S7_inherits(adapter, JSONAdapter)) {
+    attempts <- NULL
     if (isTRUE(adapter@use_native_structured_output)) {
+      if (capture) {
+        before <- batch_chat_turns(llm)
+      }
       native_res <- tryCatch(
         call_llm_request(
           llm = llm,
@@ -1176,11 +1213,18 @@ adapter_call_llm <- function(
         ),
         error = function(e) e
       )
+      if (capture) {
+        text <- adapter_native_response_text(llm, before)
+        if (!is.null(text) || !inherits(native_res, "error")) {
+          attempts <- exchange(request$payload, text)
+        }
+      }
       if (!inherits(native_res, "error")) {
         return(list(
           output = native_res,
           adapter = "JSONAdapter",
           fallback = FALSE,
+          exchanges = attempts,
           prompt = request$full_prompt
         ))
       }
@@ -1203,6 +1247,7 @@ adapter_call_llm <- function(
       output = parsed,
       adapter = "JSONAdapter",
       fallback = isTRUE(adapter@use_native_structured_output),
+      exchanges = c(attempts, exchange(payload, text_response)),
       prompt = formatted
     ))
   }
@@ -1222,6 +1267,7 @@ adapter_call_llm <- function(
     output = parsed,
     adapter = class(adapter)[1L],
     fallback = FALSE,
+    exchanges = exchange(payload, text_response),
     prompt = formatted
   )
 }
@@ -1670,7 +1716,8 @@ react_forward_text_tools <- function(
   )
 
   trajectory <- list()
-  current_prompt <- adapter_build_payload(tool_instructions, inputs)
+  initial_prompt <- adapter_build_payload(tool_instructions, inputs)
+  current_prompt <- initial_prompt
   iterations <- 0L
 
   for (step in seq_len(module$max_iterations + 1L)) {
@@ -1804,6 +1851,8 @@ react_forward_text_tools <- function(
       inputs,
       final_res$output,
       system_prompt = system_prompt,
+      adapter_exchanges = final_res$exchanges,
+      react_prompt = initial_prompt,
       trajectory = if (isTRUE(collector$full_trajectory)) {
         trajectory
       } else {

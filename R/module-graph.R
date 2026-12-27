@@ -1931,7 +1931,9 @@ graph_record_predictor_trace <- function(
   output,
   trajectory = NULL,
   raw_output = NULL,
-  system_prompt = NULL
+  system_prompt = NULL,
+  adapter_exchanges = NULL,
+  react_prompt = NULL
 ) {
   addr <- rlang::obj_address(module)
   path <- if (exists(addr, envir = collector$targets, inherits = FALSE)) {
@@ -1956,6 +1958,10 @@ graph_record_predictor_trace <- function(
   entry <- list(inputs = inputs, output = output)
   if (!is.null(system_prompt)) {
     entry$system_prompt <- system_prompt
+  }
+  if (length(adapter_exchanges)) {
+    entry$adapter_exchanges <- adapter_exchanges
+    entry$react_prompt <- react_prompt
   }
   if (is.list(trajectory) && length(trajectory) > 0L) {
     entry$trajectory <- trajectory

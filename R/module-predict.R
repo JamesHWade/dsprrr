@@ -92,6 +92,7 @@ PredictModule <- R6::R6Class(
       decisions <- module_decisions(self)
       active_adapter <- resolve_module_adapter(self)
       adapter_meta <- NULL
+      adapter_res <- NULL
       result <- tryCatch(
         {
           req_output_type <- decision_request_type(
@@ -244,7 +245,8 @@ PredictModule <- R6::R6Class(
           inputs,
           result,
           raw_output = if (length(decisions) > 0L) raw_result else NULL,
-          system_prompt = system_prompt
+          system_prompt = system_prompt,
+          adapter_exchanges = adapter_res$exchanges
         )
       }
 

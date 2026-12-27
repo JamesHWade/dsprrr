@@ -205,6 +205,80 @@ test_that("GRPO records the prepared system prompt of each predictor call", {
   ))
 })
 
+test_that("GRPO credits the sampled adapter exchanges, including JSON retries", {
+  out_dir <- withr::local_tempdir()
+  prompts <- character()
+  bad <- "No markers here."
+  native <- '{ "answer" : "yes" }'
+  repaired <- 'Here is the answer: {"answer": "no"}'
+  direct <- "[[ ## answer ## ]]\nyes"
+  replies <- c(bad, bad, repaired, direct)
+  text_calls <- 0L
+  make_chat <- function() {
+    chat <- new_test_chat(
+      system_prompt = "Be brief.",
+      chat = function(prompt, ...) {
+        prompts <<- c(prompts, prompt)
+        text_calls <<- text_calls + 1L
+        structure(replies[[text_calls]], class = "ellmer_output")
+      },
+      chat_structured = function(prompt, ...) {
+        prompts <<- c(prompts, prompt)
+        if (text_calls == 2L) {
+          stop("Native output unavailable")
+        }
+        chat$set_turns(list(
+          ellmer::UserTurn(list(ellmer::ContentText(prompt))),
+          ellmer::AssistantTurn(list(dsprrr:::ellmer_content_json(
+            string = native
+          )))
+        ))
+        list(answer = "yes")
+      },
+      clone = function(deep = TRUE) make_chat()
+    )
+    chat
+  }
+  compile(
+    module(
+      signature("question -> answer"),
+      chat = make_chat(),
+      config = list(adapter = ChatAdapter())
+    ),
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = rl_jsonl_backend(dir = out_dir),
+      num_train_steps = 1L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 3L
+    ),
+    trainset = data.frame(question = "q", answer = "yes")
+  )
+
+  lines <- readLines(file.path(out_dir, "grpo_step_0001.jsonl"))
+  records <- lapply(lines, jsonlite::fromJSON, simplifyVector = FALSE)
+  expect_length(prompts, 6L)
+  expect_length(records, 3L)
+  contents <- function(i) {
+    vapply(records[[i]]$messages, `[[`, character(1), "content")
+  }
+  expect_identical(
+    vapply(records[[1L]]$messages, `[[`, character(1), "role"),
+    c("system", "user", "assistant", "user", "assistant")
+  )
+  expect_identical(
+    contents(1L),
+    c("Be brief.", prompts[1], bad, prompts[2], native)
+  )
+  expect_identical(
+    contents(2L),
+    c("Be brief.", prompts[3], bad, prompts[5], repaired)
+  )
+  expect_identical(contents(3L), c("Be brief.", prompts[6], direct))
+  expect_gt(records[[1L]]$advantage, 0)
+  expect_lt(records[[2L]]$advantage, 0)
+})
+
 test_that("GRPO respects OptimizerBudget caps and tears down backend on budget stop", {
   local_reset_cache()
   configure_cache(enable = FALSE)
@@ -812,7 +886,10 @@ test_that("GRPO preserves sampled ReAct trajectories, resolves default Chat temp
   rollout_num <- 0L
   make_react_chat <- function() {
     turn_i <- 0L
-    ch <- new_test_chat(system_prompt = "Use text tools.")
+    ch <- new_test_chat(
+      system_prompt = "Use text tools.",
+      chat_structured = function(...) list(answer = "6")
+    )
     override_test_chat_method(ch, "chat", function(prompt, ...) {
       turn_i <<- turn_i + 1L
       if (turn_i == 1L) {
@@ -824,9 +901,10 @@ test_that("GRPO preserves sampled ReAct trajectories, resolves default Chat temp
         }
       } else if (turn_i == 2L) {
         "Thought: Ready\nAction: finish\nAction Input: {}"
+      } else if (rollout_num == 1L) {
+        "[[ ## answer ## ]]\n5\n[[ ## completed ## ]]"
       } else {
-        ans <- if (rollout_num == 1L) "5" else "6"
-        paste0("[[ ## answer ## ]]\n", ans, "\n[[ ## completed ## ]]")
+        "Six, without markers"
       }
     })
     override_test_chat_method(ch, "clone", function(deep = TRUE) {
@@ -874,6 +952,17 @@ test_that("GRPO preserves sampled ReAct trajectories, resolves default Chat temp
   expect_identical(tool_msg$content, paste0("5", suffix))
   expect_identical(rec1$trajectory[[1L]]$tool_name, "add")
   expect_identical(rec1$trajectory[[1L]]$observation, paste0("5", suffix))
+  retried <- seen_batches[[1L]][[2L]]$messages
+  expect_match(retried[[2L]]$content, "Available tools:", fixed = TRUE)
+  expect_identical(
+    tail(vapply(retried, `[[`, character(1), "role"), 6L),
+    c("tool", "assistant", "user", "assistant", "user", "assistant")
+  )
+  expect_identical(
+    retried[[length(retried) - 2L]]$content,
+    "Six, without markers"
+  )
+  expect_identical(retried[[length(retried)]]$content, '{"answer":"6"}')
 
   # 2. Default Chat set via with_lm() receives rollout_temperature before rollouts run
   seen_temps <- numeric()

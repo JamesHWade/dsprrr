@@ -45,8 +45,10 @@
 #' must use the same model and endpoint. Pass `.llm` to [compile()] to
 #' override their local Chats with one policy. Training records include
 #' the system prompt used for each call, including the Chat's own
-#' instructions and any module prefix. ReAct records also retain full tool
-#' observations, including text beyond the display limit.
+#' instructions and any module prefix. Adapter retries keep the original
+#' exchange and the retry together. If a native structured response has no
+#' recorded JSON text, GRPO serializes the returned value. ReAct records
+#' retain full tool observations, including text beyond the display limit.
 #'
 #' The compiled program keeps the initial fallback Chat on predictors
 #' without their own Chat, including frozen predictors. [multi_chain_comparison()]
@@ -244,6 +246,46 @@ grpo_compute_group_advantages <- function(rewards, eps = 1e-8) {
   )
 }
 
+grpo_user_message <- function(payload) {
+  content <- if (is.character(payload)) {
+    payload
+  } else {
+    I(lapply(payload, finetune_serialize_content_part))
+  }
+  list(role = "user", content = content)
+}
+
+grpo_adapter_messages <- function(trace, predictor) {
+  messages <- list()
+  for (exchange in trace$adapter_exchanges) {
+    text <- exchange$text
+    if (is.null(text)) {
+      # Some native providers expose only the structured result. Use the
+      # requested schema and the value before any decision decoding.
+      type <- decision_request_type(
+        predictor$signature@output_type,
+        module_decisions(predictor)
+      )
+      value <- finetune_prepare_json_value(
+        trace$raw_output %||% trace$output,
+        type
+      )
+      text <- as.character(jsonlite::toJSON(
+        value,
+        auto_unbox = TRUE,
+        digits = NA,
+        null = "null"
+      ))
+    }
+    messages[[length(messages) + 1L]] <- grpo_user_message(exchange$payload)
+    messages[[length(messages) + 1L]] <- list(
+      role = "assistant",
+      content = text
+    )
+  }
+  messages
+}
+
 #' Format one captured rollout predictor trace into a GRPO record
 #'
 #' Preserves sampled multi-step tool trajectories (thoughts, tool calls,
@@ -256,28 +298,33 @@ grpo_format_rollout_record <- function(
   strip_demos = TRUE,
   path = "$"
 ) {
-  base_rec <- finetune_format_chat_record(
-    predictor = predictor,
-    inputs = trace$inputs,
-    output = trace$output,
-    strip_demos = strip_demos,
-    path = path,
-    raw_output = trace$raw_output %||% NULL,
-    system_prompt = trace$system_prompt
-  )
-  traj <- react_normalize_trajectory(trace$trajectory, truncate = FALSE)
-  if (length(traj) == 0L) {
-    return(base_rec)
-  }
-
-  n_base <- length(base_rec$messages)
-  prefix_msgs <- if (n_base > 1L) {
-    base_rec$messages[seq_len(n_base - 1L)]
+  if (length(trace$adapter_exchanges)) {
+    prefix_msgs <- list()
+    if (nzchar(trimws(trace$system_prompt %||% ""))) {
+      prefix_msgs[[1L]] <- list(role = "system", content = trace$system_prompt)
+    }
+    if (!is.null(trace$react_prompt)) {
+      prefix_msgs[[length(prefix_msgs) + 1L]] <- grpo_user_message(
+        trace$react_prompt
+      )
+    }
+    final_msgs <- grpo_adapter_messages(trace, predictor)
   } else {
-    list()
+    base_rec <- finetune_format_chat_record(
+      predictor = predictor,
+      inputs = trace$inputs,
+      output = trace$output,
+      strip_demos = strip_demos,
+      path = path,
+      raw_output = trace$raw_output,
+      system_prompt = trace$system_prompt
+    )
+    n_base <- length(base_rec$messages)
+    prefix_msgs <- base_rec$messages[-n_base]
+    final_msgs <- base_rec$messages[n_base]
   }
-  final_assistant <- base_rec$messages[[n_base]]
 
+  traj <- react_normalize_trajectory(trace$trajectory, truncate = FALSE)
   traj_msgs <- list()
   for (st in traj) {
     tool_name <- st$tool_name %||% ""
@@ -309,11 +356,14 @@ grpo_format_rollout_record <- function(
     }
   }
 
-  list(
+  record <- list(
     predictor_path = path,
-    messages = c(prefix_msgs, traj_msgs, list(final_assistant)),
-    trajectory = traj
+    messages = c(prefix_msgs, traj_msgs, final_msgs)
   )
+  if (length(traj)) {
+    record$trajectory <- traj
+  }
+  record
 }
 
 # Backend identifiers and serving names may differ. Only a usable Chat
