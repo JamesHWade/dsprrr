@@ -381,6 +381,9 @@ chat_adapter_format_value <- function(value) {
 #' @noRd
 chat_adapter_parse_field <- function(raw_text, type_spec, field_name) {
   trimmed <- trimws(raw_text)
+  if (identical(trimmed, "null") && isFALSE(type_spec@required)) {
+    return(NULL)
+  }
   if (inherits(type_spec, "ellmer::TypeBasic")) {
     if (identical(type_spec@type, "string")) {
       return(trimmed)
@@ -1474,7 +1477,9 @@ adapter_parse_react_action <- function(text) {
 adapter_execute_react_text_tool <- function(
   tool_map,
   action_name,
-  action_input
+  action_input,
+  iteration,
+  request_index
 ) {
   tool <- tool_map[[action_name]]
   if (is.null(tool)) {
@@ -1508,7 +1513,18 @@ adapter_execute_react_text_tool <- function(
 
   tryCatch(
     {
-      res <- do.call(tool, args)
+      res <- lifecycle_with_span(
+        component_kind = "tool",
+        component_name = action_name,
+        expr = do.call(tool, args),
+        attributes = list(
+          tool_name = action_name,
+          iteration = iteration,
+          request_index = request_index
+        ),
+        payload = list(arguments = args),
+        on_end = function(value) list(payload = list(result = value))
+      )
       if (is.character(res) && length(res) == 1L) {
         res
       } else {
@@ -1634,7 +1650,9 @@ react_forward_text_tools <- function(
     observation <- adapter_execute_react_text_tool(
       tool_map,
       action_name,
-      parsed$action_input
+      parsed$action_input,
+      iteration = iterations,
+      request_index = step
     )
 
     trajectory <- append(
@@ -1825,15 +1843,26 @@ react_run_async_text_tools <- function(
   state$phase <- "provider"
   trace_recorded <- new.env(parent = emptyenv())
   trace_recorded$done <- FALSE
-  invocation_context <- capture_async_execution_context(
-    trace_fields,
-    module = module
+  lifecycle <- react_async_start_lifecycle(
+    module,
+    inputs,
+    return_format,
+    trace_fields
   )
+  invocation_context <- lifecycle$context
+  module_span <- lifecycle$span
   with_context <- function(code) {
     with_dsprrr_context_sync(invocation_context, code())
   }
 
   record_failure <- function(error, stage) {
+    with_context(function() {
+      lifecycle_error_span(
+        module_span,
+        error = error,
+        attributes = list(error_stage = stage)
+      )
+    })
     if (isTRUE(trace_recorded$done)) {
       return(invisible(NULL))
     }
@@ -1935,8 +1964,12 @@ react_run_async_text_tools <- function(
         class = "dsprrr_async_chat_method_unsupported"
       )
     }
-    res <- do.call(fn, prompt_parts(payload))
-    if (inherits(res, "promise")) res else promises::promise_resolve(res)
+    with_async_provider_span(
+      llm,
+      "chat_async",
+      payload,
+      do.call(fn, prompt_parts(payload))
+    )
   }
 
   finalize_async <- function() {
@@ -2043,11 +2076,16 @@ react_run_async_text_tools <- function(
             ),
             fields = trace_fields
           )
+          emit("complete", list(termination_reason = "adapter"), "completion")
           trace_recorded$done <- TRUE
           module$state$traces <- append(module$state$traces, list(trace_entry))
           add_to_global_history(trace_entry, source = "ReactModule")
-
-          emit("complete", list(termination_reason = "adapter"), "completion")
+          lifecycle_end_span(
+            module_span,
+            usage = lifecycle_build_usage(metadata = usage, chat = llm),
+            attributes = list(termination_reason = "adapter"),
+            payload = list(output = final_res$output)
+          )
 
           if (identical(return_format, "structured")) {
             structure(
@@ -2127,7 +2165,9 @@ react_run_async_text_tools <- function(
           observation <- adapter_execute_react_text_tool(
             tool_map,
             action_name,
-            parsed$action_input
+            parsed$action_input,
+            iteration = state$iterations,
+            request_index = req_idx
           )
 
           state$trajectory <- append(
@@ -2162,9 +2202,9 @@ react_run_async_text_tools <- function(
     )
   }
 
-  initial_payload <- adapter_build_payload(tool_instructions, inputs)
   flow <- tryCatch(
     with_dsprrr_context(invocation_context, {
+      initial_payload <- adapter_build_payload(tool_instructions, inputs)
       if (!is.null(control)) {
         react_async_check_cancelled(control, "provider request", trace_fields)
       }

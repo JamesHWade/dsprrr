@@ -239,6 +239,52 @@ test_that("adapter coercion distinguishes optional nulls from omitted fields", {
   }
 })
 
+test_that("ChatAdapter preserves bare nulls only for optional scalar fields", {
+  schema <- ellmer::type_object(
+    answer = ellmer::type_string(),
+    note = ellmer::type_string(required = FALSE),
+    count = ellmer::type_integer(required = FALSE),
+    score = ellmer::type_number(required = FALSE),
+    flag = ellmer::type_boolean(required = FALSE),
+    label = ellmer::type_enum(c("a", "b"), required = FALSE)
+  )
+  expected <- list(
+    answer = "null",
+    note = NULL,
+    count = NULL,
+    score = NULL,
+    flag = NULL,
+    label = NULL
+  )
+  adapter <- ChatAdapter()
+  reply <- paste(
+    paste0("[[ ## ", names(expected), " ## ]]\n  null  "),
+    collapse = "\n"
+  )
+  expect_identical(adapter_parse(adapter, reply, schema), expected)
+  expect_null(adapter_parse(
+    adapter,
+    "[[ ## output ## ]]\nnull",
+    schema@properties$note
+  ))
+  expect_error(
+    adapter_parse(adapter, "[[ ## output ## ]]\nnull", ellmer::type_integer()),
+    class = "dsprrr_adapter_parse_error"
+  )
+  sig <- Signature(inputs = list(input("q")), output_type = schema)
+  mod <- module(sig, config = list(adapter = adapter))
+  calls <- 0L
+  chat <- new_test_chat(
+    chat = function(...) {
+      calls <<- calls + 1L
+      reply
+    },
+    chat_structured = function(...) stop("unexpected fallback")
+  )
+  expect_identical(run(mod, q = "test", .llm = chat, .cache = FALSE), expected)
+  expect_identical(calls, 1L)
+})
+
 test_that("JSONAdapter keeps output instructions in text and fallback prompts", {
   sig <- Signature(
     inputs = list(input(name = "q", type = "string")),

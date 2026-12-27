@@ -92,6 +92,37 @@ react_async_control <- function(on_progress = NULL) {
   control
 }
 
+# Native and text tool loops share the same module parent across callbacks.
+react_async_start_lifecycle <- function(
+  module,
+  inputs,
+  return_format,
+  trace_fields
+) {
+  context <- capture_async_execution_context(trace_fields, module = module)
+  span <- with_dsprrr_context_sync(
+    context,
+    lifecycle_start_span(
+      component_kind = "module",
+      component_name = class(module)[1L],
+      attributes = list(
+        module_class = class(module)[1L],
+        return_format = return_format,
+        backend = "async"
+      ),
+      payload = list(inputs = inputs),
+      module = module,
+      parent_id = context$lifecycle_call_id %||% NA_character_,
+      listeners = context$lifecycle_listeners %||% list()
+    )
+  )
+  context$lifecycle_call_id <- span$call_id
+  if (length(span$listeners) > 0L) {
+    context$lifecycle_listeners <- span$listeners
+  }
+  list(context = context, span = span)
+}
+
 #' Run a ReAct module through ellmer's asynchronous tool loop
 #' @noRd
 react_run_async <- function(
@@ -251,30 +282,14 @@ react_run_async <- function(
     }
     invisible(NULL)
   }
-  invocation_context <- capture_async_execution_context(
-    trace_fields,
-    module = module
+  lifecycle <- react_async_start_lifecycle(
+    module,
+    inputs,
+    return_format,
+    trace_fields
   )
-  module_span <- with_dsprrr_context_sync(
-    invocation_context,
-    lifecycle_start_span(
-      component_kind = "module",
-      component_name = class(module)[1L],
-      attributes = list(
-        module_class = class(module)[1L],
-        return_format = return_format,
-        backend = "async"
-      ),
-      payload = list(inputs = inputs),
-      module = module,
-      parent_id = invocation_context$lifecycle_call_id %||% NA_character_,
-      listeners = invocation_context$lifecycle_listeners %||% list()
-    )
-  )
-  invocation_context$lifecycle_call_id <- module_span$call_id
-  if (length(module_span$listeners) > 0L) {
-    invocation_context$lifecycle_listeners <- module_span$listeners
-  }
+  invocation_context <- lifecycle$context
+  module_span <- lifecycle$span
   active_tool_spans <- new.env(parent = emptyenv())
   with_context <- function(code) {
     with_dsprrr_context_sync(invocation_context, code())
