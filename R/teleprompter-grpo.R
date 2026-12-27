@@ -305,6 +305,19 @@ grpo_format_rollout_record <- function(
   )
 }
 
+# Backend identifiers and serving names may differ. Only a usable Chat
+# identifies the policy that subsequent rollouts will actually call.
+grpo_backend_chat_model <- function(chat, source) {
+  model <- if (is_ellmer_chat(chat)) ellmer_chat_model_name(chat)
+  if (!rlang::is_string(model) || !nzchar(trimws(model))) {
+    cli::cli_abort(
+      "{source} must supply an ellmer Chat with a model name",
+      class = "dsprrr_rl_backend_error"
+    )
+  }
+  model
+}
+
 # A Chat clone still reads the same remote weights. Compare the actual
 # destinations, since a backend's step labels need not be serving model IDs.
 grpo_same_policy_endpoint <- function(selected, current) {
@@ -790,13 +803,29 @@ compile_grpo <- function(
       }
       policy_updated <- !isFALSE(step_out$policy_updated)
       if (policy_updated) {
+        previous_model <- backend_model
         if (!is.null(step_out$model)) {
           backend_model <- as.character(step_out$model)[[1L]]
         }
         updated_chat <- step_out$chat %||%
           backend$as_chat(session, backend_model, template_chat = template_chat)
-        current_model <- ellmer_chat_model_name(updated_chat) %||% backend_model
+        if (
+          is.null(updated_chat) && !identical(backend_model, previous_model)
+        ) {
+          cli::cli_abort(
+            c(
+              "The GRPO backend changed models without providing a Chat at step {step}",
+              "i" = "Return the updated Chat from {.fn step} or {.fn as_chat}.",
+              "i" = "For export-only steps, return {.code policy_updated = FALSE}."
+            ),
+            class = "dsprrr_rl_backend_error"
+          )
+        }
         if (!is.null(updated_chat)) {
+          current_model <- grpo_backend_chat_model(
+            updated_chat,
+            "step() or as_chat()"
+          )
           for (path in target_paths) {
             target_mod <- graph_target_module(working_program, path)
             target_mod$chat <- updated_chat
@@ -840,17 +869,7 @@ compile_grpo <- function(
       best_program <- copy_module(working_program)
       if (!is.na(val_score) && !is.null(backend$snapshot_chat)) {
         snapshot <- backend$snapshot_chat(session, backend_model, step)
-        trial_model <- ellmer_chat_model_name(snapshot)
-        if (
-          !is_ellmer_chat(snapshot) ||
-            !rlang::is_string(trial_model) ||
-            !nzchar(trimws(trial_model))
-        ) {
-          cli::cli_abort(
-            "{.arg snapshot_chat} must return an ellmer Chat with a model name",
-            class = "dsprrr_rl_backend_error"
-          )
-        }
+        trial_model <- grpo_backend_chat_model(snapshot, "snapshot_chat()")
         for (path in target_paths) {
           target_mod <- graph_target_module(best_program, path)
           target_mod$chat <- clone_ellmer_chat(

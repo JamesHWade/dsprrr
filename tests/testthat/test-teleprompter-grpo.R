@@ -141,7 +141,7 @@ test_that("GRPO respects OptimizerBudget caps and tears down backend on budget s
     name = "budget-test",
     start = function(model, config) list(model = model),
     step = function(session, batch_records, step_index) {
-      list(session = session, model = paste0("m-", step_index))
+      list(session = session, model = session$model)
     },
     stop = function(session, reason) {
       stopped_reasons <<- c(stopped_reasons, reason)
@@ -174,6 +174,73 @@ test_that("GRPO respects OptimizerBudget caps and tears down backend on budget s
   expect_identical(res$budget$metric_calls, 3L)
   expect_identical(res$budget$stop_reason$code, "max_metric_calls")
   expect_identical(stopped_reasons, "budget_stopped")
+})
+
+test_that("GRPO stops before validating or sampling with an unavailable policy", {
+  calls <- 0L
+  stopped <- NULL
+  base <- new_test_chat(
+    model = "original",
+    chat_structured = function(...) {
+      calls <<- calls + 1L
+      list(answer = "original")
+    }
+  )
+  data <- data.frame(question = "q", answer = "original")
+  train <- function(
+    model_id = "new",
+    as_chat = NULL,
+    chat = NULL,
+    eval_every = 1L
+  ) {
+    backend <- rl_training_backend(
+      name = "model_change",
+      start = function(model, config) list(),
+      step = function(session, batch_records, step_index) {
+        list(session = list(step = step_index), model = model_id, chat = chat)
+      },
+      as_chat = as_chat,
+      stop = function(session, reason) {
+        stopped <<- list(step = session$step, reason = reason)
+      }
+    )
+    compile(
+      module(signature("question -> answer")),
+      GRPO(
+        metric = metric_exact_match(field = "answer"),
+        backend = backend,
+        target_model = "training-id",
+        num_train_steps = 2L,
+        num_dspy_examples_per_grpo_step = 1L,
+        num_rollouts_per_input = 2L,
+        skip_zero_variance = FALSE,
+        eval_every = eval_every
+      ),
+      trainset = data,
+      valset = data,
+      .llm = base
+    )
+  }
+
+  expect_error(train(), "as_chat", class = "dsprrr_rl_backend_error")
+  expect_identical(calls, 2L)
+  expect_identical(stopped, list(step = 1L, reason = "error"))
+  expect_error(train(eval_every = NULL), class = "dsprrr_rl_backend_error")
+  expect_error(
+    train(as_chat = function(...) list()),
+    class = "dsprrr_rl_backend_error"
+  )
+  expect_error(train(chat = "new"), class = "dsprrr_rl_backend_error")
+
+  # An in-place update can retain a Chat whose serving name differs from
+  # the backend's training identifier.
+  in_place <- train(model_id = "training-id")
+  expect_identical(in_place$chat$get_model(), "original")
+  expect_identical(
+    optimization_result(in_place)$trials$model,
+    rep("original", 2L)
+  )
+  expect_identical(stopped, list(step = 2L, reason = "completed"))
 })
 
 test_that("GRPO validates live weights and returns the winning checkpoint", {
@@ -637,7 +704,7 @@ test_that("GRPO preserves sampled ReAct trajectories, resolves default Chat temp
     start = function(model, config) list(model = model),
     step = function(session, batch_records, step_index) {
       seen_batches[[length(seen_batches) + 1L]] <<- batch_records
-      list(model = paste0("m-step-", step_index))
+      list(policy_updated = FALSE)
     },
     stop = function(session, reason) invisible(NULL)
   )
@@ -1283,6 +1350,9 @@ test_that("GRPO honors explicit .llm over target-local Chats and populates canon
     step = function(session, batch_records, step_index) {
       no_val_steps <<- no_val_steps + 1L
       list(model = paste0("rl-cap-", step_index))
+    },
+    as_chat = function(session, model, template_chat) {
+      new_test_chat(model = model)
     }
   )
   capped_no_val <- compile(
@@ -1307,6 +1377,7 @@ test_that("GRPO honors explicit .llm over target-local Chats and populates canon
   )
   cap_res <- optimization_result(capped_no_val)
   expect_identical(no_val_steps, 1L)
+  expect_identical(capped_no_val$chat$get_model(), "rl-cap-1")
   expect_identical(nrow(cap_res$trials), 1L)
   expect_identical(cap_res$budget$trials, 1L)
   expect_identical(cap_res$status, "partial")

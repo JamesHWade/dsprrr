@@ -27,7 +27,10 @@ session and returns a session handle (list or environment).}
 consumes one step's rollout records (each containing \code{group_id},
 \code{predictor_path}, \code{messages}, \code{reward}, \code{advantage}, \code{group_mean_reward},
 \code{group_sd_reward}) and returns a list with optional fields \code{session},
-\code{model}, \code{chat}, and \code{metrics}. For an export-only step that leaves
+\code{model}, \code{chat}, and \code{metrics}. If the model identifier changes, supply
+an ellmer Chat serving that policy through \code{chat} or \code{as_chat}. Otherwise
+GRPO stops before validation or the next rollout. Updates in place can
+reuse the existing Chat. For an export-only step that leaves
 the policy unchanged, return \code{policy_updated = FALSE}. GRPO retains the
 updated session but ignores \code{model} and \code{chat} and skips \code{as_chat}.}
 
@@ -39,8 +42,9 @@ completion, budget stop, cancellation, or error to tear down backend
 resources.}
 
 \item{as_chat}{Optional function \verb{function(session, model, template_chat)}
-returning an ellmer \code{Chat} pointing at the updated policy \code{model}, or
-\code{NULL}.}
+returning an ellmer \code{Chat} pointing at the updated policy \code{model}.
+Return \code{NULL} only if the existing Chat still serves that policy and
+the model identifier is unchanged.}
 
 \item{snapshot_chat}{Optional function \verb{function(session, model, step_index)}
 that pins the current weights and returns an ellmer Chat for that

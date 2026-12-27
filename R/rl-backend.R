@@ -26,7 +26,10 @@
 #'   consumes one step's rollout records (each containing `group_id`,
 #'   `predictor_path`, `messages`, `reward`, `advantage`, `group_mean_reward`,
 #'   `group_sd_reward`) and returns a list with optional fields `session`,
-#'   `model`, `chat`, and `metrics`. For an export-only step that leaves
+#'   `model`, `chat`, and `metrics`. If the model identifier changes, supply
+#'   an ellmer Chat serving that policy through `chat` or `as_chat`. Otherwise
+#'   GRPO stops before validation or the next rollout. Updates in place can
+#'   reuse the existing Chat. For an export-only step that leaves
 #'   the policy unchanged, return `policy_updated = FALSE`. GRPO retains the
 #'   updated session but ignores `model` and `chat` and skips `as_chat`.
 #' @param checkpoint Optional function `function(session, path)` to save a
@@ -35,8 +38,9 @@
 #'   completion, budget stop, cancellation, or error to tear down backend
 #'   resources.
 #' @param as_chat Optional function `function(session, model, template_chat)`
-#'   returning an ellmer `Chat` pointing at the updated policy `model`, or
-#'   `NULL`.
+#'   returning an ellmer `Chat` pointing at the updated policy `model`.
+#'   Return `NULL` only if the existing Chat still serves that policy and
+#'   the model identifier is unchanged.
 #' @param snapshot_chat Optional function `function(session, model, step_index)`
 #'   that pins the current weights and returns an ellmer Chat for that
 #'   checkpoint. GRPO calls it when a validation score wins or ties. The
