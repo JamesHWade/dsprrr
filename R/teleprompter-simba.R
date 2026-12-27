@@ -1451,7 +1451,12 @@ compile_simba_checkpointed <- function(
     )
     state$baseline$score <- baseline_eval@mean_score
     state$baseline$complete <- baseline_complete
-    if (baseline_complete || !optimizer_budget_stopped(budget)) {
+    if (
+      baseline_complete ||
+        !optimizer_budget_stopped(budget) ||
+        length(state$baseline$partial_rows) > 0L ||
+        !is.na(baseline_eval@mean_score)
+    ) {
       state$best_score <- baseline_eval@mean_score
       state$best_complete <- baseline_complete
       state$trial_records <- list(list(
@@ -1463,11 +1468,11 @@ compile_simba_checkpointed <- function(
         rule = NA_character_,
         demos_added = 0L
       ))
-      state$phase <- "search"
-      save_checkpoint()
-    } else {
-      save_checkpoint()
     }
+    if (baseline_complete || !optimizer_budget_stopped(budget)) {
+      state$phase <- "search"
+    }
+    save_checkpoint()
   }
 
   # Phase 2: Step loop
