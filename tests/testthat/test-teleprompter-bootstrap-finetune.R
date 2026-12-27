@@ -1457,3 +1457,25 @@ test_that("colliding training labels preserve each completed export", {
   expect_identical(list.files(dir, all.files = TRUE), before)
   expect_match(readLines(a$dataset_path), "alpha")
 })
+
+test_that("training exports recheck the destination after obtaining its lock", {
+  dir <- withr::local_tempdir()
+  dest <- file.path(dir, "train.jsonl")
+  # Let a second writer finish just before this writer acquires the lock.
+  # Override dir.create only on this copy of the publisher.
+  publish <- publish_training_jsonl
+  environment(publish) <- rlang::env(
+    environment(publish),
+    dir.create = function(path, ...) {
+      if (identical(path, paste0(dest, ".lock"))) {
+        publish_training_jsonl('{"job":1}', dest)
+      }
+      base::dir.create(path, ...)
+    }
+  )
+
+  other <- publish('{"job":2}', dest)
+  expect_identical(readLines(dest), '{"job":1}')
+  expect_identical(readLines(other), '{"job":2}')
+  expect_setequal(list.files(dir), basename(c(dest, other)))
+})

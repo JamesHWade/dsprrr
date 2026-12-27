@@ -176,8 +176,16 @@ publish_training_jsonl <- function(lines, path) {
   directory <- dirname(path)
   stem <- tools::file_path_sans_ext(basename(path))
   reserve <- function(candidate) {
-    !file.exists(candidate) &&
-      dir.create(paste0(candidate, ".lock"), showWarnings = FALSE)
+    lock <- paste0(candidate, ".lock")
+    if (!dir.create(lock, showWarnings = FALSE)) {
+      return(FALSE)
+    }
+    # A previous writer may have published just before we acquired the lock.
+    if (file.exists(candidate)) {
+      unlink(lock, recursive = TRUE)
+      return(FALSE)
+    }
+    TRUE
   }
   if (!reserve(path)) {
     path <- tempfile(paste0(stem, "-"), tmpdir = directory, fileext = ".jsonl")
