@@ -266,7 +266,7 @@ grpo_adapter_messages <- function(trace, predictor) {
         predictor$signature@output_type,
         module_decisions(predictor)
       )
-      value <- finetune_prepare_json_value(
+      value <- adapter_json_value(
         trace$raw_output %||% trace$output,
         type
       )

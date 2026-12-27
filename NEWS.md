@@ -1,5 +1,9 @@
 # dsprrr (development version)
 
+* `ChatAdapter()` and `JSONAdapter()` preserve arrays in demonstrations and
+  training examples. Nested errors name the offending field (#323, #330).
+* `module_fn()` now checks required fields inside returned objects and
+  arrays without coercing their values (#330).
 * Predict renders templates once and records the prompts and request counts
   for adapter attempts, including retries and cache replays (#314, #315).
 * Predict modules validate custom adapters and their fallbacks before

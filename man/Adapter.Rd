@@ -22,6 +22,9 @@ Adapters decouple a \code{\link[=signature]{signature()}} and \code{\link[=modul
 rendered for a language model and how responses are parsed back into typed R
 values (analogous to DSPy's \code{Adapter} layer).
 
+Adapter demonstrations show the input and final answer. Intermediate
+tool trajectories are included only by the native prompt formatter.
+
 Custom subclasses of Adapter must implement both \code{\link[=adapter_format]{adapter_format()}} and
 \code{\link[=adapter_parse]{adapter_parse()}}. Formatting returns one prompt string and accepts
 \code{template_prompt} through \code{...}. When \code{include_instructions = FALSE} is

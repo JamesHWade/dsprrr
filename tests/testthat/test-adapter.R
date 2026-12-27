@@ -2109,3 +2109,46 @@ test_that("JSON retry counts native errors even without a recorded turn", {
     res$metadata$adapter_prompts[[2]]
   )
 })
+
+test_that("adapter examples match typed fine-tuning answers", {
+  schema <- ellmer::type_object(
+    tags = ellmer::type_array(items = ellmer::type_string()),
+    nested = ellmer::type_object(
+      ids = ellmer::type_array(items = ellmer::type_integer())
+    ),
+    note = ellmer::type_string(required = FALSE)
+  )
+  s <- signature(inputs = list(input("q")), output_type = schema)
+  for (a in list(
+    ChatAdapter(),
+    JSONAdapter(use_native_structured_output = FALSE)
+  )) {
+    m <- module(s, config = list(adapter = a))
+    for (tags in list("green", character())) {
+      value <- list(tags = tags, nested = list(ids = 1L), note = NULL)
+      demo <- list(inputs = list(q = "a"), output = value)
+      prompt <- adapter_format(a, s, list(q = "b"), list(demo))
+      record <- finetune_format_chat_record(m, demo$inputs, value)
+      answer <- tail(record$messages, 1)[[1]]$content
+      expect_match(prompt, answer, fixed = TRUE)
+      parsed <- adapter_parse(a, answer, schema)
+      expect_identical(parsed$nested$ids, 1L)
+      expect_length(parsed$tags, length(tags))
+      expect_named(parsed, names(value))
+      expect_null(parsed$note)
+    }
+  }
+})
+
+test_that("nested adapter diagnostics identify the field without RLM jargon", {
+  schema <- ellmer::type_object(
+    wrap = ellmer::type_object(ok = ellmer::type_boolean())
+  )
+  err <- tryCatch(
+    adapter_parse(JSONAdapter(), '{"wrap":{"ok":"maybe"}}', schema),
+    error = identity
+  )
+  expect_s3_class(err, "dsprrr_adapter_parse_error")
+  expect_match(conditionMessage(err), "wrap$ok", fixed = TRUE)
+  expect_false(grepl("RLM", conditionMessage(err)))
+})
