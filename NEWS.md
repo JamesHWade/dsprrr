@@ -11,6 +11,8 @@
   Training records preserve each call's system prompt and the full text
   of ReAct tool observations. Before starting a session, GRPO checks
   that mutable predictors share one model and endpoint.
+  Policy updates and selected checkpoints now reach the Chats that
+  multi-chain comparison and RLM use to run their predictors.
   Exporting batches alone keeps the active model in the trial history.
   GRPO stops if a backend changes models without supplying a Chat for
   the new policy.

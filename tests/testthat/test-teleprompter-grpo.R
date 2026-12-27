@@ -1053,6 +1053,183 @@ test_that("GRPO rejects unsupported standalone RAGModule targets and overrides m
   }
 })
 
+test_that("GRPO trains and restores the Chat used for multi-chain attempts and comparison", {
+  calls <- character()
+  started <- NULL
+  paths <- list()
+  policy <- function(model) {
+    new_test_chat(
+      model = model,
+      chat_structured = function(...) {
+        calls <<- c(calls, model)
+        correct <- model %in% c("policy-1", "saved-1")
+        list(reasoning = "why", answer = if (correct) "yes" else "no")
+      }
+    )
+  }
+  student <- multi_chain_comparison(
+    "question -> answer",
+    inner_module = chain_of_thought(
+      "question -> answer",
+      chat = policy("unused")
+    ),
+    M = 1L,
+    chat = policy("base")
+  )
+  backend <- rl_training_backend(
+    name = "multi_chain",
+    start = function(model, config) {
+      started <<- model
+      list()
+    },
+    step = function(session, batch_records, step_index) {
+      paths[[step_index]] <<- vapply(
+        batch_records,
+        `[[`,
+        character(1),
+        "predictor_path"
+      )
+      model <- paste0("policy-", step_index)
+      list(model = model, chat = policy(model))
+    },
+    snapshot_chat = function(session, model, step_index) {
+      policy(paste0("saved-", step_index))
+    }
+  )
+  compiled <- compile(
+    student,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = backend,
+      num_train_steps = 2L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      skip_zero_variance = FALSE,
+      eval_every = 1L
+    ),
+    trainset = data.frame(question = "train", answer = "yes"),
+    valset = data.frame(question = "validate", answer = "yes")
+  )
+  expect_identical(started, "base")
+  expect_identical(paths, rep(list(rep("$/inner_module", 2L)), 2L))
+  # Each rollout and validation row has one attempt and one comparison.
+  expect_identical(calls, rep(c("base", "policy-1", "policy-2"), c(4L, 6L, 2L)))
+  expect_identical(optimization_result(compiled)$trials$val_score, c(1, 0))
+  expect_identical(optimization_result(compiled)$best_params$model, "saved-1")
+  expect_identical(compiled$chat$get_model(), "saved-1")
+  expect_identical(compiled$inner_module$chat$get_model(), "saved-1")
+  expect_identical(
+    run(compiled, question = "new", .cache = FALSE)$answer,
+    "yes"
+  )
+  expect_identical(tail(calls, 2L), rep("saved-1", 2L))
+  expect_identical(student$chat$get_model(), "base")
+  expect_identical(student$inner_module$chat$get_model(), "unused")
+})
+
+test_that("GRPO binds the explicit and updated policy to a nested RLM only", {
+  skip_on_cran()
+  skip_if_not_installed("callr")
+  calls <- character()
+  policy <- function(model) {
+    new_test_chat(
+      model = model,
+      chat_structured = function(...) {
+        calls <<- c(calls, model)
+        list(reasoning = "done", code = "SUBMIT('yes')")
+      }
+    )
+  }
+  frozen <- new_test_chat(
+    model = "frozen",
+    chat_structured = function(...) list(question = "q")
+  )
+  student <- pipeline(
+    freeze_modules(module(signature("input -> question"), chat = frozen)),
+    rlm_module(
+      "question -> answer: string",
+      interpreter_factory = function() r_code_runner(persistent = TRUE),
+      max_iterations = 1L,
+      max_llm_calls = 0L,
+      chat = policy("original")
+    )
+  )
+  backend <- rl_jsonl_backend(
+    dir = withr::local_tempdir(),
+    chat_factory = function(session, model, template_chat) policy(model)
+  )
+  compiled <- compile(
+    student,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = backend,
+      num_train_steps = 1L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      skip_zero_variance = FALSE
+    ),
+    trainset = data.frame(input = "a", answer = "yes"),
+    .llm = policy("explicit")
+  )
+  expect_identical(calls, rep("explicit", 2L))
+  expect_identical(compiled$steps[[1L]]@module$chat$get_model(), "frozen")
+  expect_identical(run(compiled, input = "b", .cache = FALSE)$answer, "yes")
+  expect_identical(tail(calls, 1L), "explicit:grpo-step-1")
+})
+
+test_that("GRPO checks frozen steps and shared predictors before starting a wrapper policy", {
+  started <- FALSE
+  backend <- rl_training_backend(
+    name = "guard",
+    start = function(model, config) {
+      started <<- TRUE
+      stop("unexpected backend start")
+    },
+    step = function(...) list(policy_updated = FALSE)
+  )
+  student <- multi_chain_comparison(
+    "question -> answer",
+    inner_module = pipeline(
+      freeze_modules(module(signature("question -> draft"))),
+      module(signature("draft -> answer"))
+    ),
+    M = 1L,
+    chat = new_test_chat(chat_structured = function(...) {
+      list(draft = "x", answer = "yes")
+    })
+  )
+  train <- function(program) {
+    compile(
+      program,
+      GRPO(
+        metric = metric_exact_match(field = "answer"),
+        backend = backend,
+        num_train_steps = 1L,
+        num_dspy_examples_per_grpo_step = 1L,
+        num_rollouts_per_input = 2L
+      ),
+      trainset = data.frame(question = "q", answer = "yes")
+    )
+  }
+  expect_error(train(student), class = "dsprrr_optimizer_ineligible_error")
+
+  # A predictor can run both under a wrapper and directly in another branch.
+  shared <- module(
+    signature("question -> answer"),
+    chat = new_test_chat(model = "direct")
+  )
+  wrapper <- multi_chain_comparison(
+    shared$signature,
+    inner_module = shared,
+    chat = new_test_chat(model = "wrapper")
+  )
+  expect_error(
+    train(ensemble(list(wrapper, shared))),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+  expect_false(started)
+})
+
 test_that("GRPO requires one initial policy before starting the backend", {
   make_chat <- function(model, endpoint = "https://example.test/v1") {
     new_test_chat(

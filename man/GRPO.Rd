@@ -122,8 +122,11 @@ instructions and any module prefix. ReAct records also retain full tool
 observations, including text beyond the display limit.
 
 The compiled program keeps the initial fallback Chat on predictors
-without their own Chat, including frozen predictors. Backend updates
-affect only the mutable targets.
+without their own Chat, including frozen predictors. \code{\link[=multi_chain_comparison]{multi_chain_comparison()}}
+and \code{\link[=rlm_module]{rlm_module()}} pass their own Chat to their predictors. GRPO updates
+that Chat along with the predictors. If the wrapper also controls a
+frozen or otherwise untargeted predictor, GRPO stops before starting
+the backend to avoid changing that predictor's policy.
 }
 \examples{
 tp <- GRPO(

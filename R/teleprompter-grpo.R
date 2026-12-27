@@ -49,8 +49,11 @@
 #' observations, including text beyond the display limit.
 #'
 #' The compiled program keeps the initial fallback Chat on predictors
-#' without their own Chat, including frozen predictors. Backend updates
-#' affect only the mutable targets.
+#' without their own Chat, including frozen predictors. [multi_chain_comparison()]
+#' and [rlm_module()] pass their own Chat to their predictors. GRPO updates
+#' that Chat along with the predictors. If the wrapper also controls a
+#' frozen or otherwise untargeted predictor, GRPO stops before starting
+#' the backend to avoid changing that predictor's policy.
 #'
 #' @param metric A reward metric function (required), including
 #'   [metric_with_trace()] or [metric_with_feedback()] metrics.
@@ -383,6 +386,59 @@ grpo_apply_rollout_temperature <- function(module, temperature = NULL) {
   invisible(NULL)
 }
 
+# Multi-chain and RLM wrappers pass their Chat explicitly to their children.
+# Use the outermost such wrapper for policy selection, but continue collecting
+# training records at the individual predictor paths.
+grpo_policy_modules <- function(program, targets) {
+  graph <- module_graph(program, cycles = "error")
+  wrapper <- vapply(
+    graph$module,
+    \(node) inherits(node, c("MultiChainComparisonModule", "RLMModule")),
+    logical(1)
+  )
+  if (!any(wrapper)) {
+    return(targets)
+  }
+
+  # Follow aliases, stopping at the first policy owner on each branch. A
+  # wrapped predictor may also be called directly via a different branch.
+  children <- split(graph$canonical_path, graph$parent_path)
+  target_ids <- vapply(targets, rlang::obj_address, character(1))
+  seen <- character()
+  owners <- list()
+  visit <- function(path) {
+    if (path %in% seen) {
+      return()
+    }
+    seen <<- c(seen, path)
+    i <- match(path, graph$path)
+    node <- graph$module[[i]]
+    if (wrapper[[i]]) {
+      mutable <- module_leaf_nodes(node)$id %in% target_ids
+      if (!any(mutable)) {
+        return()
+      }
+      if (!all(mutable)) {
+        cli::cli_abort(
+          c(
+            "GRPO cannot update the shared Chat of {.cls {class(node)[1]}} at {.val {path}}.",
+            "x" = "The wrapper would pass the updated policy to a frozen or untargeted module."
+          ),
+          class = "dsprrr_optimizer_ineligible_error"
+        )
+      }
+    } else if (!path %in% names(targets)) {
+      for (child in children[[path]]) {
+        visit(child)
+      }
+      return()
+    }
+    owners[[path]] <<- node
+  }
+  visit("$")
+  owners
+}
+
 #' Compile method for GRPO
 #' @noRd
 compile_grpo <- function(
@@ -444,7 +500,13 @@ compile_grpo <- function(
     withr::local_seed(as.integer(teleprompter@seed))
   }
 
-  needs_fallback <- any(vapply(targets, \(mod) is.null(mod$chat), logical(1)))
+  policy_modules <- grpo_policy_modules(program, targets)
+  binding_paths <- union(target_paths, names(policy_modules))
+  needs_fallback <- any(vapply(
+    policy_modules,
+    \(mod) is.null(mod$chat),
+    logical(1)
+  ))
   policy_chat <- .llm %||%
     program$chat %||%
     if (needs_fallback) {
@@ -457,7 +519,9 @@ compile_grpo <- function(
     }
   # Match the Chats used by the first rollout. A program-level fallback
   # doesn't override a predictor's own Chat, but an explicit .llm does.
-  target_chats <- lapply(targets, \(mod) .llm %||% mod$chat %||% policy_chat)
+  target_chats <- lapply(policy_modules, function(mod) {
+    .llm %||% mod$chat %||% policy_chat
+  })
   template_chat <- target_chats[[1L]]
   same_policy <- vapply(
     target_chats,
@@ -505,25 +569,24 @@ compile_grpo <- function(
   current_model <- initial_model %||% backend_model
 
   working_program <- copy_module(program)
-  if (!is.null(.llm)) {
-    for (path in target_paths) {
-      target_mod <- graph_target_module(working_program, path)
-      target_mod$chat <- clone_ellmer_chat(
-        .llm,
-        arg = ".llm",
-        reset_turns = TRUE
-      )
-    }
-  }
+  bindings <- named_modules(working_program)[binding_paths]
   if (isTRUE(teleprompter@strip_demos)) {
-    for (path in target_paths) {
-      target_mod <- graph_target_module(working_program, path)
+    for (target_mod in bindings[target_paths]) {
       target_mod$demos <- list()
     }
   }
   # Bind once so rollouts, validation and the selected program inherit the
   # same fallback, even on frozen leaves outside the training targets.
   if (!is.null(policy_chat)) {
+    for (mod in bindings) {
+      if (!is.null(.llm) || is.null(mod$chat)) {
+        mod$chat <- clone_ellmer_chat(
+          policy_chat,
+          arg = ".llm",
+          reset_turns = TRUE
+        )
+      }
+    }
     leaves <- module_leaf_nodes(working_program, cycles = "error")
     for (leaf in leaves$module) {
       if (is.null(leaf$chat)) {
@@ -613,27 +676,22 @@ compile_grpo <- function(
 
         group_started <- TRUE
         rollout_prog <- copy_module(working_program)
-        rollout_targets <- stats::setNames(
-          lapply(target_paths, function(path) {
-            graph_target_module(rollout_prog, path)
-          }),
-          target_paths
-        )
-        for (path in target_paths) {
+        rollout_bindings <- named_modules(rollout_prog)[binding_paths]
+        for (mod in rollout_bindings) {
           grpo_apply_rollout_temperature(
-            rollout_targets[[path]],
+            mod,
             temperature = teleprompter@rollout_temperature
           )
-          target_chat <- rollout_targets[[path]]$chat %||% policy_chat
+          target_chat <- mod$chat %||% policy_chat
           if (!is.null(target_chat)) {
-            rollout_targets[[path]]$chat <- grpo_rollout_chat(
+            mod$chat <- grpo_rollout_chat(
               target_chat,
               temperature = teleprompter@rollout_temperature
             )
           }
         }
         collector <- new_predictor_trace_collector(
-          rollout_targets,
+          rollout_bindings[target_paths],
           full_trajectory = TRUE
         )
 
@@ -761,7 +819,7 @@ compile_grpo <- function(
               trajectory = row_meta$trajectory %||% NULL
             ))
           }
-          student_target <- graph_target_module(working_program, path)
+          student_target <- bindings[[path]]
           for (tr in traces) {
             rollout_msgs[[
               length(rollout_msgs) + 1L
@@ -861,9 +919,8 @@ compile_grpo <- function(
             updated_chat,
             "step() or as_chat()"
           )
-          for (path in target_paths) {
-            target_mod <- graph_target_module(working_program, path)
-            target_mod$chat <- updated_chat
+          for (mod in bindings) {
+            mod$chat <- updated_chat
           }
         }
       }
@@ -905,9 +962,8 @@ compile_grpo <- function(
       if (!is.na(val_score) && !is.null(backend$snapshot_chat)) {
         snapshot <- backend$snapshot_chat(session, backend_model, step)
         trial_model <- grpo_backend_chat_model(snapshot, "snapshot_chat()")
-        for (path in target_paths) {
-          target_mod <- graph_target_module(best_program, path)
-          target_mod$chat <- clone_ellmer_chat(
+        for (mod in named_modules(best_program)[binding_paths]) {
+          mod$chat <- clone_ellmer_chat(
             snapshot,
             arg = "snapshot_chat()",
             reset_turns = FALSE
@@ -920,11 +976,11 @@ compile_grpo <- function(
     } else if (policy_updated && !best_overwritten) {
       # Remember reuse even if a later step moves to a different endpoint.
       best_overwritten <- any(vapply(
-        target_paths,
+        names(policy_modules),
         function(path) {
           grpo_same_policy_endpoint(
             graph_target_module(best_program, path)$chat %||% policy_chat,
-            graph_target_module(working_program, path)$chat %||% policy_chat
+            bindings[[path]]$chat %||% policy_chat
           )
         },
         logical(1)
