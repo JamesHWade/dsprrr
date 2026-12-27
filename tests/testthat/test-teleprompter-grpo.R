@@ -700,4 +700,103 @@ test_that("GRPO preserves predictor-local Chats over default LM and reports erro
   expect_identical(compiled_val$chat$get_model(), "rl-step-1")
   expect_identical(res_val$best_params$model, "rl-step-1")
   expect_identical(res_val$lineage$final_model, "rl-step-2")
+
+  # 4. Tied validation steps track the exact selected trial alongside best_program/best_model
+  tie_backend <- rl_training_backend(
+    name = "tie_select_rl",
+    start = function(model, config) list(model = model),
+    step = function(session, batch_records, step_index) {
+      next_model <- paste0("rl-tie-", step_index)
+      list(
+        model = next_model,
+        chat = make_named_chat(next_model, val_answer = "ok")
+      )
+    }
+  )
+  compiled_tie <- compile(
+    module(signature("question -> answer")),
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = tie_backend,
+      num_train_steps = 2L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      eval_every = 1L,
+      seed = 10L
+    ),
+    trainset = data.frame(question = "train-q", answer = "ok"),
+    valset = data.frame(question = "val-q", answer = "ok"),
+    .llm = make_named_chat("base-model", val_answer = "wrong")
+  )
+  res_tie <- optimization_result(compiled_tie)
+  expect_identical(compiled_tie$chat$get_model(), "rl-tie-2")
+  expect_identical(res_tie$best_params$model, "rl-tie-2")
+  expect_identical(res_tie$best_trial, 2L)
+
+  # 5. Updated policy Chat stays scoped to mutable targets and never overrides a frozen step's Chat
+  frozen_calls <- 0L
+  updated_on_frozen <- 0L
+  frozen_chat <- new_test_chat(
+    model = "frozen-model",
+    chat_structured = function(prompt, ...) {
+      frozen_calls <<- frozen_calls + 1L
+      list(draft = "frozen-draft")
+    }
+  )
+  mutable_rollout_n <- 0L
+  mutable_chat <- new_test_chat(
+    model = "mutable-base",
+    chat_structured = function(prompt, ...) {
+      mutable_rollout_n <<- mutable_rollout_n + 1L
+      list(answer = if (mutable_rollout_n %% 2L == 1L) "ok" else "no")
+    }
+  )
+  frozen_step <- freeze_modules(module(
+    signature("question -> draft"),
+    chat = frozen_chat
+  ))
+  mutable_step <- module(signature("draft -> answer"), chat = mutable_chat)
+  mixed_pipe <- pipeline(frozen_step, mutable_step)
+
+  scoped_backend <- rl_training_backend(
+    name = "scoped_rl",
+    start = function(model, config) list(model = model),
+    step = function(session, batch_records, step_index) {
+      upd_n <- 0L
+      upd_chat <- new_test_chat(
+        model = paste0("mutable-step-", step_index),
+        chat_structured = function(prompt, type, ...) {
+          if ("draft" %in% names(type@properties)) {
+            updated_on_frozen <<- updated_on_frozen + 1L
+            return(list(draft = "wrong-override"))
+          }
+          upd_n <<- upd_n + 1L
+          list(answer = if (upd_n %% 2L == 1L) "ok" else "no")
+        }
+      )
+      list(model = paste0("mutable-step-", step_index), chat = upd_chat)
+    }
+  )
+  compiled_mixed <- compile(
+    mixed_pipe,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = scoped_backend,
+      num_train_steps = 2L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      eval_every = 1L,
+      seed = 11L
+    ),
+    trainset = data.frame(question = "q", answer = "ok"),
+    valset = data.frame(question = "vq", answer = "ok")
+  )
+  expect_identical(updated_on_frozen, 0L)
+  expect_gt(frozen_calls, 4L)
+  mixed_leaves <- dsprrr:::module_leaf_nodes(compiled_mixed)
+  expect_identical(
+    mixed_leaves$module[[1L]]$chat$get_model(),
+    "frozen-model"
+  )
+  expect_match(mixed_leaves$module[[2L]]$chat$get_model(), "^mutable-step-")
 })

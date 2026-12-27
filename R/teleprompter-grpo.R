@@ -432,7 +432,6 @@ compile_grpo <- function(
   input_names <- get_input_names(program$signature)
   metric <- teleprompter@metric
   current_model <- base_model
-  current_chat <- policy_chat
 
   working_program <- copy_module(program)
   if (isTRUE(teleprompter@strip_demos)) {
@@ -444,7 +443,26 @@ compile_grpo <- function(
   best_program <- copy_module(working_program)
   best_model <- current_model
   best_val_score <- NA_real_
+  best_trial_selected <- NULL
   has_validated_best <- FALSE
+
+  fill_missing_leaf_chats <- function(prog, fallback_chat) {
+    if (is.null(fallback_chat)) {
+      return(invisible(NULL))
+    }
+    leaves <- module_leaf_nodes(prog, cycles = "error")
+    for (i in seq_len(nrow(leaves))) {
+      leaf <- leaves$module[[i]]
+      if (is.null(leaf$chat)) {
+        leaf$chat <- clone_ellmer_chat(
+          fallback_chat,
+          arg = ".llm",
+          reset_turns = TRUE
+        )
+      }
+    }
+    invisible(NULL)
+  }
 
   step_rows <- list()
   total_rollouts <- 0L
@@ -514,22 +532,16 @@ compile_grpo <- function(
             rollout_targets[[path]],
             temperature = teleprompter@rollout_temperature
           )
-        }
-        collector <- new_predictor_trace_collector(rollout_targets)
-        rollout_llm <- grpo_rollout_chat(
-          current_chat,
-          temperature = teleprompter@rollout_temperature
-        )
-        if (is.null(rollout_llm)) {
-          for (path in target_paths) {
-            if (!is.null(rollout_targets[[path]]$chat)) {
-              rollout_targets[[path]]$chat <- grpo_rollout_chat(
-                rollout_targets[[path]]$chat,
-                temperature = teleprompter@rollout_temperature
-              )
-            }
+          target_chat <- rollout_targets[[path]]$chat %||% policy_chat
+          if (!is.null(target_chat)) {
+            rollout_targets[[path]]$chat <- grpo_rollout_chat(
+              target_chat,
+              temperature = teleprompter@rollout_temperature
+            )
           }
         }
+        fill_missing_leaf_chats(rollout_prog, policy_chat)
+        collector <- new_predictor_trace_collector(rollout_targets)
 
         run_out <- tryCatch(
           {
@@ -540,7 +552,7 @@ compile_grpo <- function(
                 list(bootstrap_trace_collector = collector),
                 rollout_prog$forward(
                   example_inputs,
-                  .llm = rollout_llm,
+                  .llm = NULL,
                   trace = TRUE,
                   .cache = FALSE
                 )
@@ -718,10 +730,9 @@ compile_grpo <- function(
       updated_chat <- step_out$chat %||%
         backend$as_chat(session, current_model, template_chat = template_chat)
       if (!is.null(updated_chat)) {
-        current_chat <- updated_chat
         for (path in target_paths) {
           target_mod <- graph_target_module(working_program, path)
-          target_mod$chat <- current_chat
+          target_mod$chat <- updated_chat
         }
       }
     }
@@ -734,11 +745,13 @@ compile_grpo <- function(
         (step %% teleprompter@eval_every == 0L) &&
         !optimizer_budget_stopped(budget)
     ) {
+      val_prog <- copy_module(working_program)
+      fill_missing_leaf_chats(val_prog, policy_chat)
       val_eval <- optimizer_eval_candidate(
-        working_program,
+        val_prog,
         valset,
         metric = metric,
-        .llm = current_chat,
+        .llm = NULL,
         control = control,
         budget = budget,
         stage = "grpo_validation",
@@ -755,6 +768,7 @@ compile_grpo <- function(
         has_validated_best <- TRUE
         best_program <- copy_module(working_program)
         best_model <- current_model
+        best_trial_selected <- as.integer(step)
       } else if (!isTRUE(has_validated_best)) {
         best_program <- copy_module(working_program)
         best_model <- current_model
@@ -810,12 +824,18 @@ compile_grpo <- function(
   } else {
     trials$mean_reward
   }
-  best_trial <- if (nrow(trials) > 0L && !all(is.na(score_col))) {
+  best_trial <- if (
+    isTRUE(has_validated_best) && !is.null(best_trial_selected)
+  ) {
+    best_trial_selected
+  } else if (nrow(trials) > 0L && !all(is.na(score_col))) {
     which.max(replace(score_col, is.na(score_col), -Inf))
   } else {
     NULL
   }
-  best_score <- if (!is.null(best_trial)) {
+  best_score <- if (isTRUE(has_validated_best) && !is.na(best_val_score)) {
+    best_val_score
+  } else if (!is.null(best_trial)) {
     score_col[[best_trial]]
   } else {
     NA_real_
