@@ -998,22 +998,10 @@ optimizer_eval_program <- function(
     epoch_errors <- rep(NA_character_, epochs)
     for (ep in seq_len(epochs)) {
       epoch_scope <- if (ep > 1L) paste0("epoch-", ep) else NULL
-      ep_llm <- if (!is.null(llm)) {
-        tryCatch(
-          clone_ellmer_chat(llm, arg = ".llm", reset_turns = TRUE),
-          error = function(e) llm
-        )
-      } else {
-        NULL
-      }
-      ep_prog <- if (is.null(ep_llm)) {
-        tryCatch(
-          optimizer_clone_program_leaf_chats(copy_module(program)),
-          error = function(e) program
-        )
-      } else {
-        program
-      }
+      # Start each epoch with the caller's history. copy_module() already
+      # clones attached Chats, so resetting the leaves would erase it.
+      ep_llm <- if (!is.null(llm)) batch_chat_copy(llm, "evaluation epoch")
+      ep_prog <- if (is.null(llm)) copy_module(program) else program
       ep_res <- with_rollout_scope(
         epoch_scope,
         do.call(

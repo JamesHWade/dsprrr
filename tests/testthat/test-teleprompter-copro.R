@@ -1178,6 +1178,45 @@ test_that("checkpointed COPRO preserves empty instructions on untouched composit
   )))
 })
 
+test_that("checkpointed epochs preserve and isolate the initial Chat history", {
+  history <- list("Use the prior answer")
+  seen <- list()
+  make_chat <- function(turns) {
+    chat <- new_test_chat(turns = turns, chat_structured = function(...) {
+      seen[[length(seen) + 1L]] <<- chat$get_turns()
+      chat$set_turns(c(chat$get_turns(), list("generated")))
+      list(answer = "ok")
+    })
+    override_test_chat_method(chat, "clone", function(deep = TRUE) {
+      make_chat(chat$get_turns())
+    })
+    chat
+  }
+
+  for (attached in c(FALSE, TRUE)) {
+    task <- make_chat(history)
+    program <- module(signature("question -> answer"))
+    if (attached) {
+      program$chat <- task
+    }
+    seen <- list()
+    result <- optimizer_eval_program(
+      program,
+      data.frame(question = c("q1", "q2"), answer = "ok"),
+      metric = metric_exact_match(field = "answer"),
+      .llm = if (attached) NULL else task,
+      budget = new_optimizer_budget(optimizer_control()),
+      stage = "copro_baseline",
+      unit_id = "copro:baseline",
+      epochs = 2L,
+      .cache = FALSE
+    )
+    expect_equal(result@mean_score, 1)
+    expect_identical(seen, rep(list(history), 4L))
+    expect_identical(task$get_turns(), history)
+  }
+})
+
 test_that("checkpointed COPRO preserves epoch-level means under intermittent failures", {
   local_reset_cache()
   configure_cache(enable = FALSE)
