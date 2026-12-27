@@ -221,6 +221,15 @@ adapter_output_specs <- function(output_type) {
   list(output = output_type)
 }
 
+adapter_describe_field <- function(spec, label = adapter_type_label(spec)) {
+  desc <- spec@description
+  if (rlang::is_string(desc) && nzchar(desc)) {
+    paste0(label, ": ", desc)
+  } else {
+    label
+  }
+}
+
 #' Describe an ellmer type concisely for adapter prompts
 #' @noRd
 adapter_type_label <- function(type_spec) {
@@ -234,7 +243,7 @@ adapter_type_label <- function(type_spec) {
     ))
   }
   if (inherits(type_spec, "ellmer::TypeArray")) {
-    return(paste0("JSON array of ", adapter_type_label(type_spec@items)))
+    return(paste0("JSON array of ", adapter_describe_field(type_spec@items)))
   }
   if (inherits(type_spec, "ellmer::TypeObject")) {
     props <- type_spec@properties
@@ -243,7 +252,7 @@ adapter_type_label <- function(type_spec) {
     fields <- vapply(
       names(props),
       function(nm) {
-        paste0('"', nm, '": <', adapter_type_label(props[[nm]]), ">")
+        paste0('"', nm, '": <', adapter_describe_field(props[[nm]]), ">")
       },
       character(1)
     )
@@ -428,12 +437,7 @@ S7::method(adapter_format, ChatAdapter) <- function(
     function(name) {
       spec <- output_specs[[name]]
       type_lbl <- adapter_type_label(spec)
-      desc <- tryCatch(spec@description, error = function(e) NULL)
-      if (is.character(desc) && length(desc) == 1L && nzchar(desc)) {
-        paste0("- `", name, "` (", type_lbl, "): ", desc)
-      } else {
-        paste0("- `", name, "` (", type_lbl, ")")
-      }
+      adapter_describe_field(spec, paste0("- `", name, "` (", type_lbl, ")"))
     },
     character(1)
   )
@@ -771,7 +775,13 @@ S7::method(adapter_format, JSONAdapter) <- function(
   schema_lines <- vapply(
     output_names,
     function(name) {
-      paste0('  "', name, '": <', adapter_type_label(output_specs[[name]]), ">")
+      paste0(
+        '  "',
+        name,
+        '": <',
+        adapter_describe_field(output_specs[[name]]),
+        ">"
+      )
     },
     character(1)
   )

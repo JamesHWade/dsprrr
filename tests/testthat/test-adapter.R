@@ -82,6 +82,42 @@ test_that("ChatAdapter formats and parses [[ ## field ## ]] markers with types",
   )
 })
 
+test_that("JSONAdapter keeps output instructions in text and fallback prompts", {
+  sig <- Signature(
+    inputs = list(input(name = "q", type = "string")),
+    output_type = ellmer::type_object(
+      length = ellmer::type_number("Report in millimeters."),
+      parts = ellmer::type_array(
+        ellmer::type_object(code = ellmer::type_string("Use the printed ID.")),
+        description = "List parts in order."
+      ),
+      count = ellmer::type_integer()
+    )
+  )
+  for (native in c(FALSE, TRUE)) {
+    adapter <- JSONAdapter(use_native_structured_output = native)
+    mod <- module(sig, config = list(adapter = adapter))
+    seen <- NULL
+    chat <- new_test_chat(
+      chat_structured = function(...) stop("Structured output unsupported"),
+      chat = function(prompt, ...) {
+        seen <<- prompt
+        '{"length": 10, "parts": [{"code": "A"}], "count": 1}'
+      }
+    )
+
+    run(mod, q = "Measure", .llm = chat, .cache = FALSE)
+    expect_match(
+      seen,
+      '"length": <number: Report in millimeters.>',
+      fixed = TRUE
+    )
+    expect_match(seen, "List parts in order.", fixed = TRUE)
+    expect_match(seen, '"code": <string: Use the printed ID.>', fixed = TRUE)
+    expect_match(seen, '"count": <integer>', fixed = TRUE)
+  }
+})
+
 test_that("JSONAdapter parses JSON with markdown fences, prose wrappers, and trailing commas", {
   sig <- signature("q -> answer: string, count: int")
   adapter <- JSONAdapter(
