@@ -7,6 +7,8 @@
   and artifact-safe provenance. Validation bypasses the response cache so
   each score reflects the current policy. Backends that update weights in
   place can use `snapshot_chat` to preserve the winning policy for inference.
+  Compiled pipelines retain the fallback Chat used by frozen predictors.
+  Exporting batches alone keeps the active model in the trial history.
   When validation is disabled, the recorded trial and score describe the
   final policy returned by `compile()` (#231).
 * Added `BootstrapFinetune()` teleprompter and a provider-neutral fine-tuning

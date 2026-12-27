@@ -28,7 +28,8 @@ consumes one step's rollout records (each containing \code{group_id},
 \code{predictor_path}, \code{messages}, \code{reward}, \code{advantage}, \code{group_mean_reward},
 \code{group_sd_reward}) and returns a list with optional fields \code{session},
 \code{model}, \code{chat}, and \code{metrics}. For an export-only step that leaves
-the policy unchanged, also return \code{policy_updated = FALSE}.}
+the policy unchanged, return \code{policy_updated = FALSE}. GRPO retains the
+updated session but ignores \code{model} and \code{chat} and skips \code{as_chat}.}
 
 \item{checkpoint}{Optional function \verb{function(session, path)} to save a
 backend checkpoint.}
@@ -67,7 +68,9 @@ or Tinker).
 
 \code{\link[=rl_jsonl_backend]{rl_jsonl_backend()}} is a built-in local backend that persists each GRPO
 step's grouped rollouts, rewards, and group-relative advantages as JSONL
-files for offline inspection or external trainers.
+files for offline inspection or external trainers. Without a
+\code{chat_factory}, exporting a batch keeps the current model. The filename
+identifies the step.
 }
 \examples{
 backend <- rl_jsonl_backend(dir = tempdir())

@@ -113,6 +113,10 @@ for the selected program and records its model in the trial and
 \code{best_params}. Training continues on the live policy. If a later update
 reuses the selected model and endpoint, GRPO fails unless a newer
 validation result replaces that selection.
+
+The compiled program keeps the initial fallback Chat on predictors
+without their own Chat, including frozen predictors. Backend updates
+affect only the mutable targets.
 }
 \examples{
 tp <- GRPO(

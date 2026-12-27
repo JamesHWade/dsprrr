@@ -41,6 +41,10 @@
 #' reuses the selected model and endpoint, GRPO fails unless a newer
 #' validation result replaces that selection.
 #'
+#' The compiled program keeps the initial fallback Chat on predictors
+#' without their own Chat, including frozen predictors. Backend updates
+#' affect only the mutable targets.
+#'
 #' @param metric A reward metric function (required), including
 #'   [metric_with_trace()] or [metric_with_feedback()] metrics.
 #' @param metric_threshold Optional threshold stored for consistency with
@@ -434,12 +438,9 @@ compile_grpo <- function(
     NULL
   }
   template_chat <- policy_chat %||% first_target_chat
-  base_model <- teleprompter@target_model %||%
-    if (!is.null(template_chat)) {
-      tryCatch(template_chat$get_model(), error = function(e) NULL)
-    } else {
-      NULL
-    }
+  # A backend can use a different training identifier for the serving Chat.
+  initial_model <- ellmer_chat_model_name(template_chat)
+  backend_model <- teleprompter@target_model %||% initial_model
 
   session_config <- utils::modifyList(
     list(
@@ -452,7 +453,7 @@ compile_grpo <- function(
     ),
     teleprompter@train_kwargs
   )
-  session <- backend$start(model = base_model, config = session_config)
+  session <- backend$start(model = backend_model, config = session_config)
   stop_reason_backend <- "error"
   on.exit(
     tryCatch(
@@ -464,7 +465,7 @@ compile_grpo <- function(
 
   input_names <- get_input_names(program$signature)
   metric <- teleprompter@metric
-  current_model <- base_model
+  current_model <- initial_model %||% backend_model
 
   working_program <- copy_module(program)
   if (!is.null(.llm)) {
@@ -483,29 +484,25 @@ compile_grpo <- function(
       target_mod$demos <- list()
     }
   }
-  best_program <- copy_module(working_program)
-  best_model <- current_model
-  best_val_score <- NA_real_
-  best_trial <- NULL
-  best_overwritten <- FALSE
-
-  fill_missing_leaf_chats <- function(prog, fallback_chat) {
-    if (is.null(fallback_chat)) {
-      return(invisible(NULL))
-    }
-    leaves <- module_leaf_nodes(prog, cycles = "error")
-    for (i in seq_len(nrow(leaves))) {
-      leaf <- leaves$module[[i]]
+  # Bind once so rollouts, validation and the selected program inherit the
+  # same fallback, even on frozen leaves outside the training targets.
+  if (!is.null(policy_chat)) {
+    leaves <- module_leaf_nodes(working_program, cycles = "error")
+    for (leaf in leaves$module) {
       if (is.null(leaf$chat)) {
         leaf$chat <- clone_ellmer_chat(
-          fallback_chat,
+          policy_chat,
           arg = ".llm",
           reset_turns = TRUE
         )
       }
     }
-    invisible(NULL)
   }
+  best_program <- copy_module(working_program)
+  best_model <- current_model
+  best_val_score <- NA_real_
+  best_trial <- NULL
+  best_overwritten <- FALSE
 
   step_rows <- list()
   total_rollouts <- 0L
@@ -598,7 +595,6 @@ compile_grpo <- function(
             )
           }
         }
-        fill_missing_leaf_chats(rollout_prog, policy_chat)
         collector <- new_predictor_trace_collector(rollout_targets)
 
         run_out <- tryCatch(
@@ -793,15 +789,18 @@ compile_grpo <- function(
         session <- step_out$session
       }
       policy_updated <- !isFALSE(step_out$policy_updated)
-      if (!is.null(step_out$model)) {
-        current_model <- as.character(step_out$model)[[1L]]
-      }
-      updated_chat <- step_out$chat %||%
-        backend$as_chat(session, current_model, template_chat = template_chat)
-      if (!is.null(updated_chat)) {
-        for (path in target_paths) {
-          target_mod <- graph_target_module(working_program, path)
-          target_mod$chat <- updated_chat
+      if (policy_updated) {
+        if (!is.null(step_out$model)) {
+          backend_model <- as.character(step_out$model)[[1L]]
+        }
+        updated_chat <- step_out$chat %||%
+          backend$as_chat(session, backend_model, template_chat = template_chat)
+        current_model <- ellmer_chat_model_name(updated_chat) %||% backend_model
+        if (!is.null(updated_chat)) {
+          for (path in target_paths) {
+            target_mod <- graph_target_module(working_program, path)
+            target_mod$chat <- updated_chat
+          }
         }
       }
     }
@@ -815,7 +814,6 @@ compile_grpo <- function(
         !optimizer_budget_stopped(budget)
     ) {
       val_prog <- copy_module(working_program)
-      fill_missing_leaf_chats(val_prog, policy_chat)
       val_eval <- optimizer_eval_program(
         val_prog,
         valset,
@@ -841,7 +839,7 @@ compile_grpo <- function(
       best_val_score <- val_score
       best_program <- copy_module(working_program)
       if (!is.na(val_score) && !is.null(backend$snapshot_chat)) {
-        snapshot <- backend$snapshot_chat(session, current_model, step)
+        snapshot <- backend$snapshot_chat(session, backend_model, step)
         trial_model <- ellmer_chat_model_name(snapshot)
         if (
           !is_ellmer_chat(snapshot) ||

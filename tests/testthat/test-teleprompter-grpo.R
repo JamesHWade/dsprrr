@@ -322,11 +322,22 @@ test_that("GRPO refuses to return overwritten weights and tears down the session
 
 test_that("exporting a batch leaves the validated policy intact", {
   data <- data.frame(question = "q", answer = "yes")
+  backend <- rl_jsonl_backend(dir = withr::local_tempdir())
+  step <- backend$step(
+    backend$start("base", list()),
+    list(list(reward = 1)),
+    1L
+  )
+  expect_false(step$policy_updated)
+  expect_identical(step$model, "base")
+  expect_identical(step$session$current_model, "base")
+  expect_identical(basename(step$metrics$step_file), "grpo_step_0001.jsonl")
   compiled <- compile(
     module(signature("question -> answer")),
     GRPO(
       metric = metric_exact_match(field = "answer"),
-      backend = rl_jsonl_backend(dir = withr::local_tempdir()),
+      backend = backend,
+      target_model = "training-target",
       num_train_steps = 3L,
       num_dspy_examples_per_grpo_step = 1L,
       num_rollouts_per_input = 2L,
@@ -335,11 +346,57 @@ test_that("exporting a batch leaves the validated policy intact", {
     ),
     trainset = data,
     valset = data,
-    .llm = new_test_chat(chat_structured = function(...) list(answer = "yes"))
+    .llm = new_test_chat(model = "base", chat_structured = function(...) {
+      list(answer = "yes")
+    })
   )
   result <- optimization_result(compiled)
   expect_identical(result$best_trial, 2L)
   expect_identical(result$trials$n_records_sent, rep(2L, 3L))
+  expect_identical(compiled$chat$get_model(), "base")
+  expect_identical(result$trials$model, rep("base", 3L))
+  expect_identical(result$best_params$model, "base")
+  expect_identical(result$lineage$final_model, "base")
+  expect_identical(result$extensions$grpo$final_model, "base")
+  restored <- restore_module_config(program_artifact(compiled))
+  expect_identical(optimization_result(restored)$best_params$model, "base")
+})
+
+test_that("export-only steps cannot replace a previously updated policy", {
+  chat <- function(model) {
+    new_test_chat(model = model, chat_structured = function(...) {
+      list(answer = "yes")
+    })
+  }
+  backend <- rl_training_backend(
+    name = "update_then_export",
+    start = function(model, config) list(),
+    step = function(session, batch_records, step_index) {
+      if (step_index == 1L) {
+        return(list(model = "backend-id", chat = chat("trained")))
+      }
+      list(policy_updated = FALSE, model = "export-2")
+    },
+    as_chat = function(...) stop("Unexpected model lookup for an export")
+  )
+  compiled <- compile(
+    module(signature("question -> answer")),
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = backend,
+      num_train_steps = 2L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      skip_zero_variance = FALSE
+    ),
+    trainset = data.frame(question = "q", answer = "yes"),
+    .llm = chat("base")
+  )
+  expect_identical(compiled$chat$get_model(), "trained")
+  expect_identical(
+    optimization_result(compiled)$trials$model,
+    rep("trained", 2L)
+  )
 })
 
 test_that("GRPO records the final policy when training rewards decline without validation", {
@@ -1028,6 +1085,61 @@ test_that("GRPO preserves predictor-local Chats over default LM and reports erro
     "frozen-model"
   )
   expect_match(mixed_leaves$module[[2L]]$chat$get_model(), "^mutable-step-")
+})
+
+test_that("GRPO keeps the validation fallback on a frozen predictor after compile", {
+  student <- pipeline(
+    freeze_modules(module(signature("question -> draft"))),
+    module(signature("draft -> answer"))
+  )
+  fallback <- new_test_chat(
+    model = "initial",
+    chat_structured = function(prompt, type, ...) {
+      if ("draft" %in% names(type@properties)) {
+        return(list(draft = "original-draft"))
+      }
+      list(answer = "untrained")
+    }
+  )
+  backend <- rl_jsonl_backend(
+    dir = withr::local_tempdir(),
+    chat_factory = function(session, model, template_chat) {
+      new_test_chat(
+        model = model,
+        chat_structured = function(prompt, ...) {
+          original <- grepl("original-draft", prompt, fixed = TRUE)
+          list(answer = if (original) "yes" else "no")
+        }
+      )
+    }
+  )
+  data <- data.frame(question = "q", answer = "yes")
+  compiled <- compile(
+    student,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = backend,
+      num_train_steps = 1L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      skip_zero_variance = FALSE,
+      eval_every = 1L
+    ),
+    trainset = data,
+    valset = data,
+    .llm = fallback
+  )
+  expect_identical(optimization_result(compiled)$best_score, 1)
+  other <- new_test_chat(chat_structured = function(...) {
+    list(draft = "different")
+  })
+  prediction <- with_lm(other, run(compiled, question = "new", .cache = FALSE))
+  expect_identical(prediction$answer, "yes")
+  leaves <- dsprrr:::module_leaf_nodes(compiled)$module
+  expect_identical(leaves[[1L]]$chat$get_model(), "initial")
+  expect_false(identical(leaves[[1L]]$chat, fallback))
+  expect_identical(leaves[[2L]]$chat$get_model(), "initial:grpo-step-1")
+  expect_null(dsprrr:::module_leaf_nodes(student)$module[[1L]]$chat)
 })
 
 test_that("GRPO honors explicit .llm over target-local Chats and populates canonical trial score", {

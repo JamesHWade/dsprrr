@@ -15,7 +15,9 @@
 #'
 #' [rl_jsonl_backend()] is a built-in local backend that persists each GRPO
 #' step's grouped rollouts, rewards, and group-relative advantages as JSONL
-#' files for offline inspection or external trainers.
+#' files for offline inspection or external trainers. Without a
+#' `chat_factory`, exporting a batch keeps the current model. The filename
+#' identifies the step.
 #'
 #' @param name Non-empty string identifying the RL backend.
 #' @param start Function `function(model, config)` that initializes a training
@@ -25,7 +27,8 @@
 #'   `predictor_path`, `messages`, `reward`, `advantage`, `group_mean_reward`,
 #'   `group_sd_reward`) and returns a list with optional fields `session`,
 #'   `model`, `chat`, and `metrics`. For an export-only step that leaves
-#'   the policy unchanged, also return `policy_updated = FALSE`.
+#'   the policy unchanged, return `policy_updated = FALSE`. GRPO retains the
+#'   updated session but ignores `model` and `chat` and skips `as_chat`.
 #' @param checkpoint Optional function `function(session, path)` to save a
 #'   backend checkpoint.
 #' @param stop Optional function `function(session, reason)` invoked on normal
@@ -176,7 +179,9 @@ rl_jsonl_backend <- function(
       )
       writeLines(lines, con = path, useBytes = TRUE)
       session$step_files <- c(session$step_files, path)
-      next_model <- if (!is.null(session$base_model)) {
+      next_model <- if (is.null(chat_factory)) {
+        session$current_model
+      } else if (!is.null(session$base_model)) {
         paste0(session$base_model, ":grpo-step-", as.integer(step_index))
       } else {
         paste0("grpo-step-", as.integer(step_index))
