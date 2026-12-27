@@ -82,6 +82,62 @@ test_that("ChatAdapter formats and parses [[ ## field ## ]] markers with types",
   )
 })
 
+test_that("ChatAdapter reads non-ASCII field markers without a fallback", {
+  field <- "r\u00e9sum\u00e9"
+  skip_if_not(valid_signature_field_name(field))
+  sig <- Signature(
+    inputs = list(input("text")),
+    output_type = ellmer::TypeObject(
+      properties = stats::setNames(
+        list(ellmer::type_string(), ellmer::type_integer()),
+        c(field, "count")
+      )
+    )
+  )
+  adapter <- ChatAdapter(fallback = FALSE)
+  marker <- paste0("[[ ## ", field, " ## ]]")
+  prompt <- adapter_format(adapter, sig, list(text = "Example"))
+  expect_match(prompt, marker, fixed = TRUE)
+  response <- paste(
+    marker,
+    "Caf\u00e9",
+    "[[ ## count ## ]]",
+    "2",
+    "[[ ## completed ## ]]",
+    sep = "\n"
+  )
+  parsed <- adapter_parse(adapter, response, sig@output_type)
+  expect_identical(parsed[[field]], "Caf\u00e9")
+  expect_identical(parsed$count, 2L)
+})
+
+test_that("JSONAdapter preserves permitted extras while coercing declared fields", {
+  adapter <- JSONAdapter(use_native_structured_output = FALSE)
+  schema <- ellmer::type_object(
+    answer = ellmer::type_integer(),
+    hidden = ellmer::type_ignore()
+  )
+  response <- '{"answer":"4","hidden":"skip","confidence":0.9,"meta":{"note":null}}'
+  expect_identical(adapter_parse(adapter, response, schema), list(answer = 4L))
+
+  schema@additional_properties <- TRUE
+  expect_identical(
+    adapter_parse(adapter, response, schema),
+    list(answer = 4L, confidence = 0.9, meta = list(note = NULL))
+  )
+  expect_error(
+    adapter_parse(adapter, '{"confidence":0.9}', schema),
+    class = "dsprrr_adapter_parse_error"
+  )
+
+  open <- ellmer::TypeObject(additional_properties = TRUE)
+  expect_identical(names(adapter_parse(adapter, "{}", open)), character())
+  expect_identical(
+    adapter_parse(adapter, '{"key":"value","other":null}', open),
+    list(key = "value", other = NULL)
+  )
+})
+
 test_that("JSONAdapter keeps output instructions in text and fallback prompts", {
   sig <- Signature(
     inputs = list(input(name = "q", type = "string")),

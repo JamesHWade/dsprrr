@@ -319,8 +319,12 @@ adapter_coerce_output <- function(parsed, output_type) {
   }
 
   present <- intersect(field_names, names(parsed))
-  result <- vector("list", length(present))
-  names(result) <- present
+  result <- if (isTRUE(output_type@additional_properties)) {
+    ignored <- setdiff(names(output_type@properties), field_names)
+    as.list(parsed)[!names(parsed) %in% ignored]
+  } else {
+    as.list(parsed)[present]
+  }
   for (field in present) {
     result[[field]] <- tryCatch(
       rlm_coerce_value_to_type(parsed[[field]], specs[[field]], path = field),
@@ -551,7 +555,7 @@ S7::method(adapter_parse, ChatAdapter) <- function(
   output_specs <- adapter_output_specs(output_type)
   output_names <- names(output_specs)
 
-  pattern <- "\\[\\[\\s*##\\s*([A-Za-z0-9_.-]+)\\s*##\\s*\\]\\]"
+  pattern <- "\\[\\[\\s*##\\s*([\\p{L}\\p{M}\\p{N}_.-]+)\\s*##\\s*\\]\\]"
   matches <- gregexpr(pattern, response, perl = TRUE)[[1L]]
   if (length(matches) == 1L && matches[[1L]] == -1L) {
     cli::cli_abort(
@@ -564,15 +568,11 @@ S7::method(adapter_parse, ChatAdapter) <- function(
   }
 
   match_lengths <- attr(matches, "match.length")
-  headers <- regmatches(response, gregexpr(pattern, response, perl = TRUE))[[
-    1L
-  ]]
-  field_keys <- vapply(
-    headers,
-    function(h) {
-      trimws(sub("^\\[\\[\\s*##\\s*(.*?)\\s*##\\s*\\]\\]$", "\\1", h))
-    },
-    character(1)
+  key_start <- attr(matches, "capture.start")[, 1L]
+  field_keys <- substring(
+    response,
+    key_start,
+    key_start + attr(matches, "capture.length")[, 1L] - 1L
   )
 
   sections <- list()
