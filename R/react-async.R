@@ -980,6 +980,9 @@ react_run_async <- function(
     complete_success(error$value, "submitted")
   }
 
+  settled <- new.env(parent = emptyenv())
+  settled$done <- FALSE
+
   finish_structured <- function() {
     react_async_check_cancelled(control, "structured follow-up", trace_fields)
     if (identical(finalization, "submit")) {
@@ -1017,7 +1020,11 @@ react_run_async <- function(
               request = final_request,
               output_type = type,
               .cache = FALSE,
-              use_template = FALSE
+              use_template = FALSE,
+              is_cancelled = function() {
+                isTRUE(settled$done) ||
+                  (!is.null(control) && isTRUE(control$is_cancelled()))
+              }
             ),
             listeners = module_span$listeners
           ),
@@ -1083,9 +1090,6 @@ react_run_async <- function(
       rlang::cnd_signal(error)
     }
   )
-  settled <- new.env(parent = emptyenv())
-  settled$done <- FALSE
-
   result <- promises::promise(function(resolve, reject) {
     settle_resolve <- function(value) {
       if (isTRUE(settled$done)) {

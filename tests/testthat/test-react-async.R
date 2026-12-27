@@ -1889,4 +1889,66 @@ test_that("hard abort immediately rejects pending text-adapter async ReAct", {
   }
   expect_identical(fallback_calls, 0L)
   expect_no_error(assert_async_chat_available(chat_fin))
+
+  # 4. Native-tool ReAct with JSONAdapter(fallback = TRUE) must not invoke
+  # JSONAdapter text fallback after a hard abort rejects chat_structured_async()
+  native_chat_calls <- 0L
+  struct_reject_fn <- NULL
+  tools_box <- list()
+  chat_json <- new_test_chat()
+  chat_json$get_tools <- function() tools_box
+  chat_json$set_tools <- function(tools) {
+    tools_box <<- tools
+    invisible(chat_json)
+  }
+  chat_json$register_tool <- function(tool) {
+    tools_box <<- c(tools_box, list(tool))
+    invisible(chat_json)
+  }
+  chat_json$on_request_start <- function(cb) function() invisible(NULL)
+  chat_json$on_request_end <- function(cb) function() invisible(NULL)
+  chat_json$on_tool_request <- function(cb) function() invisible(NULL)
+  chat_json$on_tool_result <- function(cb) function() invisible(NULL)
+  chat_json$cancel <- function(reason = NULL) {
+    if (is.function(struct_reject_fn)) {
+      struct_reject_fn(simpleError("aborted structured request"))
+    }
+    TRUE
+  }
+  chat_json$chat_async <- function(...) {
+    native_chat_calls <<- native_chat_calls + 1L
+    promises::promise_resolve("initial loop complete")
+  }
+  chat_json$chat_structured_async <- function(...) {
+    promises::promise(function(resolve, reject) {
+      struct_reject_fn <<- reject
+    })
+  }
+
+  mod_json <- react(
+    "question -> answer: string",
+    config = list(
+      adapter = JSONAdapter(
+        use_native_structured_output = TRUE,
+        fallback = TRUE
+      )
+    )
+  )
+  control4 <- react_async_control(abort_mode = "hard")
+  p4 <- run_async(
+    mod_json,
+    question = "Abort during native JSONAdapter finalization",
+    .llm = chat_json,
+    .control = control4
+  )
+  later::later(function() control4$abort("stop native adapter"), delay = 0.03)
+  outcome4 <- react_async_test_settle(p4)
+  expect_s3_class(outcome4$error, "dsprrr_react_async_aborted")
+
+  deadline4 <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline4) {
+    later::run_now(0.05)
+  }
+  expect_identical(native_chat_calls, 1L)
+  expect_no_error(assert_async_chat_available(chat_json))
 })
