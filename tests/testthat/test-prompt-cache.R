@@ -693,6 +693,46 @@ test_that("prepare_chat_for_request() does not duplicate module prefix when reus
     "Base persona.\n\nSecond module prefix."
   )
 
+  # Reusing the prepared Chat with a module that disables prompt_cache or uses
+  # prefix = "none" restores the original base prompt without mutating prepared1
+  mod_nocache <- module(
+    signature("question -> answer", instructions = "Uncached instructions."),
+    config = list(prompt_cache = FALSE)
+  )
+  mod_none <- module(
+    signature("question -> answer", instructions = "No-prefix instructions."),
+    config = list(prompt_cache = prompt_cache_control(prefix = "none"))
+  )
+  res_nocache <- mod_nocache$forward(
+    list(question = "q_nc"),
+    .llm = prepared1,
+    .cache = FALSE
+  )
+  expect_identical(res_nocache$chat[[1L]]$get_system_prompt(), "Base persona.")
+  expect_identical(prepared1$get_system_prompt(), expected_sys)
+
+  res_none <- mod_none$forward(
+    list(question = "q_none"),
+    .llm = prepared1,
+    .cache = FALSE
+  )
+  expect_identical(res_none$chat[[1L]]$get_system_prompt(), "Base persona.")
+  expect_identical(prepared1$get_system_prompt(), expected_sys)
+
+  # Empty base system prompt restores cleanly to NULL
+  empty_chat <- make_chat(sys = NULL)
+  res_empty_cached <- mod$forward(
+    list(question = "q_ec"),
+    .llm = empty_chat,
+    .cache = FALSE
+  )
+  res_empty_uncached <- mod_nocache$forward(
+    list(question = "q_eu"),
+    .llm = res_empty_cached$chat[[1L]],
+    .cache = FALSE
+  )
+  expect_null(res_empty_uncached$chat[[1L]]$get_system_prompt())
+
   # Manually replacing the system prompt on the prepared Chat is respected as a new base
   prepared2$set_system_prompt("Updated persona.")
   res3 <- mod$forward(

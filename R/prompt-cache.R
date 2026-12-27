@@ -325,16 +325,36 @@ prepare_chat_for_request <- function(llm, request) {
   }
   has_extra <- length(extra_cache_args) > 0L
 
-  if (!has_prefix && !has_ttl && !has_extra) {
-    return(llm)
-  }
-
   prior_prefix_state <- attr(
     llm,
     "dsprrr_prompt_cache_prefix_state",
     exact = TRUE
   )
+  has_prior_prefix <- is.list(prior_prefix_state)
+
+  if (!has_prefix && !has_ttl && !has_extra && !has_prior_prefix) {
+    return(llm)
+  }
+
   cloned <- clone_ellmer_chat(llm, arg = "chat", reset_turns = FALSE)
+
+  get_existing_norm <- function(chat_obj) {
+    get_sys <- tryCatch(chat_obj[["get_system_prompt"]], error = function(e) {
+      NULL
+    })
+    existing <- if (is.function(get_sys)) {
+      tryCatch(get_sys(), error = function(e) NULL)
+    } else {
+      NULL
+    }
+    if (
+      is.character(existing) && length(existing) >= 1L && any(nzchar(existing))
+    ) {
+      paste(existing[nzchar(existing)], collapse = "\n\n")
+    } else {
+      ""
+    }
+  }
 
   if (has_prefix) {
     set_sys <- tryCatch(cloned[["set_system_prompt"]], error = function(e) NULL)
@@ -347,21 +367,9 @@ prepare_chat_for_request <- function(llm, request) {
         class = "dsprrr_prompt_cache_unsupported_error"
       )
     }
-    get_sys <- tryCatch(cloned[["get_system_prompt"]], error = function(e) NULL)
-    existing <- if (is.function(get_sys)) {
-      tryCatch(get_sys(), error = function(e) NULL)
-    } else {
-      NULL
-    }
-    existing_norm <- if (
-      is.character(existing) && length(existing) >= 1L && any(nzchar(existing))
-    ) {
-      paste(existing[nzchar(existing)], collapse = "\n\n")
-    } else {
-      ""
-    }
+    existing_norm <- get_existing_norm(cloned)
     base_existing <- if (
-      is.list(prior_prefix_state) &&
+      has_prior_prefix &&
         identical(existing_norm, prior_prefix_state$composed)
     ) {
       prior_prefix_state$base
@@ -375,8 +383,21 @@ prepare_chat_for_request <- function(llm, request) {
       prefix = system_prefix,
       composed = composed
     )
-  } else if (is.list(prior_prefix_state)) {
-    attr(cloned, "dsprrr_prompt_cache_prefix_state") <- prior_prefix_state
+  } else if (has_prior_prefix) {
+    set_sys <- tryCatch(cloned[["set_system_prompt"]], error = function(e) NULL)
+    existing_norm <- get_existing_norm(cloned)
+    if (
+      is.function(set_sys) &&
+        identical(existing_norm, prior_prefix_state$composed)
+    ) {
+      base_prompt <- if (nzchar(prior_prefix_state$base)) {
+        prior_prefix_state$base
+      } else {
+        NULL
+      }
+      set_sys(base_prompt)
+    }
+    attr(cloned, "dsprrr_prompt_cache_prefix_state") <- NULL
   }
 
   if (has_ttl) {
