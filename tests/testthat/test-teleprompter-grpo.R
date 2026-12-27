@@ -931,4 +931,73 @@ test_that("GRPO honors explicit .llm over target-local Chats and populates canon
   expect_identical(tt_val$score, 1)
   summary_val <- optimization_summary(compiled_val)
   expect_equal(summary_val$score_range, c(1, 1))
+
+  # 4. max_trials limits GRPO training steps both without and with validation
+  no_val_steps <- 0L
+  no_val_calls <- 0L
+  be_trials <- rl_training_backend(
+    name = "trial_cap",
+    start = function(model, config) list(model = model),
+    step = function(session, batch_records, step_index) {
+      no_val_steps <<- no_val_steps + 1L
+      list(model = paste0("rl-cap-", step_index))
+    }
+  )
+  capped_no_val <- compile(
+    module(signature("question -> answer")),
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = be_trials,
+      num_train_steps = 3L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      seed = 23L
+    ),
+    trainset = data.frame(question = "q1", answer = "ok"),
+    .llm = new_test_chat(
+      model = "base",
+      chat_structured = function(...) {
+        no_val_calls <<- no_val_calls + 1L
+        list(answer = if (no_val_calls %% 2L == 1L) "ok" else "no")
+      }
+    ),
+    control = optimizer_control(max_trials = 1L)
+  )
+  cap_res <- optimization_result(capped_no_val)
+  expect_identical(no_val_steps, 1L)
+  expect_identical(nrow(cap_res$trials), 1L)
+  expect_identical(cap_res$budget$trials, 1L)
+  expect_identical(cap_res$status, "partial")
+  expect_identical(cap_res$budget$stop_reason$code, "max_trials")
+
+  # With periodic validation, step 1 validation still completes under max_trials = 1L
+  val_calls_cap <- 0L
+  capped_with_val <- compile(
+    module(signature("question -> answer")),
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = be_val,
+      num_train_steps = 3L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      eval_every = 1L,
+      seed = 29L
+    ),
+    trainset = data.frame(question = "train-q", answer = "ok"),
+    valset = data.frame(question = "val-q", answer = "ok"),
+    .llm = new_test_chat(
+      model = "base",
+      chat_structured = function(...) {
+        val_calls_cap <<- val_calls_cap + 1L
+        list(answer = if (val_calls_cap %% 2L == 1L) "ok" else "no")
+      }
+    ),
+    control = optimizer_control(max_trials = 1L)
+  )
+  cap_val_res <- optimization_result(capped_with_val)
+  expect_identical(nrow(cap_val_res$trials), 1L)
+  expect_identical(cap_val_res$budget$trials, 1L)
+  expect_false(is.na(cap_val_res$trials$val_score[[1L]]))
+  expect_identical(cap_val_res$status, "partial")
+  expect_identical(cap_val_res$budget$stop_reason$code, "max_trials")
 })
