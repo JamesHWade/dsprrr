@@ -2269,7 +2269,23 @@ test_that("checkpointed GEPA continues searching when every child in a generatio
   )
   expect_true(gepa_test_metadata(partial)$partial)
 
-  # Resume must continue to gen 3 from retained gen-1 parents and find GoodChild
+  # Interrupt again mid-evaluation of gen 3 to confirm generation_screened_out
+  # was reset on the proposal-completion transition and checkpoint resumes cleanly.
+  partial_gen3 <- gepa_resume_test_compile(
+    path,
+    control_args = list(max_metric_calls = 13L),
+    teleprompter = teleprompter,
+    trainset = valset,
+    valset = valset,
+    resume = TRUE
+  )
+  expect_true(gepa_test_metadata(partial_gen3)$partial)
+  saved_gen3 <- optimizer_checkpoint_read(path)$progress$search_state
+  expect_identical(saved_gen3$generation, 3L)
+  expect_identical(saved_gen3$phase, "evaluating")
+  expect_identical(saved_gen3$generation_screened_out, 0L)
+
+  # Resume must continue to finish gen 3 from retained gen-1 parents and find GoodChild
   resumed <- gepa_resume_test_compile(
     path,
     control_args = list(max_metric_calls = 100L),

@@ -1884,6 +1884,7 @@ compile_gepa_checkpointed <- function(
           state["active_proposal"] <- list(NULL)
           if (state$next_proposal_index > teleprompter@population_size) {
             state$next_proposal_index <- 1L
+            state$generation_screened_out <- 0L
             state$phase <- "evaluating"
           }
         } else {
@@ -1899,6 +1900,7 @@ compile_gepa_checkpointed <- function(
             state$next_proposal_index <- 1L
             state$candidate_index <- 1L
             state$generation_record_keys <- character()
+            state$generation_screened_out <- 0L
             state["active_candidate"] <- list(NULL)
             state["active_evaluation"] <- list(NULL)
             state$phase <- "evaluating"
