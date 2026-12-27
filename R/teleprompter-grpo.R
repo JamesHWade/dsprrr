@@ -28,6 +28,12 @@
 #' default), input groups whose rollouts all achieve identical rewards (zero
 #' variance) contribute zero gradient signal and are skipped.
 #'
+#' Without a validation score, GRPO returns the final policy. In that case,
+#' `best_trial` and `best_score` in [optimization_result()] describe the
+#' final step and its mean training reward. With validation, they describe
+#' the highest-scoring validation step, with ties going to the later step.
+#' Both fields are `NA` if no step produced a score.
+#'
 #' @param metric A reward metric function (required), including
 #'   [metric_with_trace()] or [metric_with_feedback()] metrics.
 #' @param metric_threshold Optional threshold stored for consistency with
@@ -453,8 +459,7 @@ compile_grpo <- function(
   best_program <- copy_module(working_program)
   best_model <- current_model
   best_val_score <- NA_real_
-  best_trial_selected <- NULL
-  has_validated_best <- FALSE
+  best_trial <- NULL
 
   fill_missing_leaf_chats <- function(prog, fallback_chat) {
     if (is.null(fallback_chat)) {
@@ -793,24 +798,17 @@ compile_grpo <- function(
         complete_unit = FALSE
       )
       val_score <- val_eval@mean_score
-      if (
-        !is.na(val_score) &&
-          (!isTRUE(has_validated_best) ||
-            is.na(best_val_score) ||
-            val_score >= best_val_score)
-      ) {
-        best_val_score <- val_score
-        has_validated_best <- TRUE
-        best_program <- copy_module(working_program)
-        best_model <- current_model
-        best_trial_selected <- as.integer(step)
-      } else if (!isTRUE(has_validated_best)) {
-        best_program <- copy_module(working_program)
-        best_model <- current_model
-      }
-    } else if (!isTRUE(has_validated_best)) {
+    }
+
+    # Follow the latest policy until a validation score selects a checkpoint.
+    if (
+      is.na(best_val_score) ||
+        (!is.na(val_score) && val_score >= best_val_score)
+    ) {
+      best_val_score <- val_score
       best_program <- copy_module(working_program)
       best_model <- current_model
+      best_trial <- as.integer(step)
     }
 
     step_rows[[length(step_rows) + 1L]] <- tibble::tibble(
@@ -858,27 +856,18 @@ compile_grpo <- function(
     )
   }
 
-  score_col <- if (!is.null(valset) && !all(is.na(trials$val_score))) {
-    trials$val_score
-  } else {
+  trials$score <- if (is.na(best_val_score)) {
     trials$mean_reward
-  }
-  trials$score <- as.numeric(score_col)
-  best_trial <- if (
-    isTRUE(has_validated_best) && !is.null(best_trial_selected)
-  ) {
-    best_trial_selected
-  } else if (nrow(trials) > 0L && !all(is.na(score_col))) {
-    which.max(replace(score_col, is.na(score_col), -Inf))
   } else {
-    NULL
+    trials$val_score
   }
-  best_score <- if (isTRUE(has_validated_best) && !is.na(best_val_score)) {
-    best_val_score
-  } else if (!is.null(best_trial)) {
-    score_col[[best_trial]]
-  } else {
+  if (all(is.na(trials$score))) {
+    best_trial <- NULL
+  }
+  best_score <- if (is.null(best_trial)) {
     NA_real_
+  } else {
+    trials$score[[best_trial]]
   }
 
   budget_summary <- optimizer_budget_summary(budget)

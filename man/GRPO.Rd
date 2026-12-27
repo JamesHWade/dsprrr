@@ -100,6 +100,12 @@ Backend sessions are always torn down via \code{backend$stop(session, reason)} o
 completion, budget stop, or error. When \code{skip_zero_variance = TRUE} (the
 default), input groups whose rollouts all achieve identical rewards (zero
 variance) contribute zero gradient signal and are skipped.
+
+Without a validation score, GRPO returns the final policy. In that case,
+\code{best_trial} and \code{best_score} in \code{\link[=optimization_result]{optimization_result()}} describe the
+final step and its mean training reward. With validation, they describe
+the highest-scoring validation step, with ties going to the later step.
+Both fields are \code{NA} if no step produced a score.
 }
 \examples{
 tp <- GRPO(

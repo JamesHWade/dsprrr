@@ -176,6 +176,51 @@ test_that("GRPO respects OptimizerBudget caps and tears down backend on budget s
   expect_identical(stopped_reasons, "budget_stopped")
 })
 
+test_that("GRPO records the final policy when training rewards decline without validation", {
+  answers <- c("yes", "yes", "yes", "no", "yes", "no", "no", "no")
+  calls <- 0L
+  policy <- function(model) {
+    new_test_chat(
+      model = model,
+      chat_structured = function(...) {
+        calls <<- calls + 1L
+        list(answer = answers[[calls]])
+      }
+    )
+  }
+  backend <- rl_jsonl_backend(
+    dir = withr::local_tempdir(),
+    chat_factory = function(session, model, template_chat) policy(model)
+  )
+  compiled <- compile(
+    module(signature("question -> answer")),
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = backend,
+      num_train_steps = 2L,
+      num_rollouts_per_input = 4L
+    ),
+    trainset = data.frame(question = "q", answer = "yes"),
+    .llm = policy("base")
+  )
+
+  result <- optimization_result(compiled)
+  expect_identical(result$trials$score, c(0.75, 0.25))
+  expect_identical(compiled$chat$get_model(), "base:grpo-step-2")
+  expect_identical(result$best_trial, 2L)
+  expect_identical(result$best_score, 0.25)
+  expect_identical(
+    result$trials$model[[result$best_trial]],
+    result$best_params$model
+  )
+
+  restored <- restore_module_config(program_artifact(compiled))
+  saved <- optimization_result(restored)
+  expect_identical(saved$best_trial, 2L)
+  expect_identical(saved$best_score, 0.25)
+  expect_identical(saved$best_params$model, compiled$chat$get_model())
+})
+
 test_that("GRPO returns updated policy when valset has eval_every = NULL, charges failing metrics, preflights provider caps, and preserves unknown usage", {
   local_reset_cache()
   configure_cache(enable = FALSE)
@@ -243,6 +288,8 @@ test_that("GRPO returns updated policy when valset has eval_every = NULL, charge
   expect_identical(provider_invocations, 0L)
   zero_result <- optimization_result(zero_cap)
   expect_identical(zero_result$best_params$steps_executed, 0L)
+  expect_identical(zero_result$best_trial, NA_integer_)
+  expect_identical(zero_result$best_score, NA_real_)
   expect_identical(nrow(zero_result$trials), 0L)
   expect_identical(zero_result$budget$trials, 0L)
   expect_identical(
@@ -273,6 +320,8 @@ test_that("GRPO returns updated policy when valset has eval_every = NULL, charge
   expect_identical(optimization_result(failed_res)$budget$metric_calls, 1L)
   expect_identical(nrow(optimization_result(failed_res)$trials), 1L)
   expect_identical(optimization_result(failed_res)$budget$trials, 1L)
+  expect_identical(optimization_result(failed_res)$best_trial, NA_integer_)
+  expect_identical(optimization_result(failed_res)$best_score, NA_real_)
   expect_identical(
     optimization_result(failed_res)$budget$stop_reason$code,
     "max_metric_calls"
@@ -707,6 +756,8 @@ test_that("GRPO preserves predictor-local Chats over default LM and reports erro
   res_val <- optimization_result(compiled_val)
   expect_identical(compiled_val$chat$get_model(), "rl-step-1")
   expect_identical(res_val$best_params$model, "rl-step-1")
+  expect_identical(res_val$best_trial, 1L)
+  expect_identical(res_val$best_score, 1)
   expect_identical(res_val$lineage$final_model, "rl-step-2")
 
   # 4. Tied validation steps track the exact selected trial alongside best_program/best_model
@@ -882,6 +933,7 @@ test_that("GRPO honors explicit .llm over target-local Chats and populates canon
   res_no_val <- optimization_result(compiled_override)
   expect_true("score" %in% names(res_no_val$trials))
   expect_equal(res_no_val$trials$score, res_no_val$trials$mean_reward)
+  expect_identical(res_no_val$best_trial, 2L)
   expect_no_warning(tt_no_val <- top_trials(compiled_override, k = 2L))
   expect_identical(nrow(tt_no_val), 2L)
   summary_no_val <- optimization_summary(compiled_override)
