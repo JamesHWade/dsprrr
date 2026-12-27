@@ -55,7 +55,7 @@ Training continues on the live Chat. Without this callback, Chats from
 \code{step} or \code{as_chat} must already refer to immutable policy versions.}
 
 \item{dir}{Directory where \code{\link[=rl_jsonl_backend]{rl_jsonl_backend()}} writes per-step \code{.jsonl}
-GRPO batch files.}
+GRPO batch files. Repeated step numbers receive a unique suffix.}
 
 \item{chat_factory}{Optional function \verb{function(session, model, template_chat)}
 used by \code{\link[=rl_jsonl_backend]{rl_jsonl_backend()}} to build an updated policy \code{Chat}.}

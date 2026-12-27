@@ -1430,3 +1430,30 @@ test_that("BootstrapFinetune unwraps list-column cells in data-frame array-of-ob
     '{"items":[{"name":"apple","tags":["red","green"]},{"name":"pear","tags":["yellow"]}]}'
   )
 })
+
+test_that("colliding training labels preserve each completed export", {
+  dir <- withr::local_tempdir()
+  backend <- finetune_jsonl_backend(dir)
+  write_job <- function(label, text) {
+    backend$start(
+      list(list(messages = list(list(role = "user", content = text)))),
+      "m",
+      list(),
+      list(job_name = label)
+    )
+  }
+  a <- write_job("a/b", "alpha")
+  b <- write_job("a b", "bravo")
+  expect_identical(basename(a$dataset_path), "a_b.jsonl")
+  expect_false(identical(a$id, b$id))
+  expect_match(readLines(a$dataset_path), "alpha")
+  expect_match(readLines(b$dataset_path), "bravo")
+  before <- list.files(dir, all.files = TRUE)
+  local_mocked_bindings(artifact_write_lines = function(lines, path) {
+    writeLines("partial", path)
+    stop("disk full")
+  })
+  expect_error(write_job("a/b", "gamma"), "disk full")
+  expect_identical(list.files(dir, all.files = TRUE), before)
+  expect_match(readLines(a$dataset_path), "alpha")
+})

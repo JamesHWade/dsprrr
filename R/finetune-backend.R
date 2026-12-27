@@ -27,7 +27,8 @@
 #'   returning an ellmer `Chat` pointing at the fine-tuned model, or `NULL`
 #'   when the backend only exports training data.
 #' @param dir Directory where [finetune_jsonl_backend()] writes `.jsonl`
-#'   training files. Created automatically if needed.
+#'   training files. Created automatically if needed. Reusing a label adds a
+#'   unique suffix to preserve earlier exports.
 #' @param chat_factory Optional function `function(job, template_chat = NULL)`
 #'   used by [finetune_jsonl_backend()] to build an ellmer `Chat` after export.
 #' @param api_key API key for [finetune_openai_backend()]. Defaults to
@@ -168,11 +169,47 @@ finetune_job_summary <- function(job) {
   )
 }
 
-#' Write chat-SFT records to a JSONL file
-#' @noRd
-write_finetune_jsonl <- function(dataset, path) {
-  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-  lines <- vapply(
+# Keep the conventional basename on the first export. Concurrent writers
+# reserve their own destination before staging in the same directory.
+publish_training_jsonl <- function(lines, path) {
+  force(lines)
+  directory <- dirname(path)
+  stem <- tools::file_path_sans_ext(basename(path))
+  reserve <- function(candidate) {
+    !file.exists(candidate) &&
+      dir.create(paste0(candidate, ".lock"), showWarnings = FALSE)
+  }
+  if (!reserve(path)) {
+    path <- tempfile(paste0(stem, "-"), tmpdir = directory, fileext = ".jsonl")
+    if (!reserve(path)) {
+      cli::cli_abort(
+        "Could not reserve a training file in {.path {directory}}.",
+        class = "dsprrr_artifact_io_error"
+      )
+    }
+  }
+  on.exit(unlink(paste0(path, ".lock"), recursive = TRUE), add = TRUE)
+  stage <- artifact_private_stage(path)
+  on.exit(unlink(stage), add = TRUE)
+  artifact_write_lines(lines, stage)
+  if (
+    !identical(
+      readLines(stage, warn = FALSE, encoding = "UTF-8"),
+      unname(lines)
+    ) ||
+      file.exists(path) ||
+      !file.rename(stage, path)
+  ) {
+    cli::cli_abort(
+      "Could not publish training file {.path {path}}.",
+      class = "dsprrr_artifact_io_error"
+    )
+  }
+  normalizePath(path, mustWork = TRUE)
+}
+
+finetune_jsonl_lines <- function(dataset) {
+  vapply(
     dataset,
     function(record) {
       as.character(jsonlite::toJSON(
@@ -183,8 +220,6 @@ write_finetune_jsonl <- function(dataset, path) {
     },
     character(1)
   )
-  writeLines(lines, con = path, useBytes = TRUE)
-  invisible(path)
 }
 
 #' @rdname finetune_backend
@@ -217,12 +252,19 @@ finetune_jsonl_backend <- function(
       dir.create(dir, recursive = TRUE, showWarnings = FALSE)
       label <- gsub("[^A-Za-z0-9_.-]+", "_", metadata$job_name %||% "train")
       file_path <- file.path(dir, paste0(label, ".jsonl"))
-      write_finetune_jsonl(dataset, file_path)
+      file_path <- publish_training_jsonl(
+        finetune_jsonl_lines(dataset),
+        file_path
+      )
       job_id <- paste0(
         "jsonl-",
         substr(
           digest::digest(
-            list(file_path, length(dataset), target_model),
+            list(
+              file_path,
+              digest::digest(file = file_path, algo = "sha256"),
+              target_model
+            ),
             algo = "sha256"
           ),
           1L,
@@ -378,7 +420,7 @@ finetune_openai_backend <- function(
       key <- resolve_key()
       tmp_file <- tempfile(pattern = "dsprrr-openai-sft-", fileext = ".jsonl")
       on.exit(unlink(tmp_file), add = TRUE)
-      write_finetune_jsonl(dataset, tmp_file)
+      artifact_write_lines(finetune_jsonl_lines(dataset), tmp_file)
 
       rlang::check_installed(
         "curl",

@@ -1,5 +1,7 @@
 # dsprrr (development version)
 
+* `finetune_jsonl_backend()` and `rl_jsonl_backend()` now publish complete
+  files under distinct paths when a label or step number is reused (#319).
 * `KNNFewShot()` checks training and query embeddings for numeric, finite
   values and compatible dimensions before ranking or caching (#321).
 * `run_async()` waits for text-mode ReAct tools to finish before recording
