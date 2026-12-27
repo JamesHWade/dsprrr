@@ -918,3 +918,115 @@ test_that("BootstrapFinetune preserves singleton schema arrays and rejects submi
   )
   expect_identical(react_calls, 0L)
 })
+
+test_that("BootstrapFinetune unwraps list-column cells and validates teacher/student decision schemas", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  # 1. List-column inputs (e.g. character vector or multimodal Content) are unwrapped per row
+  img <- ellmer::ContentImageRemote("https://example.com/pic.png", "auto")
+  trainset_list <- tibble::tibble(
+    tags = list(c("alpha", "beta")),
+    image = list(img)
+  )
+  seen_args <- NULL
+  mod_list <- module(signature(
+    inputs = list(input("tags"), input("image")),
+    output_type = ellmer::type_object(answer = ellmer::type_string())
+  ))
+  captured_list <- NULL
+  cap_backend <- finetune_backend(
+    name = "cap_list",
+    start = function(dataset, target_model, train_kwargs, metadata) {
+      captured_list <<- dataset
+      new_finetune_job(
+        id = "ft-list",
+        backend = "cap_list",
+        status = "succeeded",
+        target_model = target_model,
+        fine_tuned_model = "ft:list"
+      )
+    }
+  )
+  compile(
+    mod_list,
+    BootstrapFinetune(backend = cap_backend),
+    trainset_list,
+    .llm = new_test_chat(chat_structured = function(...) {
+      seen_args <<- list(...)
+      list(answer = "ok")
+    })
+  )
+  # Image attachment must be detected directly as a ContentImageRemote (not wrapped in a list)
+  expect_true(any(vapply(
+    seen_args,
+    inherits,
+    logical(1),
+    "ellmer::ContentImageRemote"
+  )))
+  expect_length(captured_list, 1L)
+
+  # 2. Same decision kind but mismatched choice options / score levels are rejected upfront
+  student_choice <- module(signature(
+    inputs = list(input("text")),
+    output_type = ellmer::type_object(
+      verdict = ellmer::type_enum(c("accept", "reject"), "Verdict?")
+    )
+  )) |>
+    with_decisions(verdict = decision_choice())
+  teacher_choice <- module(signature(
+    inputs = list(input("text")),
+    output_type = ellmer::type_object(
+      verdict = ellmer::type_enum(c("yes", "no"), "Verdict?")
+    )
+  )) |>
+    with_decisions(verdict = decision_choice())
+
+  choice_calls <- 0L
+  expect_error(
+    compile(
+      student_choice,
+      BootstrapFinetune(backend = cap_backend),
+      data.frame(text = "sample", stringsAsFactors = FALSE),
+      teacher = teacher_choice,
+      .llm = new_test_chat(chat_structured = function(...) {
+        choice_calls <<- choice_calls + 1L
+        list(
+          verdict = list(
+            probabilities = list(yes = 0.9, no = 0.1),
+            confidence = 0.9
+          )
+        )
+      })
+    ),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+  expect_identical(choice_calls, 0L)
+
+  student_score <- module(signature(
+    inputs = list(input("text")),
+    output_type = ellmer::type_object(
+      severity = ellmer::type_enum(c("low", "medium", "high"), "Severity?")
+    )
+  )) |>
+    with_decisions(severity = decision_score())
+  teacher_score <- module(signature(
+    inputs = list(input("text")),
+    output_type = ellmer::type_object(
+      severity = ellmer::type_enum(c("low", "high"), "Severity?")
+    )
+  )) |>
+    with_decisions(severity = decision_score())
+
+  expect_error(
+    compile(
+      student_score,
+      BootstrapFinetune(backend = cap_backend),
+      data.frame(text = "sample", stringsAsFactors = FALSE),
+      teacher = teacher_score,
+      .llm = new_test_chat()
+    ),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+})

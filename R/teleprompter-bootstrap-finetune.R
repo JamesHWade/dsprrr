@@ -167,22 +167,62 @@ finetune_validate_target_decisions <- function(
     )
   }
   for (field in names(student_decisions)) {
-    if (
-      !identical(
-        student_decisions[[field]]$kind,
-        teacher_decisions[[field]]$kind
-      )
-    ) {
+    s_dec <- student_decisions[[field]]
+    t_dec <- teacher_decisions[[field]]
+    if (!identical(s_dec$kind, t_dec$kind)) {
       cli::cli_abort(
         c(
           "Decision-enabled student target {.val {path}} has incompatible teacher decision kind for {.field {field}}",
-          "x" = "Student uses {.val {student_decisions[[field]]$kind}}, teacher uses {.val {teacher_decisions[[field]]$kind}}."
+          "x" = "Student uses {.val {s_dec$kind}}, teacher uses {.val {t_dec$kind}}."
         ),
         class = "dsprrr_optimizer_ineligible_error"
       )
     }
+    if (isTRUE(t_dec$optional) && !isTRUE(s_dec$optional)) {
+      cli::cli_abort(
+        c(
+          "Decision-enabled student target {.val {path}} requires {.field {field}} while teacher marks it optional"
+        ),
+        class = "dsprrr_optimizer_ineligible_error"
+      )
+    }
+    if (identical(s_dec$kind, "choice")) {
+      s_vals <- as.character(s_dec$values %||% character())
+      t_vals <- as.character(t_dec$values %||% character())
+      if (!setequal(s_vals, t_vals)) {
+        cli::cli_abort(
+          c(
+            "Decision-enabled student target {.val {path}} has incompatible teacher choice options for {.field {field}}",
+            "x" = "Student expects {.val {s_vals}}, teacher produces {.val {t_vals}}."
+          ),
+          class = "dsprrr_optimizer_ineligible_error"
+        )
+      }
+    } else if (identical(s_dec$kind, "score")) {
+      s_vals <- as.character(s_dec$values %||% character())
+      t_vals <- as.character(t_dec$values %||% character())
+      if (!identical(s_vals, t_vals)) {
+        cli::cli_abort(
+          c(
+            "Decision-enabled student target {.val {path}} has incompatible teacher score levels for {.field {field}}",
+            "x" = "Student expects {.val {s_vals}}, teacher produces {.val {t_vals}}."
+          ),
+          class = "dsprrr_optimizer_ineligible_error"
+        )
+      }
+    }
   }
   invisible(NULL)
+}
+
+#' Extract a single dataset row's input cells, unwrapping list-columns
+#' @noRd
+finetune_extract_row_inputs <- function(row_df, input_names) {
+  cols <- intersect(input_names, names(row_df))
+  stats::setNames(
+    lapply(cols, function(col) row_df[[col]][[1L]]),
+    cols
+  )
 }
 
 #' Validate target module compatibility for chat training record formatting
@@ -547,7 +587,7 @@ compile_bootstrap_finetune <- function(
     }
 
     row_df <- trainset[row_idx, , drop = FALSE]
-    example_inputs <- as.list(row_df[intersect(input_names, names(row_df))])
+    example_inputs <- finetune_extract_row_inputs(row_df, input_names)
     collector <- new_predictor_trace_collector(teacher_targets)
     trace_count_before <- length(teacher_prog$state$traces %||% list())
 
