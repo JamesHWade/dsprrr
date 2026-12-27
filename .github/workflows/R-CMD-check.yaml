@@ -27,7 +27,8 @@ jobs:
           # macos-latest runs on Apple Silicon (ARM64) and passed qualification
           # in ~25 min; keep the 60-minute cap for cold-cache headroom.
           - {os: macos-latest,   r: 'release', timeout: 60}
-          - {os: windows-latest, r: 'release', timeout: 30}
+          # Windows can reach 30 minutes before vignette checks finish.
+          - {os: windows-latest, r: 'release', timeout: 45}
           - {os: ubuntu-latest,  r: 'release', timeout: 30}
           - {os: ubuntu-latest,  r: 'oldrel-1', timeout: 30}
 
