@@ -17,10 +17,18 @@ gepa_checkpoint_abort_unsupported <- function(message, path = NULL) {
   )
 }
 
-gepa_checkpoint_chat_identity <- function(chat, path) {
+gepa_checkpoint_chat_identity <- function(chat, path, registry = list()) {
+  registry_id <- artifact_registry_find(chat, registry)
+  if (!is.null(registry_id)) {
+    return(list(
+      kind = "registered_runtime_v1",
+      id_sha256 = optimizer_checkpoint_hash(registry_id),
+      interface_sha256 = artifact_runtime_interface(chat)
+    ))
+  }
   if (!cache_is_trusted_ellmer_chat(chat)) {
     gepa_checkpoint_abort_unsupported(
-      "Use an unmodified ellmer Chat so GEPA can fingerprint its request configuration.",
+      "Use an unmodified ellmer Chat (or register a custom Chat in checkpoint_registry) so GEPA can fingerprint its request configuration.",
       path
     )
   }
@@ -60,24 +68,52 @@ gepa_checkpoint_chat_identity <- function(chat, path) {
   )
 }
 
-gepa_checkpoint_leaf_modules <- function(program) {
-  module_leaf_nodes(program, cycles = "error")
+gepa_checkpoint_leaf_modules <- function(
+  program,
+  default_chat = get_default_chat(create = FALSE)
+) {
+  graph <- module_graph(program, cycles = "error")
+  # RLM passes its own resolved Chat explicitly to generate_action and extract.
+  # Their attached Chats are not independent task runtimes.
+  is_rlm <- vapply(graph$module, inherits, logical(1), "RLMModule")
+  for (path in graph$path[is_rlm]) {
+    graph <- graph[!startsWith(graph$path, paste0(path, "/")), , drop = FALSE]
+  }
+  parents <- match(graph$parent_path, graph$path)
+  leaves <- which(!seq_len(nrow(graph)) %in% parents)
+  nodes <- graph[leaves, , drop = FALSE]
+  nodes$chat <- lapply(leaves, function(i) {
+    chat <- graph$module[[i]]$chat
+    # ParallelModule scopes its Chat to branches without their own Chat.
+    # Walk outward so nested parallel branches use the closest scope.
+    while (is.null(chat) && !is.na(parents[[i]])) {
+      parent <- parents[[i]]
+      owner <- graph$module[[parent]]
+      if (
+        inherits(owner, "ParallelModule") && is.null(graph$module[[i]]$chat)
+      ) {
+        chat <- owner$chat
+      }
+      i <- parent
+    }
+    chat %||% default_chat
+  })
+  nodes
 }
 
 gepa_checkpoint_attach_default_chats <- function(program) {
-  graph <- gepa_checkpoint_leaf_modules(program)
-  needs_default <- vapply(
-    graph$module,
-    function(module) {
-      is.null(tryCatch(module$chat, error = function(e) NULL))
-    },
-    logical(1)
-  )
+  # Leave inherited Chats on their owners. Each row copies the entire graph.
+  graph <- gepa_checkpoint_leaf_modules(program, default_chat = NULL)
+  needs_default <- vapply(graph$chat, is.null, logical(1))
   if (!any(needs_default)) {
     return(program)
   }
   default_chat <- get_default_chat(create = FALSE)
   if (is.null(default_chat)) {
+    unbound <- graph$module[needs_default]
+    if (all(vapply(unbound, inherits, logical(1), "FnModule"))) {
+      return(program)
+    }
     cli::cli_abort(
       "No default Chat is available for GEPA checkpoint row evaluation",
       class = "dsprrr_optimizer_checkpoint_fingerprint_error"
@@ -93,19 +129,54 @@ gepa_checkpoint_attach_default_chats <- function(program) {
   program
 }
 
-gepa_checkpoint_task_runtime_identity <- function(program, .llm) {
+gepa_checkpoint_task_runtime_identity <- function(
+  program,
+  .llm,
+  registry = list()
+) {
+  graph <- gepa_checkpoint_leaf_modules(
+    program,
+    default_chat = .llm %||% get_default_chat(create = FALSE)
+  )
+  identity <- gepa_checkpoint_primary_runtime_identity(graph, .llm, registry)
+  # A compile-time override replaces the action Chat but not a separate
+  # Chat supplied for recursive RLM queries.
+  for (i in seq_len(nrow(graph))) {
+    module <- graph$module[[i]]
+    if (
+      inherits(module, "RLMModule") &&
+        module$max_llm_calls > 0L &&
+        !is.null(module$sub_lm)
+    ) {
+      path <- graph$path[[i]]
+      identity$sub_lm[[path]] <- gepa_checkpoint_chat_identity(
+        module$sub_lm,
+        paste0("task_runtime.", path, ".sub_lm"),
+        registry = registry
+      )
+    }
+  }
+  identity
+}
+
+gepa_checkpoint_primary_runtime_identity <- function(graph, .llm, registry) {
   if (!is.null(.llm)) {
     return(list(
       kind = "override",
-      runtime = gepa_checkpoint_chat_identity(.llm, "task_runtime.override")
+      runtime = gepa_checkpoint_chat_identity(
+        .llm,
+        "task_runtime.override",
+        registry = registry
+      )
     ))
   }
 
-  graph <- gepa_checkpoint_leaf_modules(program)
-  default_chat <- get_default_chat(create = FALSE)
   identities <- lapply(seq_len(nrow(graph)), function(index) {
     module <- graph$module[[index]]
-    chat <- tryCatch(module$chat, error = function(e) NULL) %||% default_chat
+    chat <- graph$chat[[index]]
+    if (is.null(chat) && inherits(module, "FnModule")) {
+      return(list(kind = "deterministic_fn"))
+    }
     if (is.null(chat)) {
       cli::cli_abort(
         c(
@@ -118,7 +189,8 @@ gepa_checkpoint_task_runtime_identity <- function(program, .llm) {
     }
     gepa_checkpoint_chat_identity(
       chat,
-      paste0("task_runtime.", graph$path[[index]])
+      paste0("task_runtime.", graph$path[[index]]),
+      registry = registry
     )
   })
   names(identities) <- graph$path
@@ -126,34 +198,17 @@ gepa_checkpoint_task_runtime_identity <- function(program, .llm) {
 }
 
 gepa_checkpoint_supported_program <- function(program) {
-  modules <- named_modules(
-    program,
-    include_root = TRUE,
-    aliases = FALSE,
-    boundaries = "cross",
-    cycles = "error"
-  )
-  classes <- vapply(modules, function(module) class(module)[[1L]], character(1))
-  unsupported <- which(!classes %in% c("PredictModule", "PipelineModule"))
-  if (length(unsupported) > 0L) {
-    gepa_checkpoint_abort_unsupported(
-      paste(
-        "Checkpointed GEPA supports Predict leaves and built-in predictor",
-        "pipelines only."
-      ),
-      names(modules)[unsupported[[1L]]]
-    )
-  }
+  module_graph_check_program(program)
   specs <- gepa_program_component_specs(program)
   if (
     any(vapply(
       specs,
-      function(spec) !identical(spec$kind, "instructions"),
+      function(spec) !spec$kind %in% c("instructions", "module_src"),
       logical(1)
     ))
   ) {
     gepa_checkpoint_abort_unsupported(
-      "Flex source components are not supported by the first GEPA resume slice."
+      "Checkpointed GEPA only supports instruction and Flex source components."
     )
   }
   if (length(specs) == 0L) {
@@ -171,7 +226,7 @@ gepa_checkpoint_supported_program <- function(program) {
     ))
   ) {
     gepa_checkpoint_abort_unsupported(
-      "Only scalar text instructions can be resumed."
+      "Only scalar text component values can be resumed."
     )
   }
   specs
@@ -246,7 +301,7 @@ gepa_checkpoint_decode_candidate <- function(
       !is.list(component) ||
         !identical(names(component), c("id", "kind", "path", "value")) ||
         !identical(component$id, id) ||
-        !identical(component$kind, "instructions") ||
+        !identical(component$kind, spec$kind) ||
         !identical(component$path, spec$path) ||
         !is.character(component$value) ||
         length(component$value) != 1L ||
@@ -1284,7 +1339,9 @@ gepa_validate_active_proposal <- function(
     "selector_context",
     "mutation",
     "merge_invocation_delta",
-    "lineage_merge_delta"
+    "lineage_merge_delta",
+    "staged_candidate",
+    "next_component_index"
   )
   valid <- gepa_is_named_record(proposal, expected_proposal) &&
     gepa_is_scalar_string(
@@ -1298,8 +1355,12 @@ gepa_validate_active_proposal <- function(
     gepa_is_scalar_string(proposal$parent2_id) &&
     rlang::is_bool(proposal$mutation) &&
     (is.null(proposal$component_id) ||
-      (gepa_is_scalar_string(proposal$component_id) &&
-        proposal$component_id %in% names(component_specs))) &&
+      (is.character(proposal$component_id) &&
+        length(proposal$component_id) >= 1L &&
+        !anyNA(proposal$component_id) &&
+        all(nzchar(proposal$component_id)) &&
+        !anyDuplicated(proposal$component_id) &&
+        all(proposal$component_id %in% names(component_specs)))) &&
     identical(isTRUE(proposal$mutation), !is.null(proposal$component_id)) &&
     gepa_is_scalar_string(proposal$unit_id) &&
     identical(isTRUE(proposal$mutation), nzchar(proposal$unit_id)) &&
@@ -1309,9 +1370,22 @@ gepa_validate_active_proposal <- function(
       proposal$lineage_merge_delta,
       min = 0L,
       max = proposal$merge_invocation_delta
-    )
+    ) &&
+    gepa_is_scalar_int(
+      proposal$next_component_index,
+      min = 1L,
+      max = max(1L, length(proposal$component_id)) + 1L
+    ) &&
+    (is.null(proposal$staged_candidate) || proposal$next_component_index > 1L)
   if (!valid) {
     gepa_checkpoint_malformed("GEPA checkpoint active proposal is malformed")
+  }
+  if (!is.null(proposal$staged_candidate)) {
+    gepa_checkpoint_decode_candidate(
+      proposal$staged_candidate,
+      program,
+      component_specs
+    )
   }
   candidate <- gepa_checkpoint_decode_candidate(
     proposal$candidate,

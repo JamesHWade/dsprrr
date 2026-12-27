@@ -2560,3 +2560,225 @@ test_that("MIPRO replays one durable trial after failure between append and chec
     "partial"
   ))
 })
+
+test_that("optimizer_eval_program() sizes chunks from effective concurrency", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  program <- module(signature("question -> answer"))
+  dataset <- data.frame(
+    question = paste0("q", 1:4),
+    answer = paste0("a", 1:4),
+    stringsAsFactors = FALSE
+  )
+
+  # Custom Chat falls back to sequential execution -> 1-row chunks so a row-1
+  # error limit stops immediately after 1 row instead of overshooting by
+  # num_threads rows.
+  calls_seq <- 0L
+  custom_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      calls_seq <<- calls_seq + 1L
+      list(answer = "a1")
+    }
+  )
+  control_seq <- optimizer_control(num_threads = 4L, max_errors = 1L)
+  budget_seq <- new_optimizer_budget(control_seq)
+
+  eval_seq <- suppressWarnings(optimizer_eval_program(
+    program,
+    dataset,
+    function(prediction, expected_row) stop("boom"),
+    .llm = custom_chat,
+    control = control_seq,
+    budget = budget_seq,
+    stage = "seq_fallback",
+    unit_id = "unit:seq"
+  ))
+  expect_identical(calls_seq, 1L)
+  expect_identical(eval_seq@n_errors, 1L)
+  expect_true(optimizer_budget_stopped(budget_seq))
+
+  # When effective concurrency is genuinely > 1, chunks use effective_workers
+  observed_chunk_sizes <- integer()
+  testthat::local_mocked_bindings(
+    normalize_concurrency_runtime = function(
+      control,
+      .llm = NULL,
+      .chat = .llm
+    ) {
+      list(
+        effective_backend = "ellmer",
+        effective_workers = 2L,
+        requested_backend = control$backend,
+        fallback_reason = NA_character_
+      )
+    },
+    eval_program = function(program, dataset, metric, .llm = NULL, ...) {
+      observed_chunk_sizes <<- c(observed_chunk_sizes, nrow(dataset))
+      n <- nrow(dataset)
+      EvalResult(
+        examples = data.frame(
+          score = rep(1, n),
+          error = rep(NA_character_, n),
+          predicted = dataset$answer,
+          feedback = rep(NA_character_, n)
+        ),
+        mean_score = 1,
+        n_evaluated = as.integer(n),
+        n_errors = 0L,
+        provider_calls = as.integer(n),
+        metric_calls = as.integer(n),
+        provider_usage_unknown = FALSE,
+        token_usage_unknown = FALSE
+      )
+    },
+    .package = "dsprrr"
+  )
+  control_par <- optimizer_control(num_threads = 4L)
+  budget_par <- new_optimizer_budget(control_par)
+  eval_par <- optimizer_eval_program(
+    program,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = budget_par,
+    stage = "par_chunk",
+    unit_id = "unit:par"
+  )
+  expect_identical(observed_chunk_sizes, c(2L, 2L))
+  expect_identical(eval_par@n_evaluated, 4L)
+
+  # Unsupported batch modules (e.g., PipelineModule, with_decisions()) fall back
+  # to 1-row evaluation even when the Chat supports parallel execution.
+  pipe_program <- pipeline(
+    module(signature("question -> draft")),
+    module(signature("draft -> answer"))
+  )
+  observed_chunk_sizes <- integer()
+  budget_pipe <- new_optimizer_budget(control_par)
+  eval_pipe <- optimizer_eval_program(
+    pipe_program,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = budget_pipe,
+    stage = "pipe_seq",
+    unit_id = "unit:pipe"
+  )
+  expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
+  expect_identical(eval_pipe@n_evaluated, 4L)
+
+  dec_program <- module(signature(
+    inputs = list(input("question")),
+    output_type = ellmer::type_object(
+      urgent = ellmer::type_boolean("Urgent?")
+    )
+  )) |>
+    with_decisions(urgent = decision_bool())
+  observed_chunk_sizes <- integer()
+  budget_dec <- new_optimizer_budget(control_par)
+  optimizer_eval_program(
+    dec_program,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = budget_dec,
+    stage = "dec_seq",
+    unit_id = "unit:dec"
+  )
+  expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
+
+  # Unsupported Flex sources (executable R and multi-step declarative) also fall
+  # back to 1-row sequential evaluation, while 1-step declarative Flex chunks.
+  flex_r_program <- suppressWarnings(flex(
+    "question -> answer",
+    module_src = "forward <- function(question) list(answer = question)",
+    interpreter_factory = r_code_runner,
+    source_format = "r",
+    require_sandbox = FALSE
+  ))
+  observed_chunk_sizes <- integer()
+  optimizer_eval_program(
+    flex_r_program,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = new_optimizer_budget(control_par),
+    stage = "flex_r_seq",
+    unit_id = "unit:flex_r"
+  )
+  expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
+
+  flex_two_step_src <- jsonlite::toJSON(
+    list(
+      schema_version = 1L,
+      steps = list(
+        list(
+          name = "draft",
+          primitive = "predict",
+          signature = "question -> draft",
+          inputs = list(question = "$input.question")
+        ),
+        list(
+          name = "finish",
+          primitive = "predict",
+          signature = "draft -> answer",
+          inputs = list(draft = "$step.draft.draft")
+        )
+      ),
+      outputs = list(answer = "$step.finish.answer")
+    ),
+    auto_unbox = TRUE
+  )
+  flex_two_step <- suppressWarnings(flex(
+    "question -> answer",
+    module_src = as.character(flex_two_step_src)
+  ))
+  observed_chunk_sizes <- integer()
+  optimizer_eval_program(
+    flex_two_step,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = new_optimizer_budget(control_par),
+    stage = "flex_two_step_seq",
+    unit_id = "unit:flex_two_step"
+  )
+  expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
+
+  flex_one_step <- suppressWarnings(flex("question -> answer"))
+  observed_chunk_sizes <- integer()
+  optimizer_eval_program(
+    flex_one_step,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = new_optimizer_budget(control_par),
+    stage = "flex_one_step_par",
+    unit_id = "unit:flex_one_step"
+  )
+  expect_identical(observed_chunk_sizes, c(2L, 2L))
+
+  # Zero-input single-step declarative Flex falls back to sequential rows
+  flex_zero_input <- suppressWarnings(flex("-> answer"))
+  observed_chunk_sizes <- integer()
+  optimizer_eval_program(
+    flex_zero_input,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = new_optimizer_budget(control_par),
+    stage = "flex_zero_input_seq",
+    unit_id = "unit:flex_zero_input"
+  )
+  expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
+})

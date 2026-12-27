@@ -2012,3 +2012,150 @@ test_that("GEPA minibatch promotion preserves live predictions and traces for se
   meta <- gepa_test_metadata(optimized)
   expect_equal(meta$best_scores[["secondary"]], 1)
 })
+
+test_that("gepa_merge_subsample_records is tied to candidate_id and cleared on mutation/crossover", {
+  p1 <- module(signature("x -> y", instructions = "step1"))
+  p2 <- module(signature("y -> z", instructions = "step2"))
+  pipe <- pipeline(p1, p2)
+
+  base_cand <- dsprrr:::gepa_component_candidate(pipe)
+  cand_id <- dsprrr:::gepa_component_candidate_id(base_cand)
+  attr(base_cand, "gepa_merge_subsample_records") <- list(
+    candidate_id = cand_id,
+    records = list(list(row_index = 1L, score = 1))
+  )
+
+  # Crossover drops the merge-gate subsample attribute
+  other_cand <- base_cand
+  other_cand$components[[1L]]$value <- "other1"
+  crossed <- dsprrr:::gepa_crossover_component_candidates(base_cand, other_cand)
+  expect_null(attr(crossed, "gepa_merge_subsample_records", exact = TRUE))
+
+  # Mutation drops the merge-gate subsample attribute when components change
+  make_refl <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(...) {
+        list(instructions = "mutated_step1", rationale = "r")
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) make_refl())
+    ch
+  }
+  mutated <- dsprrr:::gepa_mutate_component_candidate(
+    base_cand,
+    program = pipe,
+    failed_examples = list(),
+    .llm = make_refl(),
+    component_id = names(base_cand$components)[[1L]]
+  )
+  expect_false(identical(
+    dsprrr:::gepa_component_candidate_id(mutated),
+    cand_id
+  ))
+  expect_null(attr(mutated, "gepa_merge_subsample_records", exact = TRUE))
+})
+
+test_that("GEPA retains a fully evaluated merge when the merge gate exhausts metric budget", {
+  p1 <- module(signature("x -> mid", instructions = "base1"))
+  p2 <- module(signature("mid -> y", instructions = "base2"))
+  pipe <- pipeline(p1, p2)
+
+  dataset <- tibble::tibble(x = c("a", "b"), y = c("a", "b"))
+
+  # Score depends on both components:
+  # base1 + base2 -> 0.0
+  # good1 + base2 -> 0.5
+  # base1 + good2 -> 0.5
+  # good1 + good2 (merged!) -> 1.0
+  score_for <- function(i1, i2) {
+    as.numeric(grepl("good1", i1, fixed = TRUE)) *
+      0.5 +
+      as.numeric(grepl("good2", i2, fixed = TRUE)) * 0.5
+  }
+
+  chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      is_step1 <- "mid" %in% names(type@properties)
+      if (is_step1) {
+        tag <- if (grepl("good1", prompt, fixed = TRUE)) "good1" else "base1"
+        list(mid = tag)
+      } else {
+        tag1 <- if (grepl("good1", prompt, fixed = TRUE)) "good1" else "base1"
+        tag2 <- if (grepl("good2", prompt, fixed = TRUE)) "good2" else "base2"
+        list(y = paste(tag1, tag2))
+      }
+    }
+  )
+
+  metric <- function(pred, row) {
+    score_for(pred$y, pred$y)
+  }
+
+  mut_n <- 0L
+  make_refl <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(prompt, ...) {
+        mut_n <<- mut_n + 1L
+        if (grepl("base1", prompt, fixed = TRUE)) {
+          list(instructions = "good1", rationale = "fix step 1")
+        } else {
+          list(instructions = "good2", rationale = "fix step 2")
+        }
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) make_refl())
+    ch
+  }
+
+  run_merge <- function(score, control, seed = 1L) {
+    compile(
+      pipe,
+      GEPA(
+        metric = score,
+        population_size = 3L,
+        generations = 2L,
+        crossover_rate = 1,
+        mutation_rate = 0,
+        use_merge = TRUE,
+        max_merge_invocations = 5L,
+        seed = seed,
+        verbose = FALSE
+      ),
+      dataset,
+      .llm = chat,
+      .reflection_llm = make_refl(),
+      control = control
+    )
+  }
+
+  # Three initial candidates and one merge evaluate two rows each.
+  optimized <- run_merge(metric, optimizer_control(max_metric_calls = 8L))
+  meta <- gepa_test_metadata(optimized)
+  expect_identical(meta$budget_summary$trials, 4L)
+  expect_equal(meta$best_scores[[1L]], 1)
+  expect_identical(optimized$steps[[1L]]@module$signature@instructions, "good1")
+  expect_identical(optimized$steps[[2L]]@module$signature@instructions, "good2")
+
+  # With this seed the first child is a merge of complementary parents.
+  promoted <- run_merge(metric, optimizer_control(max_trials = 4L), seed = 2L)
+  promoted_meta <- gepa_test_metadata(promoted)
+  expect_identical(promoted_meta$budget_summary$trials, 4L)
+  expect_identical(promoted_meta$budget_summary$metric_calls, 8L)
+  expect_equal(promoted_meta$best_scores[[1L]], 1)
+
+  # A worse merge spends the last trial. No fallback child may run.
+  reject_merge <- function(pred, row) {
+    score <- metric(pred, row)
+    if (score == 1) 0 else score
+  }
+  rejected <- run_merge(
+    reject_merge,
+    optimizer_control(max_trials = 4L),
+    seed = 2L
+  )
+  rejected_meta <- gepa_test_metadata(rejected)
+  expect_identical(rejected_meta$budget_summary$trials, 4L)
+  expect_identical(rejected_meta$budget_summary$metric_calls, 8L)
+  expect_identical(rejected_meta$stop_reason$stage, "gepa_merge_gate")
+  expect_equal(rejected_meta$best_scores[[1L]], 0.5)
+})

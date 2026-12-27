@@ -1233,3 +1233,286 @@ test_that("GEPA minibatch_size subsamples separate discovery trainset with accur
   # Generation 2 reflection receives exact trainset failure row inputs
   expect_true(any(grepl("train_q", seen_reflection_prompts, fixed = TRUE)))
 })
+
+test_that("GEPA auto presets and max_full_evals drive budget-bounded search", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  expect_error(
+    compile(
+      module(signature("question -> answer")),
+      GEPA(
+        metric = metric_exact_match(field = "answer"),
+        auto = "light",
+        max_full_evals = 2L,
+        verbose = FALSE
+      ),
+      data.frame(question = c("q1", "q2"), answer = c("a1", "a2")),
+      .llm = new_test_chat(
+        chat_structured = function(prompt, type, ...) list(answer = "a1")
+      ),
+      .reflection_llm = gepa_test_reflection_chat("Improved")
+    ),
+    class = "dsprrr_gepa_config_error"
+  )
+
+  # max_full_evals = 2 on 2-row valset -> max_metric_calls = 4L
+  eval_calls <- 0L
+  task_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      eval_calls <<- eval_calls + 1L
+      list(
+        answer = if (grepl("Improved", prompt, fixed = TRUE)) "yes" else "no"
+      )
+    }
+  )
+  tp_budget <- GEPA(
+    metric = metric_exact_match(field = "answer"),
+    population_size = 3L,
+    generations = 5L,
+    max_full_evals = 2L,
+    seed = 7L,
+    verbose = FALSE
+  )
+  expect_message(print(tp_budget), "max_full_evals")
+
+  compiled <- compile(
+    module(signature("question -> answer", instructions = "Base")),
+    tp_budget,
+    data.frame(question = c("q1", "q2"), answer = c("yes", "yes")),
+    .llm = task_chat,
+    .reflection_llm = gepa_test_reflection_chat("Improved")
+  )
+  res <- optimization_result(compiled)
+  expect_true(res$extensions$gepa$budget_driven)
+  expect_identical(res$extensions$gepa$max_full_evals, 2L)
+  expect_lte(res$budget$metric_calls, 4L)
+  expect_identical(res$budget$limits$max_metric_calls, 4L)
+
+  # auto = "light" resolves default budget and minibatch_size = 3 on >3 rows
+  tp_auto <- GEPA(
+    metric = metric_exact_match(field = "answer"),
+    auto = "light",
+    seed = 9L,
+    verbose = FALSE
+  )
+  expect_message(print(tp_auto), "auto")
+  compiled_auto <- compile(
+    module(signature("question -> answer", instructions = "Base")),
+    tp_auto,
+    data.frame(question = paste0("q", 1:4), answer = rep("yes", 4)),
+    .llm = task_chat,
+    .reflection_llm = gepa_test_reflection_chat("Improved")
+  )
+  auto_res <- optimization_result(compiled_auto)
+  expect_true(auto_res$extensions$gepa$budget_driven)
+  expect_identical(auto_res$extensions$gepa$auto, "light")
+  expect_identical(auto_res$extensions$gepa$minibatch_size, 3L)
+  expect_identical(auto_res$budget$limits$max_metric_calls, 24L)
+})
+
+test_that("GEPA cached subsample merge gate rejects worse merges and caches probes", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  step1 <- module(signature("question -> draft", instructions = "s1_base"))
+  step2 <- module(signature("draft -> answer", instructions = "s2_base"))
+  program <- pipeline(step1, step2)
+  dataset <- data.frame(
+    question = c("q1", "q2", "q3", "q4"),
+    answer = c("a1", "a2", "a3", "a4")
+  )
+
+  # Construct ancestor + two complementary parents
+  ancestor <- dsprrr:::gepa_component_candidate(program)
+  ancestor_id <- dsprrr:::gepa_component_candidate_id(ancestor)
+  ids <- names(ancestor$components)
+
+  p1 <- ancestor
+  p1$components[[ids[[1L]]]]$value <- "s1_good"
+  p1 <- dsprrr:::gepa_set_component_candidate_lineage(
+    p1,
+    parents = ancestor_id,
+    tag = "reflective_mutation"
+  )
+  p2 <- ancestor
+  p2$components[[ids[[2L]]]]$value <- "s2_good"
+  p2 <- dsprrr:::gepa_set_component_candidate_lineage(
+    p2,
+    parents = ancestor_id,
+    tag = "reflective_mutation"
+  )
+
+  make_eval <- function(scores) {
+    dsprrr:::EvalResult(
+      examples = tibble::tibble(
+        row_id = seq_along(scores),
+        score = scores,
+        error = rep(NA_character_, length(scores)),
+        predicted = as.list(rep("x", length(scores))),
+        feedback = rep(NA_character_, length(scores))
+      ),
+      mean_score = mean(scores),
+      n_evaluated = length(scores),
+      n_errors = 0L
+    )
+  }
+
+  parent1_rec <- list(
+    candidate_id = dsprrr:::gepa_component_candidate_id(p1),
+    candidate = p1,
+    scores = c(quality = 0.5),
+    primary_eval = make_eval(c(1, 1, 0, 0)),
+    generation = 1L,
+    index = 2L
+  )
+  parent2_rec <- list(
+    candidate_id = dsprrr:::gepa_component_candidate_id(p2),
+    candidate = p2,
+    scores = c(quality = 0.5),
+    primary_eval = make_eval(c(0, 0, 1, 1)),
+    generation = 1L,
+    index = 3L
+  )
+  ancestor_rec <- list(
+    candidate_id = ancestor_id,
+    candidate = ancestor,
+    scores = c(quality = 0.25),
+    primary_eval = make_eval(c(1, 0, 0, 0)),
+    generation = 1L,
+    index = 1L
+  )
+  registry <- dsprrr:::gepa_component_candidate_registry(list(
+    ancestor_rec,
+    parent1_rec,
+    parent2_rec
+  ))
+  merged <- dsprrr:::gepa_merge_component_candidates(
+    p1,
+    p2,
+    registry = registry,
+    parent1_score = 0.5,
+    parent2_score = 0.5
+  )
+  expect_false(is.null(merged))
+
+  # Case A: merged improves on subsample -> accepted and cached
+  probe_calls <- 0L
+  good_chat <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      probe_calls <<- probe_calls + 1L
+      if ("draft" %in% names(type@properties)) {
+        list(draft = "ok")
+      } else {
+        list(answer = "a1")
+      }
+    }
+  )
+  always_one <- function(prediction, expected) 1
+  cache_env <- new.env(parent = emptyenv())
+  budget <- dsprrr:::new_optimizer_budget(dsprrr:::optimizer_control())
+
+  gate1 <- dsprrr:::gepa_gate_merged_candidate(
+    merged = merged,
+    parent1 = parent1_rec,
+    parent2 = parent2_rec,
+    program = program,
+    validation_dataset = dataset,
+    primary_metric = always_one,
+    .task_llm = good_chat,
+    control = dsprrr:::optimizer_control(),
+    budget = budget,
+    merge_subsample_size = 2L,
+    merge_eval_cache = cache_env,
+    unit_id = "gepa:test:merge_gate:1"
+  )
+  expect_true(gate1$accepted)
+  expect_false(gate1$cached)
+  expect_identical(probe_calls, 4L) # 2 rows x 2 pipeline steps
+
+  # Second call with same merged candidate hits cache -> 0 extra LLM calls
+  gate2 <- dsprrr:::gepa_gate_merged_candidate(
+    merged = merged,
+    parent1 = parent1_rec,
+    parent2 = parent2_rec,
+    program = program,
+    validation_dataset = dataset,
+    primary_metric = always_one,
+    .task_llm = good_chat,
+    control = dsprrr:::optimizer_control(),
+    budget = budget,
+    merge_subsample_size = 2L,
+    merge_eval_cache = cache_env,
+    unit_id = "gepa:test:merge_gate:2"
+  )
+  expect_true(gate2$accepted)
+  expect_true(gate2$cached)
+  expect_identical(probe_calls, 4L)
+  expect_identical(budget$trials, 0L)
+
+  # Case B: merged scores 0 < max(parent subscores) -> rejected
+  budget <- new_optimizer_budget(optimizer_control(max_trials = 1L))
+  gate_bad <- dsprrr:::gepa_gate_merged_candidate(
+    merged = merged,
+    parent1 = parent1_rec,
+    parent2 = parent2_rec,
+    program = program,
+    validation_dataset = dataset,
+    primary_metric = function(prediction, expected) 0,
+    .task_llm = good_chat,
+    control = dsprrr:::optimizer_control(),
+    budget = budget,
+    merge_subsample_size = 2L,
+    merge_eval_cache = new.env(parent = emptyenv()),
+    unit_id = "gepa:test:merge_gate:3"
+  )
+  expect_false(gate_bad$accepted)
+  expect_identical(budget$trials, 1L)
+  expect_identical(budget$stop_reason$code, "max_trials")
+  expect_false(optimizer_budget_preflight(budget, "fallback"))
+
+  # If mutation changes an accepted merge, its rows cannot be promoted.
+  testthat::local_mocked_bindings(
+    gepa_merge_component_candidates = function(...) merged,
+    gepa_mutate_component_candidate = function(...) ancestor,
+    .package = "dsprrr"
+  )
+  parent1_rec$complete <- TRUE
+  budget <- new_optimizer_budget(optimizer_control(max_trials = 1L))
+  population <- gepa_next_component_generation(
+    records = list(parent1_rec),
+    program = program,
+    population_size = 3L,
+    mutation_rate = 1,
+    crossover_rate = 1,
+    selection = "current_best",
+    .llm = NULL,
+    budget = budget,
+    generation = 2L,
+    validation_dataset = dataset,
+    primary_metric = always_one,
+    .task_llm = good_chat,
+    merge_subsample_size = 2L
+  )
+  expect_identical(attr(population, "merge_gate_acceptances"), 1L)
+  expect_identical(budget$trials, 1L)
+  expect_identical(budget$stop_reason$code, "max_trials")
+})
+
+test_that("gepa_component_semantics accurately describes checkpoint resume support", {
+  sem <- dsprrr:::gepa_component_semantics()
+  expect_false(grepl(
+    "not yet implemented",
+    sub("inference-time.*", "", sem$note)
+  ))
+  expect_true(grepl("checkpoint", sem$note, ignore.case = TRUE))
+  expect_true(sem$merge_subsample_gate)
+  expect_true(sem$budget_driven_search)
+  expect_true(
+    dsprrr:::gepa_component_semantics(
+      fine_grained_resume = TRUE
+    )$fine_grained_resume
+  )
+})

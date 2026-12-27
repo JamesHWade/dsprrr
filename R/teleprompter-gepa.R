@@ -51,14 +51,16 @@
 #'
 #' ## Differences from DSPy's GEPA
 #'
-#' This is an adapted implementation. It keeps reflective rewriting guided by
+#' This is an adapted implementation. It supports reflective rewriting guided by
 #' failures and feedback, per-row winner frontiers, component selection,
-#' lineage-aware merges and Pareto selection over several metrics, but runs a
-#' fixed number of generations instead of DSPy's budget-driven search.
-#' Checkpoint resume is available for sequential searches with the
-#' `round_robin` component selector over plain `Predict` leaves and built-in
-#' predictor pipelines. Checkpointed predictions must be plain data. Flex
-#' modules, other component selectors, custom module types, custom Chats,
+#' lineage-aware merges gated by cached subsample checks, Pareto selection over
+#' several metrics, single-pass multi-metric scoring, minibatch screening, and
+#' budget-driven search via `auto` (`"light"`, `"medium"`, `"heavy"`) or
+#' `max_full_evals` alongside fixed `population_size` / `generations` runs.
+#' Checkpoint resume supports `Predict`, `Pipeline`, `Flex`, and composite
+#' modules with `"round_robin"`, `"all"`, and custom component selectors, as
+#' well as `num_threads > 1` chunked evaluation and registered custom runtimes.
+#' Checkpointed predictions must be plain data. Unregistered custom Chats,
 #' Chats with tools, and Chats with existing conversation turns are rejected
 #' before provider work. Checkpointed searches with mutable components require
 #' at least one validation row, using `trainset` when `valset` is omitted.
@@ -112,7 +114,15 @@
 #' @param minibatch_size Optional positive integer minibatch size for discovery
 #'   failure mining and screening newly mutated/merged children before full
 #'   validation evaluation. `NULL` (the default) evaluates every candidate on
-#'   the full dataset.
+#'   the full dataset (or defaults to `3L` when `auto` is set and the dataset
+#'   has more than 3 rows).
+#' @param auto Optional budget-driven search preset matching DSPy GEPA:
+#'   `"light"` (6 full-eval budget), `"medium"` (12 full-eval budget), or
+#'   `"heavy"` (18 full-eval budget). Mutually exclusive with `max_full_evals`.
+#'   When `NULL` (the default), GEPA runs fixed `population_size` and
+#'   `generations`.
+#' @param max_full_evals Optional positive integer specifying the budget-driven
+#'   search cap in full-validation equivalents. Mutually exclusive with `auto`.
 #' @param mutation_rate Probability that a child is rewritten by reflection
 #'   (default `0.1`).
 #' @param crossover_rate Probability that a child combines two parents
@@ -280,9 +290,126 @@ GEPA <- S7::new_class(
       whole_number = TRUE,
       min = 1L,
       message = "minibatch_size must be a positive integer or NULL"
+    ),
+    auto = S7::new_property(
+      S7::class_any,
+      default = NULL,
+      validator = function(value) {
+        if (is.null(value)) {
+          return(NULL)
+        }
+        if (
+          !is.character(value) ||
+            length(value) != 1L ||
+            is.na(value) ||
+            !value %in% c("light", "medium", "heavy")
+        ) {
+          return("auto must be 'light', 'medium', 'heavy', or NULL")
+        }
+        NULL
+      }
+    ),
+    max_full_evals = prop_optional_seed(
+      default = NULL,
+      whole_number = TRUE,
+      min = 1L,
+      message = "max_full_evals must be a positive integer or NULL"
     )
   )
 )
+
+gepa_resolve_budget_config <- function(
+  teleprompter,
+  control,
+  discovery_dataset,
+  validation_dataset,
+  metrics
+) {
+  auto <- gepa_teleprompter_property(teleprompter, "auto", NULL)
+  max_full_evals <- gepa_teleprompter_property(
+    teleprompter,
+    "max_full_evals",
+    NULL
+  )
+  if (!is.null(auto) && !is.null(max_full_evals)) {
+    cli::cli_abort(
+      "Specify at most one of {.arg auto} and {.arg max_full_evals}",
+      class = "dsprrr_gepa_config_error"
+    )
+  }
+  if (is.null(auto) && is.null(max_full_evals)) {
+    return(list(
+      teleprompter = teleprompter,
+      control = control,
+      budget_driven = FALSE,
+      effective_max_full_evals = NULL
+    ))
+  }
+
+  presets <- list(
+    light = list(full_evals = 6L, pop = 4L, gens = 10L),
+    medium = list(full_evals = 12L, pop = 6L, gens = 20L),
+    heavy = list(full_evals = 18L, pop = 8L, gens = 30L)
+  )
+  resolved_full_evals <- if (!is.null(auto)) {
+    presets[[auto]]$full_evals
+  } else {
+    as.integer(max_full_evals)
+  }
+
+  effective_minibatch <- gepa_teleprompter_property(
+    teleprompter,
+    "minibatch_size",
+    NULL
+  )
+  if (is.null(effective_minibatch) && !is.null(auto)) {
+    if (nrow(validation_dataset) > 3L) {
+      effective_minibatch <- 3L
+    }
+  }
+
+  n_val <- max(1L, nrow(validation_dataset))
+  n_metrics <- max(1L, length(metrics))
+  discovery_overhead <- if (identical(discovery_dataset, validation_dataset)) {
+    0L
+  } else {
+    min(
+      effective_minibatch %||% nrow(discovery_dataset),
+      nrow(discovery_dataset)
+    )
+  }
+  evals_per_full <- n_val * n_metrics + discovery_overhead
+  computed_metric_calls <- as.integer(max(
+    1L,
+    resolved_full_evals * evals_per_full
+  ))
+
+  effective_control <- control
+  effective_control@max_metric_calls <- if (is.null(control@max_metric_calls)) {
+    computed_metric_calls
+  } else {
+    min(as.integer(control@max_metric_calls), computed_metric_calls)
+  }
+
+  effective_tp <- teleprompter
+  if (!is.null(auto)) {
+    effective_tp@population_size <- as.integer(presets[[auto]]$pop)
+    effective_tp@generations <- as.integer(presets[[auto]]$gens)
+    effective_tp@minibatch_size <- effective_minibatch
+  } else {
+    effective_tp@generations <- as.integer(max(
+      teleprompter@generations,
+      resolved_full_evals
+    ))
+  }
+
+  list(
+    teleprompter = effective_tp,
+    control = effective_control,
+    budget_driven = TRUE,
+    effective_max_full_evals = resolved_full_evals
+  )
+}
 
 #' Compile method for GEPA
 #' @noRd
@@ -379,12 +506,23 @@ compile_gepa <- function(
     control = control
   )
 
+  validation_dataset <- valset %||% trainset
+  resolved_budget <- gepa_resolve_budget_config(
+    teleprompter = teleprompter,
+    control = control,
+    discovery_dataset = trainset,
+    validation_dataset = validation_dataset,
+    metrics = metrics
+  )
+  teleprompter <- resolved_budget$teleprompter
+  control <- resolved_budget$control
+
   if (optimizer_checkpoint_enabled(control)) {
     return(compile_gepa_checkpointed(
       teleprompter = teleprompter,
       program = program,
       discovery_dataset = trainset,
-      validation_dataset = valset %||% trainset,
+      validation_dataset = validation_dataset,
       metrics = metrics,
       metric_names = metric_names,
       .llm = .llm,
@@ -407,7 +545,7 @@ compile_gepa <- function(
     teleprompter = teleprompter,
     program = program,
     discovery_dataset = trainset,
-    validation_dataset = valset %||% trainset,
+    validation_dataset = validation_dataset,
     metrics = metrics,
     metric_names = metric_names,
     .llm = .llm,
@@ -575,6 +713,14 @@ print_gepa <- function(x, ...) {
 
   if (!is.null(x@minibatch_size)) {
     cli::cli_text("{.field minibatch_size}: {x@minibatch_size}")
+  }
+
+  if (!is.null(x@auto)) {
+    cli::cli_text("{.field auto}: {x@auto}")
+  }
+
+  if (!is.null(x@max_full_evals)) {
+    cli::cli_text("{.field max_full_evals}: {x@max_full_evals}")
   }
 
   if (!is.null(x@seed)) {

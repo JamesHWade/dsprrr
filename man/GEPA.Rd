@@ -23,7 +23,9 @@ GEPA(
   track_stats = TRUE,
   track_best_outputs = FALSE,
   reflection_temperature = NULL,
-  minibatch_size = NULL
+  minibatch_size = NULL,
+  auto = NULL,
+  max_full_evals = NULL
 )
 }
 \arguments{
@@ -90,7 +92,17 @@ chat's settings. Task evaluation keeps its own settings.}
 \item{minibatch_size}{Optional positive integer minibatch size for discovery
 failure mining and screening newly mutated/merged children before full
 validation evaluation. \code{NULL} (the default) evaluates every candidate on
-the full dataset.}
+the full dataset (or defaults to \code{3L} when \code{auto} is set and the dataset
+has more than 3 rows).}
+
+\item{auto}{Optional budget-driven search preset matching DSPy GEPA:
+\code{"light"} (6 full-eval budget), \code{"medium"} (12 full-eval budget), or
+\code{"heavy"} (18 full-eval budget). Mutually exclusive with \code{max_full_evals}.
+When \code{NULL} (the default), GEPA runs fixed \code{population_size} and
+\code{generations}.}
+
+\item{max_full_evals}{Optional positive integer specifying the budget-driven
+search cap in full-validation equivalents. Mutually exclusive with \code{auto}.}
 }
 \value{
 A \code{GEPA} object to pass to \code{\link[=compile]{compile()}}.
@@ -142,14 +154,16 @@ separate cache entry. Metrics for the same candidate can reuse predictions.
 
 \subsection{Differences from DSPy's GEPA}{
 
-This is an adapted implementation. It keeps reflective rewriting guided by
+This is an adapted implementation. It supports reflective rewriting guided by
 failures and feedback, per-row winner frontiers, component selection,
-lineage-aware merges and Pareto selection over several metrics, but runs a
-fixed number of generations instead of DSPy's budget-driven search.
-Checkpoint resume is available for sequential searches with the
-\code{round_robin} component selector over plain \code{Predict} leaves and built-in
-predictor pipelines. Checkpointed predictions must be plain data. Flex
-modules, other component selectors, custom module types, custom Chats,
+lineage-aware merges gated by cached subsample checks, Pareto selection over
+several metrics, single-pass multi-metric scoring, minibatch screening, and
+budget-driven search via \code{auto} (\code{"light"}, \code{"medium"}, \code{"heavy"}) or
+\code{max_full_evals} alongside fixed \code{population_size} / \code{generations} runs.
+Checkpoint resume supports \code{Predict}, \code{Pipeline}, \code{Flex}, and composite
+modules with \code{"round_robin"}, \code{"all"}, and custom component selectors, as
+well as \code{num_threads > 1} chunked evaluation and registered custom runtimes.
+Checkpointed predictions must be plain data. Unregistered custom Chats,
 Chats with tools, and Chats with existing conversation turns are rejected
 before provider work. Checkpointed searches with mutable components require
 at least one validation row, using \code{trainset} when \code{valset} is omitted.

@@ -1667,13 +1667,25 @@ gepa_build_details <- function(
   invalid_candidate_count = 0L,
   minibatch_size = NULL,
   minibatch_rejections = 0L,
+  merge_gate_acceptances = 0L,
+  merge_gate_rejections = 0L,
+  merge_gate_cache_hits = 0L,
   optimization_skipped = NULL,
   skip_reason = NULL
 ) {
+  auto_setting <- gepa_teleprompter_property(teleprompter, "auto", NULL)
+  max_full_evals_setting <- gepa_teleprompter_property(
+    teleprompter,
+    "max_full_evals",
+    NULL
+  )
   out <- list(
     selection = teleprompter@selection,
     population_size = teleprompter@population_size,
     generations = teleprompter@generations,
+    auto = auto_setting,
+    max_full_evals = max_full_evals_setting,
+    budget_driven = !is.null(auto_setting) || !is.null(max_full_evals_setting),
     optimization_mode = "component_candidates",
     component_selector = gepa_component_selector_label(component_selector),
     use_merge = use_merge,
@@ -1686,6 +1698,9 @@ gepa_build_details <- function(
     },
     merge_invocations = merge_invocations,
     successful_merge_count = successful_merge_count,
+    merge_gate_acceptances = as.integer(merge_gate_acceptances),
+    merge_gate_rejections = as.integer(merge_gate_rejections),
+    merge_gate_cache_hits = as.integer(merge_gate_cache_hits),
     track_best_outputs = track_best_outputs,
     minibatch_size = minibatch_size,
     minibatch_rejections = as.integer(minibatch_rejections)
@@ -1906,6 +1921,10 @@ compile_gepa_components <- function(
   best_record <- NULL
   merge_invocations <- 0L
   lineage_merges <- 0L
+  merge_gate_acceptances <- 0L
+  merge_gate_rejections <- 0L
+  merge_gate_cache_hits <- 0L
+  merge_eval_cache <- new.env(parent = emptyenv())
   generations_run <- 0L
   minibatch_rejections <- 0L
   screening_step <- 0L
@@ -1947,11 +1966,29 @@ compile_gepa_components <- function(
 
       # Minibatch screening: evaluate newly mutated/merged children on a
       # minibatch before committing to full validation. Reuse minibatch row
-      # records when promoted so zero LLM calls are wasted.
+      # records (or accepted merge-gate records) when promoted so zero LLM
+      # calls are wasted.
       screened_out <- FALSE
-      promoted_mb_records <- NULL
+      merge_sub_attr <- attr(
+        candidate,
+        "gepa_merge_subsample_records",
+        exact = TRUE
+      )
+      promoted_mb_records <- if (
+        is.list(merge_sub_attr) &&
+          identical(
+            merge_sub_attr$candidate_id,
+            gepa_component_candidate_id(candidate)
+          ) &&
+          length(merge_sub_attr$records) > 0L
+      ) {
+        merge_sub_attr$records
+      } else {
+        NULL
+      }
       if (
-        !is.null(minibatch_size) &&
+        is.null(promoted_mb_records) &&
+          !is.null(minibatch_size) &&
           minibatch_size < nrow(validation_dataset) &&
           isTRUE(candidate_valid) &&
           !optimizer_budget_stopped(budget)
@@ -2327,12 +2364,106 @@ compile_gepa_components <- function(
         0,
         max_merge_invocations - merge_invocations
       ),
-      all_records = selectable_records
+      all_records = selectable_records,
+      validation_dataset = validation_dataset,
+      primary_metric = metrics[[1L]],
+      .task_llm = .llm,
+      control = control,
+      merge_subsample_size = minibatch_size %||% 5L,
+      merge_eval_cache = merge_eval_cache,
+      trials_per_candidate = length(metrics) +
+        !identical(discovery_dataset, validation_dataset)
     )
     merge_invocations <- merge_invocations +
       (attr(population, "merge_invocations", exact = TRUE) %||% 0L)
     lineage_merges <- lineage_merges +
       (attr(population, "lineage_merges", exact = TRUE) %||% 0L)
+    merge_gate_acceptances <- merge_gate_acceptances +
+      (attr(population, "merge_gate_acceptances", exact = TRUE) %||% 0L)
+    merge_gate_rejections <- merge_gate_rejections +
+      (attr(population, "merge_gate_rejections", exact = TRUE) %||% 0L)
+    merge_gate_cache_hits <- merge_gate_cache_hits +
+      (attr(population, "merge_gate_cache_hits", exact = TRUE) %||% 0L)
+
+    if (
+      optimizer_budget_stopped(budget) &&
+        length(metrics) == 1L &&
+        length(population) > 0L
+    ) {
+      promoted_records <- list()
+      for (idx in seq_along(population)) {
+        cand <- population[[idx]]
+        merge_attr <- attr(cand, "gepa_merge_subsample_records", exact = TRUE)
+        if (
+          !is.list(merge_attr) ||
+            !identical(
+              merge_attr$candidate_id,
+              gepa_component_candidate_id(cand)
+            ) ||
+            !isTRUE(merge_attr$full_validation_complete) ||
+            !S7::S7_inherits(merge_attr$eval_result, EvalResult) ||
+            is.na(merge_attr$eval_result@mean_score)
+        ) {
+          next
+        }
+        eval_res <- merge_attr$eval_result
+        disc_eval <- if (identical(discovery_dataset, validation_dataset)) {
+          eval_res
+        } else {
+          NULL
+        }
+        promoted_rec <- list(
+          candidate_id = gepa_component_candidate_id(cand),
+          candidate = cand,
+          parents = gepa_component_candidate_lineage(cand)$parents,
+          lineage = gepa_component_candidate_lineage(cand),
+          candidate_valid = isTRUE(cand$valid),
+          scores = stats::setNames(eval_res@mean_score, metric_names),
+          primary_eval = eval_res,
+          discovery_eval = disc_eval,
+          failed_examples = list(),
+          generation = generation + 1L,
+          index = idx,
+          discovery_metric_calls = if (!is.null(disc_eval)) {
+            as.integer(disc_eval@metric_calls)
+          } else {
+            0L
+          },
+          completed_metrics = 1L,
+          complete = TRUE
+        )
+        promoted_rec$selectable <- gepa_component_record_selectable(
+          promoted_rec
+        )
+        if (isTRUE(promoted_rec$selectable)) {
+          promoted_records[[length(promoted_records) + 1L]] <- promoted_rec
+          all_records[[length(all_records) + 1L]] <- promoted_rec
+        }
+      }
+      if (length(promoted_records) > 0L) {
+        selectable_records <- c(selectable_records, promoted_records)
+        scores_matrix <- do.call(
+          rbind,
+          lapply(selectable_records, function(record) record$scores)
+        )
+        best_index <- which.max(scores_matrix[, 1L])
+        best_record <- selectable_records[[best_index]]
+        if (isTRUE(teleprompter@track_stats)) {
+          all_generations[[generation + 1L]] <- list(
+            generation = generation + 1L,
+            population = promoted_records,
+            n_selectable = length(promoted_records),
+            n_invalid = 0L
+          )
+        }
+      }
+    }
+  }
+
+  # A stop can strand already evaluated probes in the last population.
+  # optimizer_budget_count_trial() is idempotent for completed validation IDs.
+  for (id in attr(population, "pending_merge_trials", exact = TRUE)) {
+    optimizer_budget_count_trial(budget, "gepa_merge_gate", id)
   }
 
   optimized <- if (is.null(best_record)) {
@@ -2435,7 +2566,10 @@ compile_gepa_components <- function(
       )
     ),
     minibatch_size = minibatch_size,
-    minibatch_rejections = minibatch_rejections
+    minibatch_rejections = minibatch_rejections,
+    merge_gate_acceptances = merge_gate_acceptances,
+    merge_gate_rejections = merge_gate_rejections,
+    merge_gate_cache_hits = merge_gate_cache_hits
   )
   aggregate_scores <- validation_result$val_aggregate_scores
   candidate_ids <- names(aggregate_scores)
@@ -2515,7 +2649,10 @@ gepa_component_candidate_params <- function(candidate) {
   )
 }
 
-gepa_component_semantics <- function(track_best_outputs = FALSE) {
+gepa_component_semantics <- function(
+  track_best_outputs = FALSE,
+  fine_grained_resume = FALSE
+) {
   list(
     complete_program_candidates = TRUE,
     flex_source_is_single_component = TRUE,
@@ -2525,14 +2662,17 @@ gepa_component_semantics <- function(track_best_outputs = FALSE) {
     objective_frontier = TRUE,
     component_selection = c("round_robin", "all", "custom"),
     lineage_aware_merge = TRUE,
+    merge_subsample_gate = TRUE,
+    budget_driven_search = TRUE,
     supports_retained_best_outputs = TRUE,
     retained_best_outputs = isTRUE(track_best_outputs),
     inference_time_candidate_selection = FALSE,
-    fine_grained_resume = FALSE,
+    fine_grained_resume = isTRUE(fine_grained_resume),
     note = paste(
       "GEPA ranks complete program candidates and records the best candidate",
-      "set for each validation example. Inference-time candidate selection and",
-      "fine-grained checkpoint resume are not yet implemented."
+      "set for each validation example. Fine-grained checkpoint resume is",
+      "available via optimizer_control(checkpoint_path = ...); inference-time",
+      "candidate selection is not yet implemented."
     )
   )
 }

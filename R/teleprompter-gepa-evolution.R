@@ -260,6 +260,7 @@ gepa_mutate_component_candidate <- function(
 
   child_id <- gepa_component_candidate_id(candidate)
   if (!identical(child_id, parent_id)) {
+    attr(candidate, "gepa_merge_subsample_records") <- NULL
     candidate <- gepa_set_component_candidate_lineage(
       candidate,
       parents = parent_id,
@@ -280,6 +281,7 @@ gepa_crossover_component_candidates <- function(parent1, parent2) {
     )
   }
   child <- parent1
+  attr(child, "gepa_merge_subsample_records") <- NULL
   for (id in names(child$components)) {
     left <- parent1$components[[id]]
     right <- parent2$components[[id]]
@@ -431,6 +433,7 @@ gepa_merge_component_candidates <- function(
   }
 
   child <- ancestor
+  attr(child, "gepa_merge_subsample_records") <- NULL
   for (id in names(child$components)) {
     ancestor_value <- ancestor_values[[id]]
     left <- left_values[[id]]
@@ -598,6 +601,231 @@ gepa_component_parent_records <- function(records, selection) {
   if (length(selected) > 0L) selected else records
 }
 
+gepa_merge_subsample_indices <- function(
+  parent1,
+  parent2,
+  validation_dataset,
+  subsample_size = 5L
+) {
+  n <- nrow(validation_dataset)
+  if (n <= 0L) {
+    return(integer())
+  }
+  eval1 <- parent1$primary_eval
+  eval2 <- parent2$primary_eval
+  if (
+    !S7::S7_inherits(eval1, EvalResult) ||
+      !S7::S7_inherits(eval2, EvalResult)
+  ) {
+    return(integer())
+  }
+  ex1 <- eval1@examples
+  ex2 <- eval2@examples
+  ids1 <- if ("row_id" %in% names(ex1)) {
+    as.integer(ex1$row_id)
+  } else {
+    seq_len(nrow(ex1))
+  }
+  ids2 <- if ("row_id" %in% names(ex2)) {
+    as.integer(ex2$row_id)
+  } else {
+    seq_len(nrow(ex2))
+  }
+  shared <- intersect(ids1, ids2)
+  shared <- shared[!is.na(shared) & shared >= 1L & shared <= n]
+  if (length(shared) == 0L) {
+    return(integer())
+  }
+  k <- min(as.integer(subsample_size %||% 5L), length(shared))
+  s1 <- as.numeric(ex1$score[match(shared, ids1)])
+  s2 <- as.numeric(ex2$score[match(shared, ids2)])
+  # Prioritize validation rows where parents disagree (complementary wins),
+  # matching DSPy GEPA's merge subsample selection.
+  diff_score <- abs(s1 - s2)
+  diff_score[is.na(diff_score)] <- -1
+  ord <- order(-diff_score, shared)
+  sort(shared[ord[seq_len(k)]])
+}
+
+gepa_gate_merged_candidate <- function(
+  merged,
+  parent1,
+  parent2,
+  program,
+  validation_dataset,
+  primary_metric,
+  .task_llm,
+  control,
+  budget,
+  merge_subsample_size = 5L,
+  merge_eval_cache = NULL,
+  unit_id = "gepa:merge_gate",
+  failure_score = 0
+) {
+  subsample_ids <- gepa_merge_subsample_indices(
+    parent1,
+    parent2,
+    validation_dataset,
+    subsample_size = merge_subsample_size
+  )
+  if (length(subsample_ids) == 0L) {
+    return(list(
+      accepted = TRUE,
+      candidate = merged,
+      cached = FALSE,
+      records = NULL
+    ))
+  }
+
+  ex1 <- parent1$primary_eval@examples
+  ex2 <- parent2$primary_eval@examples
+  ids1 <- if ("row_id" %in% names(ex1)) {
+    as.integer(ex1$row_id)
+  } else {
+    seq_len(nrow(ex1))
+  }
+  ids2 <- if ("row_id" %in% names(ex2)) {
+    as.integer(ex2$row_id)
+  } else {
+    seq_len(nrow(ex2))
+  }
+  p1_sub <- failure_adjusted_mean(as.numeric(ex1$score[match(
+    subsample_ids,
+    ids1
+  )]))
+  p2_sub <- failure_adjusted_mean(as.numeric(ex2$score[match(
+    subsample_ids,
+    ids2
+  )]))
+  parent_vals <- c(p1_sub, p2_sub)
+  threshold <- if (all(is.na(parent_vals))) {
+    NA_real_
+  } else {
+    max(parent_vals, na.rm = TRUE)
+  }
+
+  cand_id <- gepa_component_candidate_id(merged)
+  cache_key <- paste0(cand_id, "::", paste(subsample_ids, collapse = ","))
+  if (
+    is.environment(merge_eval_cache) &&
+      exists(cache_key, envir = merge_eval_cache, inherits = FALSE)
+  ) {
+    cached_entry <- get(cache_key, envir = merge_eval_cache, inherits = FALSE)
+    merge_score <- cached_entry$score
+    accepted <- is.na(threshold) ||
+      (!is.na(merge_score) && merge_score >= threshold)
+    if (isTRUE(accepted) && !is.null(cached_entry$records)) {
+      attr(merged, "gepa_merge_subsample_records") <- list(
+        candidate_id = cand_id,
+        records = cached_entry$records,
+        full_validation_complete = isTRUE(
+          cached_entry$full_validation_complete
+        ),
+        eval_result = cached_entry$eval_result
+      )
+    }
+    return(list(
+      accepted = accepted,
+      candidate = merged,
+      merge_score = merge_score,
+      threshold = threshold,
+      cached = TRUE,
+      records = cached_entry$records,
+      full_validation_complete = isTRUE(cached_entry$full_validation_complete),
+      eval_result = cached_entry$eval_result
+    ))
+  }
+
+  mat <- gepa_materialize_component_candidate(
+    program,
+    merged,
+    failure_score = failure_score
+  )
+  if (!mat$ok) {
+    return(list(
+      accepted = FALSE,
+      candidate = merged,
+      merge_score = NA_real_,
+      threshold = threshold,
+      cached = FALSE,
+      records = NULL
+    ))
+  }
+
+  sub_records <- list()
+  sub_eval <- with_rollout_scope(
+    unit_id,
+    optimizer_eval_program(
+      mat$program,
+      validation_dataset,
+      primary_metric,
+      .llm = .task_llm,
+      control = control,
+      budget = budget,
+      stage = "gepa_merge_gate",
+      unit_id = unit_id,
+      on_progress = function(rows, row_index, current_budget) {
+        sub_records <<- rows
+      },
+      row_indices = subsample_ids,
+      complete_unit = FALSE,
+      .propagate_provider_errors = TRUE
+    )
+  )
+  sub_records <- gepa_enrich_promoted_records(sub_records, sub_eval)
+  completed_ids <- vapply(
+    sub_records,
+    function(row) as.integer(row$row_index %||% NA_integer_),
+    integer(1)
+  )
+  subsample_complete <- all(as.integer(subsample_ids) %in% completed_ids)
+  full_validation_complete <- subsample_complete &&
+    all(seq_len(nrow(validation_dataset)) %in% completed_ids)
+  merge_score <- sub_eval@mean_score
+  if (is.environment(merge_eval_cache) && isTRUE(subsample_complete)) {
+    assign(
+      cache_key,
+      list(
+        score = merge_score,
+        records = sub_records,
+        full_validation_complete = full_validation_complete,
+        eval_result = sub_eval
+      ),
+      envir = merge_eval_cache
+    )
+  }
+  accepted <- isTRUE(subsample_complete) &&
+    (is.na(threshold) ||
+      (!is.na(merge_score) && merge_score >= threshold))
+  # Only an accepted probe that continues to validation can defer its trial.
+  # A cache hit or a preflight refusal did not evaluate any new rows.
+  if (
+    !is.null(budget) &&
+      length(sub_records) > 0L &&
+      (!accepted || optimizer_budget_stopped(budget))
+  ) {
+    optimizer_budget_count_trial(budget, "gepa_merge_gate", unit_id)
+  }
+  if (isTRUE(accepted) && length(sub_records) > 0L) {
+    attr(merged, "gepa_merge_subsample_records") <- list(
+      candidate_id = cand_id,
+      records = sub_records,
+      full_validation_complete = full_validation_complete,
+      eval_result = sub_eval
+    )
+  }
+  list(
+    accepted = accepted,
+    candidate = merged,
+    merge_score = merge_score,
+    threshold = threshold,
+    cached = FALSE,
+    records = sub_records,
+    full_validation_complete = full_validation_complete,
+    eval_result = sub_eval
+  )
+}
+
 gepa_next_component_generation <- function(
   records,
   program,
@@ -613,7 +841,14 @@ gepa_next_component_generation <- function(
   component_selector = "round_robin",
   use_merge = TRUE,
   max_merges = Inf,
-  all_records = records
+  all_records = records,
+  validation_dataset = NULL,
+  primary_metric = NULL,
+  .task_llm = NULL,
+  control = NULL,
+  merge_subsample_size = 5L,
+  merge_eval_cache = NULL,
+  trials_per_candidate = 1L
 ) {
   records <- gepa_component_parent_records(records, selection)
   if (length(records) == 0L) {
@@ -637,6 +872,10 @@ gepa_next_component_generation <- function(
   registry <- gepa_component_candidate_registry(all_records)
   merge_invocations <- 0L
   lineage_merges <- 0L
+  merge_gate_acceptances <- 0L
+  merge_gate_rejections <- 0L
+  merge_gate_cache_hits <- 0L
+  pending_merge_trials <- character()
   population <- vector("list", population_size)
   for (index in seq_len(population_size)) {
     if (!is.null(budget) && optimizer_budget_stopped(budget)) {
@@ -645,9 +884,16 @@ gepa_next_component_generation <- function(
     parent1 <- gepa_component_select_parent(records, ranks, crowding)
     parent2 <- gepa_component_select_parent(records, ranks, crowding)
     child <- parent1$candidate
+    attr(child, "gepa_merge_subsample_records") <- NULL
+    fresh_merge <- FALSE
     if (stats::runif(1L) < crossover_rate) {
       merged <- NULL
-      if (isTRUE(use_merge) && merge_invocations < max_merges) {
+      # Earlier children still need validation. Do not spend their last
+      # available trial probing a later child before validation starts.
+      can_probe <- is.null(budget$limits$max_trials) ||
+        budget$trials + (index - 1) * trials_per_candidate <
+          budget$limits$max_trials
+      if (isTRUE(use_merge) && merge_invocations < max_merges && can_probe) {
         merge_invocations <- merge_invocations + 1L
         merged <- gepa_merge_component_candidates(
           parent1$candidate,
@@ -656,6 +902,45 @@ gepa_next_component_generation <- function(
           parent1_score = parent1$scores[[1L]],
           parent2_score = parent2$scores[[1L]]
         )
+        if (
+          !is.null(merged) &&
+            is.data.frame(validation_dataset) &&
+            nrow(validation_dataset) > 0L &&
+            is.function(primary_metric) &&
+            (is.null(budget) || !optimizer_budget_stopped(budget))
+        ) {
+          gate <- gepa_gate_merged_candidate(
+            merged = merged,
+            parent1 = parent1,
+            parent2 = parent2,
+            program = program,
+            validation_dataset = validation_dataset,
+            primary_metric = primary_metric,
+            .task_llm = .task_llm,
+            control = control,
+            budget = budget,
+            merge_subsample_size = merge_subsample_size,
+            merge_eval_cache = merge_eval_cache,
+            unit_id = paste0(
+              "gepa:generation:",
+              generation,
+              ":merge_gate:",
+              index
+            ),
+            failure_score = failure_score
+          )
+          if (isTRUE(gate$cached)) {
+            merge_gate_cache_hits <- merge_gate_cache_hits + 1L
+          }
+          if (isTRUE(gate$accepted)) {
+            merged <- gate$candidate
+            fresh_merge <- !isTRUE(gate$cached) && length(gate$records) > 0L
+            merge_gate_acceptances <- merge_gate_acceptances + 1L
+          } else {
+            merged <- NULL
+            merge_gate_rejections <- merge_gate_rejections + 1L
+          }
+        }
       }
       if (is.null(merged)) {
         child <- gepa_crossover_component_candidates(
@@ -666,6 +951,20 @@ gepa_next_component_generation <- function(
         child <- merged
         lineage_merges <- lineage_merges + 1L
       }
+    }
+    if (!is.null(budget) && optimizer_budget_stopped(budget)) {
+      merge_attr <- attr(child, "gepa_merge_subsample_records", exact = TRUE)
+      if (
+        is.list(merge_attr) &&
+          identical(
+            merge_attr$candidate_id,
+            gepa_component_candidate_id(child)
+          ) &&
+          isTRUE(merge_attr$full_validation_complete)
+      ) {
+        population[[index]] <- child
+      }
+      break
     }
     if (stats::runif(1L) < mutation_rate) {
       child <- gepa_mutate_component_candidate(
@@ -694,11 +993,38 @@ gepa_next_component_generation <- function(
         failure_score = failure_score
       )
     }
+    if (fresh_merge && !is.null(budget)) {
+      if (is.null(attr(child, "gepa_merge_subsample_records", exact = TRUE))) {
+        # Mutation discarded the probe. The replacement is a new trial.
+        optimizer_budget_count_trial(
+          budget,
+          "gepa_merge_gate",
+          paste0("gepa:generation:", generation, ":merge_gate:", index)
+        )
+      } else {
+        # Share validation's trial ID so a later budget stop can account for
+        # queued probes without charging promoted candidates a second time.
+        pending_merge_trials <- c(
+          pending_merge_trials,
+          paste0(
+            "gepa:generation:",
+            generation,
+            ":candidate:",
+            index,
+            ":metric:1"
+          )
+        )
+      }
+    }
     population[[index]] <- child
   }
   population <- purrr::compact(population)
+  attr(population, "pending_merge_trials") <- pending_merge_trials
   attr(population, "merge_invocations") <- merge_invocations
   attr(population, "lineage_merges") <- lineage_merges
+  attr(population, "merge_gate_acceptances") <- merge_gate_acceptances
+  attr(population, "merge_gate_rejections") <- merge_gate_rejections
+  attr(population, "merge_gate_cache_hits") <- merge_gate_cache_hits
   population
 }
 

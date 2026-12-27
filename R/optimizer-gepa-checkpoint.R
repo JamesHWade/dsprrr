@@ -340,7 +340,9 @@ gepa_checkpoint_proposal_plan <- function(
   selector_context = list(),
   mutation = !is.null(component_id),
   merge_invocation_delta = 0L,
-  lineage_merge_delta = 0L
+  lineage_merge_delta = 0L,
+  staged_candidate = NULL,
+  next_component_index = 1L
 ) {
   list(
     kind = kind,
@@ -353,7 +355,9 @@ gepa_checkpoint_proposal_plan <- function(
     selector_context = selector_context,
     mutation = isTRUE(mutation),
     merge_invocation_delta = as.integer(merge_invocation_delta),
-    lineage_merge_delta = as.integer(lineage_merge_delta)
+    lineage_merge_delta = as.integer(lineage_merge_delta),
+    staged_candidate = staged_candidate,
+    next_component_index = as.integer(next_component_index)
   )
 }
 
@@ -476,12 +480,7 @@ gepa_checkpoint_plan_generation_child <- function(
       failed_examples = parent1$failed_examples,
       context = selector_context
     )
-    if (length(selected) != 1L) {
-      gepa_checkpoint_abort_unsupported(
-        "Checkpointed GEPA requires the round_robin selector to choose one component."
-      )
-    }
-    component_id <- selected[[1L]]
+    component_id <- selected
     unit_id <- paste0(
       "gepa:generation:",
       state$generation,
@@ -665,13 +664,8 @@ gepa_effective_task_models <- function(program, .llm) {
   if (!is.null(.llm)) {
     return(gepa_chat_model_name(.llm))
   }
-  graph <- module_leaf_nodes(program, cycles = "error")
-  default_chat <- get_default_chat(create = FALSE)
-  models <- lapply(seq_len(nrow(graph)), function(index) {
-    module <- graph$module[[index]]
-    chat <- tryCatch(module$chat, error = function(e) NULL) %||% default_chat
-    gepa_chat_model_name(chat)
-  })
+  graph <- gepa_checkpoint_leaf_modules(program)
+  models <- lapply(graph$chat, gepa_chat_model_name)
   names(models) <- graph$path
   if (all(vapply(models, is.null, logical(1)))) {
     return(NULL)
@@ -752,12 +746,11 @@ gepa_checkpoint_no_mutable_result <- function(
     task_chat_source = task_chat_source,
     reflection_model = gepa_chat_model_name(.reflection_llm),
     reflection_chat_source = reflection_chat_source,
-    mutable_flex_paths = character(),
+    mutable_flex_paths = gepa_flex_paths(program),
     component_ids = character(),
     component_semantics = utils::modifyList(
-      gepa_component_semantics(track_best_outputs),
+      gepa_component_semantics(track_best_outputs, fine_grained_resume = TRUE),
       list(
-        fine_grained_resume = TRUE,
         note = "No mutable components required provider work; the GEPA checkpoint is terminal."
       )
     ),
@@ -914,11 +907,14 @@ gepa_checkpoint_finalize <- function(
     selectable_records,
     track_best_outputs = track_best_outputs
   )
-  semantics <- gepa_component_semantics(track_best_outputs)
-  semantics$fine_grained_resume <- TRUE
+  semantics <- gepa_component_semantics(
+    track_best_outputs,
+    fine_grained_resume = TRUE
+  )
   semantics$note <- paste(
-    "Checkpoint resume is supported for sequential round_robin Predict",
-    "component searches with plain data predictions."
+    "Checkpoint resume is active for GEPA component searches with plain data",
+    "predictions (supporting Predict, Pipeline, Flex, and composite modules,",
+    "round_robin/all/custom selectors, and num_threads >= 1)."
   )
   all_generations <- if (
     isTRUE(gepa_teleprompter_property(
@@ -978,7 +974,7 @@ gepa_checkpoint_finalize <- function(
     task_chat_source = task_chat_source,
     reflection_model = gepa_chat_model_name(.reflection_llm),
     reflection_chat_source = reflection_chat_source,
-    mutable_flex_paths = character(),
+    mutable_flex_paths = gepa_flex_paths(program),
     component_ids = names(component_specs),
     component_semantics = semantics,
     best_candidate = if (is.null(best_record)) {
@@ -1120,16 +1116,6 @@ compile_gepa_checkpointed <- function(
     "component_selector",
     "round_robin"
   )
-  if (!identical(component_selector, "round_robin")) {
-    gepa_checkpoint_abort_unsupported(
-      "Checkpointed GEPA currently supports component_selector = 'round_robin'."
-    )
-  }
-  if (!identical(control@num_threads, 1L)) {
-    gepa_checkpoint_abort_unsupported(
-      "Checkpointed GEPA requires sequential row evaluation with num_threads = 1."
-    )
-  }
   component_specs <- gepa_checkpoint_supported_program(program)
   if (!is.data.frame(discovery_dataset) || !is.data.frame(validation_dataset)) {
     cli::cli_abort(
@@ -1149,11 +1135,27 @@ compile_gepa_checkpointed <- function(
     task_runtime <- list(kind = "unused_no_mutable_components")
     reflection_runtime <- list(kind = "unused_no_mutable_components")
   } else {
-    task_runtime <- gepa_checkpoint_task_runtime_identity(program, .llm)
+    task_runtime <- gepa_checkpoint_task_runtime_identity(
+      program,
+      .llm,
+      registry = runtime_registry
+    )
     reflection_runtime <- gepa_checkpoint_chat_identity(
       .reflection_llm,
-      "reflection_runtime"
+      "reflection_runtime",
+      registry = runtime_registry
     )
+  }
+  component_selector_config <- if (is.function(component_selector)) {
+    list(
+      kind = "custom",
+      fingerprint = optimizer_checkpoint_metric_fingerprint(
+        component_selector,
+        runtime_registry
+      )
+    )
+  } else {
+    as.character(component_selector)
   }
   metric_fingerprints <- vapply(
     metrics,
@@ -1190,10 +1192,20 @@ compile_gepa_checkpointed <- function(
   }
   config <- list(
     schema_version = 1L,
-    candidate_scope = "predictor_instruction_components",
-    component_selector = component_selector,
+    candidate_scope = if (length(gepa_flex_paths(program)) > 0L) {
+      "program_components_with_flex"
+    } else {
+      "predictor_instruction_components"
+    },
+    component_selector = component_selector_config,
     population_size = as.integer(teleprompter@population_size),
     generations = as.integer(teleprompter@generations),
+    auto = gepa_teleprompter_property(teleprompter, "auto", NULL),
+    max_full_evals = gepa_teleprompter_property(
+      teleprompter,
+      "max_full_evals",
+      NULL
+    ),
     mutation_rate = as.numeric(teleprompter@mutation_rate),
     crossover_rate = as.numeric(teleprompter@crossover_rate),
     selection = as.character(teleprompter@selection),
@@ -1306,12 +1318,21 @@ compile_gepa_checkpointed <- function(
             component_specs
           )
           ids <- names(baseline$components)
-          component_id <- ids[[((index - 2L) %% length(ids)) + 1L]]
           context_text <- list(
             phase = "initialization",
             generation = 0L,
             index = as.integer(index)
           )
+          component_id <- if (identical(component_selector, "round_robin")) {
+            ids[[((index - 2L) %% length(ids)) + 1L]]
+          } else {
+            gepa_component_selector_ids(
+              component_selector,
+              baseline,
+              failed_examples = list(),
+              context = context_text
+            )
+          }
           state$active_proposal <- gepa_checkpoint_proposal_plan(
             baseline,
             kind = "initial",
@@ -1846,32 +1867,93 @@ compile_gepa_checkpointed <- function(
             )
             parent$failed_examples
           }
-          proposed <- gepa_mutate_component_candidate(
-            candidate,
-            program = program,
-            failed_examples = failed_examples,
-            .llm = .reflection_llm,
-            verbose = teleprompter@verbose,
-            budget = budget,
-            unit_id = plan$unit_id,
-            component_id = plan$component_id,
-            component_selector = component_selector,
-            selector_context = plan$selector_context,
-            failure_score = failure_score
-          )
-          if (
-            !optimizer_budget_unit_completed(budget, plan$unit_id) &&
-              optimizer_budget_stopped(budget)
-          ) {
+          working <- if (!is.null(plan$staged_candidate)) {
+            gepa_checkpoint_decode_candidate(
+              plan$staged_candidate,
+              program,
+              component_specs
+            )
+          } else {
+            candidate
+          }
+          parent_id <- gepa_component_candidate_id(candidate)
+          parent_lineage <- gepa_component_candidate_lineage(candidate)
+          comp_ids <- plan$component_id
+          next_comp_idx <- as.integer(plan$next_component_index %||% 1L)
+          mutation_stopped <- FALSE
+
+          while (next_comp_idx <= length(comp_ids)) {
+            comp_id <- comp_ids[[next_comp_idx]]
+            comp_unit_id <- if (length(comp_ids) == 1L) {
+              plan$unit_id
+            } else {
+              paste0(plan$unit_id, ":component:", next_comp_idx)
+            }
+            step_proposed <- gepa_mutate_component_candidate(
+              working,
+              program = program,
+              failed_examples = failed_examples,
+              .llm = .reflection_llm,
+              verbose = teleprompter@verbose,
+              budget = budget,
+              unit_id = comp_unit_id,
+              component_id = comp_id,
+              component_selector = component_selector,
+              selector_context = plan$selector_context,
+              failure_score = failure_score
+            )
+            unit_done <- optimizer_budget_unit_completed(budget, comp_unit_id)
+            if (!unit_done && optimizer_budget_stopped(budget)) {
+              mutation_stopped <- TRUE
+              break
+            }
+            if (!unit_done && isTRUE(step_proposed$valid)) {
+              cli::cli_abort(
+                "GEPA reflection proposal returned without a completed budget unit",
+                class = "dsprrr_optimizer_invariant_error"
+              )
+            }
+            if (!unit_done && !isTRUE(step_proposed$valid)) {
+              cli::cli_abort(
+                "GEPA reflection proposal returned invalid without recording any budget unit",
+                class = "dsprrr_optimizer_invariant_error"
+              )
+            }
+            if (!isTRUE(step_proposed$valid)) {
+              working <- gepa_atomic_invalid_candidate(
+                candidate,
+                step_proposed,
+                step_proposed$failure
+              )
+              break
+            }
+            working <- step_proposed
+            if (!identical(gepa_component_candidate_id(working), parent_id)) {
+              working <- gepa_set_component_candidate_lineage(
+                working,
+                parents = parent_id,
+                ancestors = c(parent_lineage$parents, parent_lineage$ancestors),
+                tag = "reflective_mutation"
+              )
+            }
+            next_comp_idx <- as.integer(next_comp_idx + 1L)
+            plan$staged_candidate <- gepa_checkpoint_encode_candidate(working)
+            plan$next_component_index <- next_comp_idx
+            state$active_proposal <- plan
+            save_checkpoint()
+            if (
+              next_comp_idx <= length(comp_ids) &&
+                optimizer_budget_stopped(budget)
+            ) {
+              mutation_stopped <- TRUE
+              break
+            }
+          }
+          if (isTRUE(mutation_stopped)) {
             save_checkpoint()
             break
           }
-          if (!optimizer_budget_unit_completed(budget, plan$unit_id)) {
-            cli::cli_abort(
-              "GEPA reflection proposal returned without a completed budget unit",
-              class = "dsprrr_optimizer_invariant_error"
-            )
-          }
+          proposed <- working
         } else {
           proposed <- candidate
         }
