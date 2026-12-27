@@ -3,7 +3,7 @@
   "build": {
     "command": "npm run build",
     "entry_point": "srcts/main.tsx",
-    "node": "v24.16.0",
+    "node": "v24.24.0",
     "platform": "darwin/arm64",
     "esbuild": "0.28.1",
     "package_lock_sha256": "a6901bfb9b93d2c0ce2861c9f49ed761c235c926555cdac33fb97b2d216b3618",
@@ -19,12 +19,12 @@
   },
   "outputs": {
     "r/www/main.css": {
-      "bytes": 62849,
-      "sha256": "1170b41ffd4ee35f964651feb766600eb7ea5b9c9ed5227915c25901abea154e"
+      "bytes": 62893,
+      "sha256": "db24f474b0ea334608bbf2beb4c75fa9a9d72d192a054bd113728d9ffb42c352"
     },
     "r/www/main.js": {
-      "bytes": 377346,
-      "sha256": "a75d3fb86e993330f5b2659fea0e879f5ac531b936829bb9b36889ffc0e46148"
+      "bytes": 377355,
+      "sha256": "40606d3145e7020eeef64ba4230be90c070c4cdb46ec3f630f9608de5e808a92"
     }
   },
   "runtime_packages": [
@@ -1344,7 +1344,7 @@
     {
       "path": "srcts/components/CodeBlock.tsx",
       "bytes_in_output": 617,
-      "sha256": "3c3f461e30f0e20489c30224172fff88b00ee2516587481ac0e126a24cf683d4"
+      "sha256": "420b1f2bb8e2632bb5bffaba1ac249febeba4842654d87c6298094b2d9839274"
     },
     {
       "path": "srcts/components/ConceptCallout.tsx",
@@ -1383,8 +1383,8 @@
     },
     {
       "path": "srcts/components/PhaseTimeline.tsx",
-      "bytes_in_output": 1391,
-      "sha256": "9b0b9bc8e94c5813cfba239af916361af8a452423eb9c0005e75188b3de92373"
+      "bytes_in_output": 1400,
+      "sha256": "cc1f310311295baf24872a89ada7f1ef908ffd1e4b478c1d82615160f879cc0f"
     },
     {
       "path": "srcts/components/PlaybackControls.tsx",
@@ -1575,7 +1575,7 @@
           "included_in_javascript_bundle": false,
           "javascript_bytes_in_output": 0,
           "included_in_css_bundle": true,
-          "css_bytes_in_output": 62770
+          "css_bytes_in_output": 62814
         },
         {
           "path": "srcts/lib/utils.ts",
@@ -1593,7 +1593,7 @@
     "source_files": [
       {
         "path": "srcts/globals.css",
-        "bytes_in_output": 62770,
+        "bytes_in_output": 62814,
         "sha256": "d12552210c9f0667201c08972f76a5b84ca0539d9bc7cfd0853acd7b05c855b7"
       }
     ],
