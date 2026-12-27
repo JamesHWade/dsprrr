@@ -518,6 +518,7 @@ compile_grpo <- function(
 
       group_rewards <- rep(NA_real_, teleprompter@num_rollouts_per_input)
       group_traces <- vector("list", teleprompter@num_rollouts_per_input)
+      group_started <- FALSE
 
       for (g in seq_len(teleprompter@num_rollouts_per_input)) {
         if (optimizer_budget_stopped(budget)) {
@@ -543,6 +544,7 @@ compile_grpo <- function(
           break
         }
 
+        group_started <- TRUE
         rollout_prog <- copy_module(working_program)
         rollout_targets <- stats::setNames(
           lapply(target_paths, function(path) {
@@ -697,6 +699,9 @@ compile_grpo <- function(
         group_traces[[g]] <- rollout_msgs
       }
 
+      if (!group_started) {
+        break
+      }
       adv_info <- grpo_compute_group_advantages(
         group_rewards,
         eps = teleprompter@advantage_eps
@@ -735,6 +740,12 @@ compile_grpo <- function(
           step_records[[length(step_records) + 1L]] <- step_rec
         }
       }
+    }
+
+    # Charge a trial once a rollout starts, even if the provider or metric
+    # fails. A budget that blocks the first rollout leaves no trial.
+    if (step_groups_used + step_groups_skipped == 0L) {
+      break
     }
 
     # Dispatch policy update step when qualifying rollout records exist
@@ -802,31 +813,24 @@ compile_grpo <- function(
       best_model <- current_model
     }
 
-    if (
-      step_rollouts > 0L ||
-        length(step_records) > 0L ||
-        !is.na(val_score) ||
-        !optimizer_budget_stopped(budget)
-    ) {
-      step_rows[[length(step_rows) + 1L]] <- tibble::tibble(
-        trial_id = as.integer(step),
-        step = as.integer(step),
-        score = NA_real_,
-        mean_reward = if (length(step_rewards) > 0L) {
-          mean(step_rewards, na.rm = TRUE)
-        } else {
-          NA_real_
-        },
-        val_score = as.numeric(val_score),
-        n_rollouts = as.integer(step_rollouts),
-        n_groups_used = as.integer(step_groups_used),
-        n_groups_skipped = as.integer(step_groups_skipped),
-        n_records_sent = as.integer(length(step_records)),
-        model = as.character(current_model %||% NA_character_)
-      )
-      optimizer_budget_count_trial(budget, "grpo_step", step_unit_id)
-      optimizer_budget_complete_unit(budget, step_unit_id)
-    }
+    step_rows[[length(step_rows) + 1L]] <- tibble::tibble(
+      trial_id = as.integer(step),
+      step = as.integer(step),
+      score = NA_real_,
+      mean_reward = if (length(step_rewards) > 0L) {
+        mean(step_rewards, na.rm = TRUE)
+      } else {
+        NA_real_
+      },
+      val_score = as.numeric(val_score),
+      n_rollouts = as.integer(step_rollouts),
+      n_groups_used = as.integer(step_groups_used),
+      n_groups_skipped = as.integer(step_groups_skipped),
+      n_records_sent = as.integer(length(step_records)),
+      model = as.character(current_model %||% NA_character_)
+    )
+    optimizer_budget_count_trial(budget, "grpo_step", step_unit_id)
+    optimizer_budget_complete_unit(budget, step_unit_id)
 
     if (optimizer_budget_stopped(budget)) {
       break

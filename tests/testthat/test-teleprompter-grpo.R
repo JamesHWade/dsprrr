@@ -241,6 +241,10 @@ test_that("GRPO returns updated policy when valset has eval_every = NULL, charge
     control = optimizer_control(max_provider_calls = 0L)
   )
   expect_identical(provider_invocations, 0L)
+  zero_result <- optimization_result(zero_cap)
+  expect_identical(zero_result$best_params$steps_executed, 0L)
+  expect_identical(nrow(zero_result$trials), 0L)
+  expect_identical(zero_result$budget$trials, 0L)
   expect_identical(
     optimization_result(zero_cap)$budget$stop_reason$code,
     "max_provider_calls"
@@ -267,6 +271,8 @@ test_that("GRPO returns updated policy when valset has eval_every = NULL, charge
   )
   expect_identical(metric_calls, 1L)
   expect_identical(optimization_result(failed_res)$budget$metric_calls, 1L)
+  expect_identical(nrow(optimization_result(failed_res)$trials), 1L)
+  expect_identical(optimization_result(failed_res)$budget$trials, 1L)
   expect_identical(
     optimization_result(failed_res)$budget$stop_reason$code,
     "max_metric_calls"
@@ -463,6 +469,8 @@ test_that("GRPO preserves sampled ReAct trajectories, resolves default Chat temp
     control = optimizer_control(max_provider_calls = 1L)
   ))
   expect_identical(fail_calls, 2L)
+  expect_identical(nrow(optimization_result(err_res)$trials), 1L)
+  expect_identical(optimization_result(err_res)$budget$trials, 1L)
   expect_identical(
     optimization_result(err_res)$budget$unknown_usage$provider_calls,
     1L
