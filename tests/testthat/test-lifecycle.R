@@ -807,6 +807,47 @@ test_that("cache miss, store, and hit emit lifecycle events nested under module"
   expect_identical(cache_events[[3L]]$parent_id, mod_starts[[2L]]$call_id)
 })
 
+test_that("text ReAct closes the tool span and propagates an interrupt", {
+  interrupt <- structure(
+    list(message = "tool interrupted", call = NULL),
+    class = c("test_interrupt", "interrupt", "condition")
+  )
+  tool <- ellmer::tool(
+    function(x) stop(interrupt),
+    name = "lookup",
+    description = "Look up a value",
+    arguments = list(x = ellmer::type_string())
+  )
+  agent <- react(
+    "question -> answer",
+    tools = list(tool),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+  chat <- new_test_chat(
+    chat = \(...) 'Thought: Look up\nAction: lookup\nAction Input: {"x":"a"}'
+  )
+  col <- collect_lifecycle_events(components = "tool")
+  caught <- tryCatch(
+    with_lifecycle_listener(
+      col$listener,
+      run(agent, question = "Find a", .llm = chat, .cache = FALSE)
+    ),
+    interrupt = identity
+  )
+
+  expect_identical(caught, interrupt)
+  events <- col$store$events
+  expect_identical(
+    vapply(events, `[[`, character(1), "phase"),
+    c("start", "end")
+  )
+  expect_identical(
+    vapply(events, `[[`, character(1), "status"),
+    c("running", "interrupted")
+  )
+  expect_length(unique(vapply(events, `[[`, character(1), "call_id")), 1L)
+})
+
 test_that("ReAct tool calls emit nested tool lifecycle spans", {
   local_reset_cache()
   req_count <- 0L

@@ -1966,3 +1966,88 @@ test_that("react_extract_trajectory preserves user-defined submit tools in struc
   )
   expect_length(steps_submit, 0L)
 })
+
+test_that("text ReAct waits for tool settlement and ignores late results after abort", {
+  for (mode in c("resolve", "reject", "abort")) {
+    pending <- new.env(parent = emptyenv())
+    events <- character()
+    add <- ellmer::tool(
+      function(a, b) {
+        promises::promise(function(resolve, reject) {
+          pending$finish <- function() {
+            if (mode == "reject") {
+              reject(simpleError("unavailable"))
+            } else {
+              resolve(a + b)
+            }
+          }
+        })
+      },
+      name = "add",
+      description = "Add numbers",
+      arguments = list(a = ellmer::type_number(), b = ellmer::type_number())
+    )
+    m <- react(
+      "q -> answer",
+      tools = list(add),
+      config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+    )
+    ch <- new_test_chat()
+    calls <- 0L
+    ch$chat_async <- function(...) {
+      calls <<- calls + 1L
+      promises::promise_resolve(c(
+        'Thought: Add\nAction: add\nAction Input: {"a":3,"b":4}',
+        "Action: finish",
+        "[[ ## answer ## ]]\n7\n[[ ## completed ## ]]"
+      )[[calls]])
+    }
+    control <- react_async_control()
+    listener <- lifecycle_listener(
+      function(event) {
+        events <<- c(events, event$phase)
+      },
+      components = "tool"
+    )
+    result <- with_lifecycle_listener(
+      listener,
+      run_async(
+        m,
+        q = "3+4",
+        .llm = ch,
+        .cache = FALSE,
+        .control = control,
+        .return_format = "structured"
+      )
+    )
+    deadline <- Sys.time() + 3
+    while (is.null(pending$finish) && Sys.time() < deadline) {
+      later::run_now(0.01)
+    }
+    expect_identical(calls, 1L)
+    expect_identical(events, "start")
+    if (mode == "abort") {
+      control$abort("stop")
+    }
+    pending$finish()
+    outcome <- settle_promise(result)
+    if (mode == "abort") {
+      expect_s3_class(outcome$error, "dsprrr_react_async_aborted")
+      later::run_now(0)
+      expect_identical(calls, 1L)
+      expect_length(m$state$traces, 1L)
+      expect_no_error(assert_async_chat_available(ch))
+    } else {
+      expect_null(outcome$error)
+      expect_identical(calls, 3L)
+      expect_identical(
+        outcome$value$metadata$trajectory[[1]]$observation,
+        if (mode == "resolve") "7" else "Tool error: unavailable"
+      )
+    }
+    expect_identical(
+      events,
+      c("start", if (mode == "resolve") "end" else "error")
+    )
+  }
+})

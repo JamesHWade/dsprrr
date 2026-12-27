@@ -1,5 +1,7 @@
 # dsprrr (development version)
 
+* `run_async()` waits for text-mode ReAct tools to finish before recording
+  their observations or requesting the next action (#320).
 * `system_one_module()` validates provider evidence before decoding and
   uses the current signature when running, copying and restoring (#317, #322).
 * `ChatAdapter()` and `JSONAdapter()` preserve arrays in demonstrations and

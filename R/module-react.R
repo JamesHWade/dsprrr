@@ -1384,3 +1384,326 @@ react <- function(
   )
   stamp_module_kind(mod, "react")
 }
+
+#' Parse and execute a single text-based ReAct tool invocation
+#' @noRd
+react_execute_text_tool <- function(
+  tool_map,
+  action_name,
+  action_input,
+  iteration,
+  request_index,
+  async_state = NULL
+) {
+  tool <- tool_map[[action_name]]
+  if (is.null(tool)) {
+    return(paste0("Error: Unknown tool '", action_name, "'."))
+  }
+
+  parsed_args <- if (!is.null(action_input) && nzchar(trimws(action_input))) {
+    tryCatch(
+      list(
+        ok = TRUE,
+        value = adapter_parse_json_text(action_input, repair = TRUE)
+      ),
+      error = function(e) {
+        list(ok = FALSE, message = conditionMessage(e))
+      }
+    )
+  } else {
+    list(ok = TRUE, value = list())
+  }
+
+  if (!isTRUE(parsed_args$ok)) {
+    return(paste0("Error: Invalid Action Input JSON: ", parsed_args$message))
+  }
+
+  args <- parsed_args$value
+  if (is.null(args)) {
+    args <- list()
+  } else if (!is.list(args)) {
+    args <- list(args)
+  }
+
+  span <- lifecycle_start_span(
+    component_kind = "tool",
+    component_name = action_name,
+    attributes = list(
+      tool_name = action_name,
+      iteration = iteration,
+      request_index = request_index
+    ),
+    payload = list(arguments = args)
+  )
+  if (!is.null(async_state)) {
+    async_state$tool_span <- span
+  }
+  failure <- function(error) {
+    lifecycle_error_span(span, error = error)
+    paste0("Tool error: ", conditionMessage(error))
+  }
+  observe <- function(value) {
+    if (isTRUE(span$closed)) {
+      return(NULL)
+    }
+    text <- if (rlang::is_string(value)) {
+      value
+    } else {
+      as.character(jsonlite::toJSON(value, auto_unbox = TRUE))
+    }
+    lifecycle_end_span(span, payload = list(result = value))
+    text
+  }
+  tryCatch(
+    {
+      value <- with_dsprrr_context_sync(
+        list(lifecycle_call_id = span$call_id),
+        do.call(tool, args)
+      )
+      if (!is.null(async_state) && promises::is.promise(value)) {
+        return(promises::then(
+          value,
+          function(x) tryCatch(observe(x), error = failure),
+          failure
+        ))
+      }
+      observe(value)
+    },
+    interrupt = function(condition) {
+      lifecycle_end_span(span, status = "interrupted")
+      resignal_condition(condition)
+    },
+    error = failure
+  )
+}
+
+#' Reject submit finalization when native function calling is disabled
+#' @noRd
+assert_react_text_tools_finalization <- function(module) {
+  finalization <- validate_react_finalization(
+    module$config$.react_finalization %||% "structured"
+  )
+  if (identical(finalization, "submit")) {
+    cli::cli_abort(
+      c(
+        "ReAct {.code finalization = \"submit\"} requires native function calling",
+        "x" = "The active adapter sets {.code use_native_function_calling = FALSE}.",
+        "i" = "Use {.code finalization = \"structured\"} or enable native function calling on the adapter."
+      ),
+      class = "dsprrr_react_finalization_error"
+    )
+  }
+  invisible(finalization)
+}
+
+#' Temporarily clear native tools registered on a Chat during text-tool ReAct
+#' @noRd
+adapter_suspend_native_tools <- function(llm) {
+  get_tools <- tryCatch(llm[["get_tools"]], error = function(e) NULL)
+  set_tools <- tryCatch(llm[["set_tools"]], error = function(e) NULL)
+  if (!is.function(get_tools) || !is.function(set_tools)) {
+    return(function() invisible(NULL))
+  }
+  original_tools <- tryCatch(get_tools(), error = function(e) NULL)
+  if (is.null(original_tools) || length(original_tools) == 0L) {
+    return(function() invisible(NULL))
+  }
+  set_tools(list())
+  restored <- FALSE
+  function() {
+    if (!restored) {
+      restored <<- TRUE
+      tryCatch(set_tools(original_tools), error = function(e) NULL)
+    }
+    invisible(NULL)
+  }
+}
+
+react_forward_text_tools <- function(
+  module,
+  inputs,
+  request,
+  llm,
+  adapter,
+  trace = TRUE,
+  .history = NULL
+) {
+  assert_react_text_tools_finalization(module)
+  restore_tools <- adapter_suspend_native_tools(llm)
+  on.exit(restore_tools(), add = TRUE)
+  collector <- dsprrr_context_get("bootstrap_trace_collector")
+  system_prompt <- graph_rollout_system_prompt(collector, llm)
+  start_time <- Sys.time()
+  turns_before <- batch_chat_turns(llm)
+  tool_map <- stats::setNames(
+    module$tools,
+    vapply(module$tools, function(t) t@name, character(1))
+  )
+
+  tool_instructions <- paste(
+    c(
+      request$full_prompt,
+      "",
+      "Available tools:",
+      adapter_format_react_tools(module$tools),
+      "",
+      "On each step, respond using:",
+      "Thought: <your reasoning>",
+      "Action: <tool_name or finish>",
+      "Action Input: <JSON object of tool arguments, or {}>"
+    ),
+    collapse = "\n"
+  )
+
+  trajectory <- list()
+  initial_prompt <- adapter_build_payload(tool_instructions, inputs)
+  current_prompt <- initial_prompt
+  iterations <- 0L
+
+  for (step in seq_len(module$max_iterations + 1L)) {
+    reply <- adapter_chat_text(llm, current_prompt)
+    parsed <- adapter_parse_react_action(reply)
+    action_name <- trimws(parsed$action %||% "finish")
+
+    if (
+      identical(tolower(action_name), "finish") ||
+        !nzchar(action_name) ||
+        length(tool_map) == 0L
+    ) {
+      trajectory <- append(
+        trajectory,
+        list(list(
+          iteration = step,
+          thought = parsed$thought,
+          action = "finish",
+          observation = NULL
+        ))
+      )
+      break
+    }
+
+    iterations <- iterations + 1L
+    if (iterations > module$max_iterations) {
+      cli::cli_abort(
+        "ReAct exceeded max_iterations ({module$max_iterations})",
+        class = "dsprrr_react_iteration_limit"
+      )
+    }
+
+    observation <- react_execute_text_tool(
+      tool_map,
+      action_name,
+      parsed$action_input,
+      iteration = iterations,
+      request_index = step
+    )
+
+    trajectory <- append(
+      trajectory,
+      list(list(
+        iteration = step,
+        thought = parsed$thought,
+        action = action_name,
+        action_input = parsed$action_input,
+        observation = observation
+      ))
+    )
+
+    current_prompt <- paste0(
+      "Observation: ",
+      observation,
+      "\nContinue with Thought / Action / Action Input (use Action: finish when ready)."
+    )
+  }
+
+  # Finalize through the active adapter
+  final_res <- adapter_call_llm(
+    adapter = adapter,
+    module = module,
+    llm = llm,
+    inputs = inputs,
+    request = build_prompt_request(
+      prompt = "Based on the trajectory above, provide the final structured answer.",
+      instructions = module$signature@instructions %||% "",
+      inputs = inputs
+    ),
+    use_template = FALSE,
+    output_type = module$signature@output_type,
+    .cache = FALSE
+  )
+
+  end_time <- Sys.time()
+  latency_ms <- as.numeric(difftime(end_time, start_time, units = "secs")) *
+    1000
+  usage <- chat_usage_metadata(llm, turns_before = turns_before)
+  model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
+  conversation_history <- if (!is.null(.history)) {
+    react_history_finish(llm, .history)
+  } else {
+    NULL
+  }
+
+  metadata <- list(
+    timestamp = end_time,
+    model = model,
+    prompt = request$prompt,
+    instructions = module$signature@instructions,
+    iterations = iterations,
+    trajectory = trajectory,
+    native_function_calling = FALSE,
+    adapter = final_res$adapter,
+    adapter_fallback = isTRUE(final_res$fallback),
+    input_tokens = usage$input_tokens,
+    output_tokens = usage$output_tokens,
+    cached_input_tokens = usage$cached_input_tokens,
+    total_tokens = usage$total_tokens,
+    cost = usage$cost,
+    latency_ms = latency_ms
+  )
+  if (!is.null(.history)) {
+    metadata$conversation_history <- conversation_history
+  }
+  metadata <- trace_context_annotate_metadata(metadata)
+
+  if (trace) {
+    trace_entry <- trace_context_annotate_event(list(
+      timestamp = end_time,
+      inputs = inputs,
+      output = final_res$output,
+      prompt = request$full_prompt,
+      instructions = module$signature@instructions,
+      iterations = iterations,
+      trajectory = trajectory,
+      adapter = final_res$adapter,
+      latency_ms = latency_ms,
+      tokens = usage,
+      cost = usage$cost,
+      model = model
+    ))
+    module$state$traces <- append(module$state$traces, list(trace_entry))
+    add_to_global_history(trace_entry, source = "ReactModule")
+  }
+
+  if (is.environment(collector)) {
+    graph_record_predictor_trace(
+      collector,
+      module,
+      inputs,
+      final_res$output,
+      system_prompt = system_prompt,
+      adapter_exchanges = final_res$exchanges,
+      react_prompt = initial_prompt,
+      trajectory = if (isTRUE(collector$full_trajectory)) {
+        trajectory
+      } else {
+        react_normalize_trajectory(trajectory)
+      }
+    )
+  }
+
+  tibble::tibble(
+    output = list(final_res$output),
+    chat = list(llm),
+    metadata = list(metadata)
+  )
+}
