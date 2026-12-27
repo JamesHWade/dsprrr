@@ -1049,11 +1049,52 @@ optimizer_eval_chunk_records <- function(eval_result, row_indices) {
   })
 }
 
-optimizer_eval_effective_threads <- function(program, .llm, control) {
+optimizer_eval_effective_threads <- function(program, dataset, .llm, control) {
   requested <- as.integer(control@num_threads %||% 1L)
   if (is.na(requested) || requested <= 1L) {
     return(1L)
   }
+
+  # Only plain PredictModule, FlexModule, and factory-interpreter RLMModule
+  # support concurrent multi-row batch execution in run_dataset() / run().
+  is_plain_predict <- identical(class(program)[1L], "PredictModule")
+  is_flex <- inherits(program, "FlexModule")
+  is_factory_rlm <- inherits(program, "RLMModule") &&
+    isTRUE(tryCatch(factory_interpreter_module(program), error = function(e) {
+      FALSE
+    }))
+  if (!is_plain_predict && !is_flex && !is_factory_rlm) {
+    return(1L)
+  }
+
+  if (is_plain_predict) {
+    if (length(module_decisions(program)) > 0L) {
+      return(1L)
+    }
+    if (
+      !tryCatch(
+        {
+          assert_native_reasoning_batch_supported(program)
+          TRUE
+        },
+        error = function(e) FALSE
+      )
+    ) {
+      return(1L)
+    }
+    if (length(module_expected_fields(program)) > 0L) {
+      return(1L)
+    }
+    declared_names <- get_input_names(program$signature)
+    provided_names <- intersect(declared_names, names(dataset))
+    if (
+      length(provided_names) == 0L ||
+        any(provided_names %in% module_collection_fields(program))
+    ) {
+      return(1L)
+    }
+  }
+
   runtime_chat <- tryCatch(
     resolve_dataset_row_chat(program, .llm),
     error = function(e) .llm
@@ -1068,6 +1109,27 @@ optimizer_eval_effective_threads <- function(program, .llm, control) {
   )
   if (is.null(runtime)) {
     return(1L)
+  }
+  if (is_factory_rlm) {
+    runtime <- tryCatch(
+      normalize_factory_interpreter_batch_runtime(
+        runtime,
+        explicit_llm = !is.null(.llm)
+      ),
+      error = function(e) NULL
+    )
+    if (is.null(runtime)) {
+      return(1L)
+    }
+  }
+  if (is_plain_predict) {
+    runtime <- tryCatch(
+      ellmer_parallel_schema_runtime(program, runtime),
+      error = function(e) NULL
+    )
+    if (is.null(runtime)) {
+      return(1L)
+    }
   }
   as.integer(runtime$effective_workers %||% 1L)
 }
@@ -1108,7 +1170,7 @@ optimizer_eval_rows <- function(
   }
 
   pending_rows <- setdiff(target_rows, completed_rows)
-  threads <- optimizer_eval_effective_threads(program, .llm, control)
+  threads <- optimizer_eval_effective_threads(program, dataset, .llm, control)
   pos <- 1L
 
   while (pos <= length(pending_rows)) {

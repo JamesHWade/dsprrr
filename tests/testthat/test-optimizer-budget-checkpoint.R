@@ -2650,4 +2650,46 @@ test_that("optimizer_eval_program() sizes chunks from effective concurrency", {
   )
   expect_identical(observed_chunk_sizes, c(2L, 2L))
   expect_identical(eval_par@n_evaluated, 4L)
+
+  # Unsupported batch modules (e.g., PipelineModule, with_decisions()) fall back
+  # to 1-row evaluation even when the Chat supports parallel execution.
+  pipe_program <- pipeline(
+    module(signature("question -> draft")),
+    module(signature("draft -> answer"))
+  )
+  observed_chunk_sizes <- integer()
+  budget_pipe <- new_optimizer_budget(control_par)
+  eval_pipe <- optimizer_eval_program(
+    pipe_program,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = budget_pipe,
+    stage = "pipe_seq",
+    unit_id = "unit:pipe"
+  )
+  expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
+  expect_identical(eval_pipe@n_evaluated, 4L)
+
+  dec_program <- module(signature(
+    inputs = list(input("question")),
+    output_type = ellmer::type_object(
+      urgent = ellmer::type_boolean("Urgent?")
+    )
+  )) |>
+    with_decisions(urgent = decision_bool())
+  observed_chunk_sizes <- integer()
+  budget_dec <- new_optimizer_budget(control_par)
+  optimizer_eval_program(
+    dec_program,
+    dataset,
+    metric_exact_match(field = "answer"),
+    .llm = custom_chat,
+    control = control_par,
+    budget = budget_dec,
+    stage = "dec_seq",
+    unit_id = "unit:dec"
+  )
+  expect_identical(observed_chunk_sizes, c(1L, 1L, 1L, 1L))
 })
