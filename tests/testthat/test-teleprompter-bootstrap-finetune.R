@@ -434,6 +434,54 @@ test_that("BootstrapFinetune passes teacher trace events, charges failing metric
   expect_false(teacher_called)
 })
 
+test_that("cached training messages match the adapter's inference request", {
+  make_chat <- function() {
+    chat <- new_test_chat(
+      clone = function(deep = TRUE) make_chat(),
+      chat = function(prompt, ...) {
+        sent <<- list(
+          list(role = "system", content = chat$get_system_prompt()),
+          list(role = "user", content = prompt)
+        )
+        if (S7::S7_inherits(adapter, ChatAdapter)) {
+          "[[ ## answer ## ]]\nok\n[[ ## completed ## ]]"
+        } else {
+          '{"answer":"ok"}'
+        }
+      }
+    )
+    chat
+  }
+  for (adapter in list(
+    ChatAdapter(fallback = FALSE),
+    JSONAdapter(use_native_structured_output = FALSE)
+  )) {
+    for (prefix in c("instructions", "instructions_and_demos")) {
+      predictor <- module(
+        signature("q -> answer", instructions = "Answer briefly."),
+        template = "Question: {q}",
+        demos = list(list(
+          inputs = list(q = "demo"),
+          output = list(answer = "example")
+        )),
+        config = list(
+          adapter = adapter,
+          prompt_cache = prompt_cache_control(prefix = prefix)
+        )
+      )
+      sent <- NULL
+      output <- run(predictor, q = "hi", .llm = make_chat(), .cache = FALSE)
+      record <- finetune_format_chat_record(
+        predictor,
+        list(q = "hi"),
+        output,
+        strip_demos = FALSE
+      )
+      expect_identical(record$messages[1:2], sent)
+    }
+  }
+})
+
 test_that("BootstrapFinetune matches prompt_cache roles, aggregates pipeline tokens, and fails closed on teacher error", {
   local_reset_cache()
   configure_cache(enable = FALSE)
