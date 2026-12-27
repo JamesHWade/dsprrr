@@ -732,6 +732,23 @@ test_that("SIMBA checkpoint resumes across baseline, variability, rule, and cand
     cached$signature@instructions,
     full_compiled$signature@instructions
   )
+  # Resuming a completed checkpoint reconstructs full optimization_result() metadata
+  expect_identical(
+    optimization_result(cached)$best_params,
+    optimization_result(resumed)$best_params
+  )
+  expect_identical(
+    optimization_result(cached)$trials,
+    optimization_result(resumed)$trials
+  )
+  expect_identical(
+    optimization_result(cached)$extensions$simba$rules,
+    optimization_result(resumed)$extensions$simba$rules
+  )
+  expect_identical(
+    optimization_result(cached)$extensions$simba$demos,
+    optimization_result(resumed)$extensions$simba$demos
+  )
 
   # Fingerprint mismatch rejected cleanly
   tp_bad <- SIMBA(
@@ -871,4 +888,67 @@ test_that("checkpointed SIMBA promotes completed step improvement at budget boun
   expect_identical(seen_turn_counts, c(0L, 2L))
   expect_true(grepl("Rule two", resumed$signature@instructions, fixed = TRUE))
   expect_equal(optimization_result(resumed)$best_score, 1)
+})
+
+test_that("checkpointed SIMBA trial logs preserve winning evaluation statistics", {
+  dir <- local_private_storage_dir()
+  ckpt_path <- file.path(dir, "simba-trial-log.rds")
+  log_dir <- file.path(dir, "logs")
+
+  dataset <- data.frame(
+    question = c("q1", "q2", "q3"),
+    answer = c("yes", "yes", "yes"),
+    stringsAsFactors = FALSE
+  )
+  program <- module(signature("question -> answer", instructions = "Baseline"))
+
+  make_chat <- function() {
+    ch <- new_test_chat(
+      chat_structured = function(prompt, ...) {
+        if (grepl("Always say yes", prompt, fixed = TRUE)) {
+          list(answer = "yes")
+        } else {
+          list(answer = "no")
+        }
+      }
+    )
+    override_test_chat_method(ch, "clone", function(deep = TRUE) make_chat())
+    ch
+  }
+  prompt_chat <- new_test_chat(chat = function(...) "Always say yes")
+  task_chat <- make_chat()
+  metric <- metric_exact_match(field = "answer")
+  reg <- list(task = task_chat, prompt = prompt_chat, metric = metric)
+
+  tp <- SIMBA(
+    metric = metric,
+    bsize = 2L,
+    num_candidates = 2L,
+    max_steps = 1L,
+    max_demos = 0L,
+    prompt_model = prompt_chat,
+    seed = 31L
+  )
+
+  compile(
+    program,
+    tp,
+    dataset,
+    .llm = task_chat,
+    control = optimizer_control(
+      checkpoint_path = ckpt_path,
+      checkpoint_registry = reg,
+      log_dir = log_dir
+    )
+  )
+
+  journal_path <- file.path(log_dir, "trials.jsonl")
+  expect_true(file.exists(journal_path))
+  logged <- read_trials_jsonl(journal_path)
+  expect_length(logged, 1L)
+  expect_identical(logged[[1L]]@metric_summary$n_evaluated, 3L)
+  expect_identical(logged[[1L]]@metric_summary$n_errors, 0L)
+  expect_equal(logged[[1L]]@metric_summary$mean_score, 1)
+  expect_identical(logged[[1L]]@cost_summary$metric_calls, 3L)
+  expect_identical(logged[[1L]]@cost_summary$provider_calls, 3L)
 })

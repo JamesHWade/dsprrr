@@ -979,12 +979,109 @@ simba_checkpoint_initial_state <- function(
     step_best_instructions = NULL,
     step_best_demos_full = NULL,
     step_best_new_demos = list(),
+    step_best_eval_summary = NULL,
     step_any_change = FALSE,
     rules = character(),
     added_demos = list(),
     trial_records = list(),
     termination = NULL
   )
+}
+
+simba_eval_summary_from_result <- function(eval_result) {
+  list(
+    mean_score = as.numeric(eval_result@mean_score),
+    std_error = if (is.null(eval_result@std_error)) {
+      NA_real_
+    } else {
+      as.numeric(eval_result@std_error)
+    },
+    n_evaluated = as.integer(eval_result@n_evaluated),
+    n_errors = as.integer(eval_result@n_errors),
+    input_tokens = as.integer(eval_result@input_tokens),
+    output_tokens = as.integer(eval_result@output_tokens),
+    total_tokens = as.integer(eval_result@total_tokens),
+    total_cost = as.numeric(eval_result@total_cost),
+    provider_calls = as.integer(eval_result@provider_calls),
+    metric_calls = as.integer(eval_result@metric_calls),
+    provider_usage_unknown = isTRUE(eval_result@provider_usage_unknown),
+    tokens_unknown = isTRUE(eval_result@token_usage_unknown),
+    total_latency_ms = as.numeric(eval_result@total_latency_ms)
+  )
+}
+
+simba_eval_result_from_summary <- function(
+  summary,
+  fallback_score = NA_real_
+) {
+  if (!is.list(summary)) {
+    return(EvalResult(mean_score = fallback_score))
+  }
+  EvalResult(
+    mean_score = as.numeric(summary$mean_score %||% fallback_score),
+    std_error = as.numeric(summary$std_error %||% NA_real_),
+    n_evaluated = as.integer(summary$n_evaluated %||% 0L),
+    n_errors = as.integer(summary$n_errors %||% 0L),
+    input_tokens = as.integer(summary$input_tokens %||% 0L),
+    output_tokens = as.integer(summary$output_tokens %||% 0L),
+    total_tokens = as.integer(summary$total_tokens %||% 0L),
+    total_cost = as.numeric(summary$total_cost %||% 0),
+    provider_calls = as.integer(summary$provider_calls %||% 0L),
+    metric_calls = as.integer(summary$metric_calls %||% 0L),
+    provider_usage_unknown = isTRUE(summary$provider_usage_unknown),
+    token_usage_unknown = isTRUE(summary$tokens_unknown),
+    total_latency_ms = as.numeric(summary$total_latency_ms %||% 0)
+  )
+}
+
+simba_build_checkpoint_result_program <- function(
+  program,
+  teleprompter,
+  state,
+  budget,
+  target_paths,
+  is_single_root,
+  eff_best
+) {
+  best_program <- simba_apply_state_to_program(
+    program,
+    eff_best$instructions_by_path,
+    eff_best$demos_by_path,
+    is_single_root
+  )
+  budget_summary <- optimizer_budget_summary(budget)
+  trials <- simba_trial_records_tibble(state$trial_records)
+  best_trial <- if (nrow(trials) > 0L) {
+    which.max(replace(trials$score, is.na(trials$score), -Inf))
+  } else {
+    NULL
+  }
+  record_optimization_result(
+    best_program,
+    optimizer = "SIMBA",
+    status = if (identical(state$phase, "complete")) "completed" else "partial",
+    baseline_score = state$baseline$score,
+    best_score = eff_best$score,
+    best_trial = best_trial,
+    best_params = list(
+      rules_added = length(eff_best$rules),
+      demos_added = length(eff_best$added_demos)
+    ),
+    trials = trials,
+    lineage = list(steps_completed = as.integer(state$steps_completed)),
+    budget = budget_summary,
+    stop_reason = optimization_stop_reason(budget_summary),
+    extensions = list(
+      steps = teleprompter@max_steps,
+      patience = teleprompter@patience,
+      target_paths = target_paths,
+      best_complete = eff_best$complete,
+      resume_supported = TRUE,
+      rules = eff_best$rules,
+      demos = eff_best$added_demos
+    )
+  )
+  best_program
 }
 
 simba_validate_checkpoint_state <- function(
@@ -1018,6 +1115,7 @@ simba_validate_checkpoint_state <- function(
     "step_best_instructions",
     "step_best_demos_full",
     "step_best_new_demos",
+    "step_best_eval_summary",
     "step_any_change",
     "rules",
     "added_demos",
@@ -1169,7 +1267,28 @@ compile_simba_checkpointed <- function(
     initial_phase = "baseline"
   )
   if (identical(checkpoint_context$phase, "complete")) {
-    return(checkpoint_context$best_program)
+    completed_state <- checkpoint_context$search_state
+    simba_validate_checkpoint_state(
+      completed_state,
+      instruction_paths,
+      demo_paths
+    )
+    return(simba_build_checkpoint_result_program(
+      program = program,
+      teleprompter = teleprompter,
+      state = completed_state,
+      budget = checkpoint_context$budget,
+      target_paths = target_paths,
+      is_single_root = is_single_root,
+      eff_best = list(
+        instructions_by_path = completed_state$best_instructions_by_path,
+        demos_by_path = completed_state$best_demos_by_path,
+        score = completed_state$best_score,
+        complete = isTRUE(completed_state$best_complete),
+        rules = completed_state$rules,
+        added_demos = completed_state$added_demos
+      )
+    ))
   }
 
   state <- checkpoint_context$search_state
@@ -1299,6 +1418,7 @@ compile_simba_checkpointed <- function(
     state["step_best_instructions"] <<- list(NULL)
     state["step_best_demos_full"] <<- list(NULL)
     state$step_best_new_demos <<- list()
+    state["step_best_eval_summary"] <<- list(NULL)
     state$step_any_change <<- FALSE
   }
 
@@ -1718,6 +1838,9 @@ compile_simba_checkpointed <- function(
           state["step_best_instructions"] <- list(updated_instr)
           state["step_best_demos_full"] <- list(updated_demos_full)
           state$step_best_new_demos <- new_demos
+          state["step_best_eval_summary"] <- list(
+            simba_eval_summary_from_result(eval_result)
+          )
         }
 
         state$active_eval_rows <- list()
@@ -1795,7 +1918,10 @@ compile_simba_checkpointed <- function(
         )
         trial <- complete_trial(
           trial,
-          EvalResult(mean_score = state$best_score),
+          simba_eval_result_from_summary(
+            state$step_best_eval_summary,
+            fallback_score = state$best_score
+          ),
           compiled_artifact_ref = NULL
         )
         trial_log$add_trial(trial)
@@ -1814,43 +1940,14 @@ compile_simba_checkpointed <- function(
   }
 
   eff_best <- effective_best()
-  best_program <- simba_apply_state_to_program(
-    program,
-    eff_best$instructions_by_path,
-    eff_best$demos_by_path,
-    is_single_root
-  )
-  budget_summary <- optimizer_budget_summary(budget)
-  trials <- simba_trial_records_tibble(state$trial_records)
-  best_trial <- if (nrow(trials) > 0L) {
-    which.max(replace(trials$score, is.na(trials$score), -Inf))
-  } else {
-    NULL
-  }
-  record_optimization_result(
-    best_program,
-    optimizer = "SIMBA",
-    status = if (identical(state$phase, "complete")) "completed" else "partial",
-    baseline_score = state$baseline$score,
-    best_score = eff_best$score,
-    best_trial = best_trial,
-    best_params = list(
-      rules_added = length(eff_best$rules),
-      demos_added = length(eff_best$added_demos)
-    ),
-    trials = trials,
-    lineage = list(steps_completed = as.integer(state$steps_completed)),
-    budget = budget_summary,
-    stop_reason = optimization_stop_reason(budget_summary),
-    extensions = list(
-      steps = teleprompter@max_steps,
-      patience = teleprompter@patience,
-      target_paths = target_paths,
-      best_complete = eff_best$complete,
-      resume_supported = TRUE,
-      rules = eff_best$rules,
-      demos = eff_best$added_demos
-    )
+  best_program <- simba_build_checkpoint_result_program(
+    program = program,
+    teleprompter = teleprompter,
+    state = state,
+    budget = budget,
+    target_paths = target_paths,
+    is_single_root = is_single_root,
+    eff_best = eff_best
   )
   if (!is.null(trial_log)) {
     trial_log$save()
