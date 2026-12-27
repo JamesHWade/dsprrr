@@ -339,7 +339,8 @@ evaluate.Module <- function(
   .trace_row_ids = NULL,
   .propagate_provider_errors = FALSE,
   ...,
-  .trace_context = list()
+  .trace_context = list(),
+  .trace_epoch = NULL
 ) {
   validate_runtime_dot_arguments(
     match.call(expand.dots = FALSE),
@@ -452,22 +453,26 @@ evaluate.Module <- function(
     ))
   }
 
+  # Checkpointed evaluations run each epoch separately. Keep the original
+  # coordinates for traces and diagnostics, but index results locally.
+  trace_epochs <- .trace_epoch$total %||% epochs
   run_evaluation_body <- function() {
     # Run evaluation for each epoch
     epoch_results <- vector("list", epochs)
 
-    for (epoch in seq_len(epochs)) {
+    for (local_epoch in seq_len(epochs)) {
+      epoch <- .trace_epoch$index %||% local_epoch
       # Show progress for multi-epoch runs
       if (epochs > 1 && .progress) {
         cli::cli_alert_info("Running epoch {epoch}/{epochs}")
       }
 
-      epoch_results[[epoch]] <- lifecycle_with_span(
+      epoch_results[[local_epoch]] <- lifecycle_with_span(
         component_kind = "evaluation_epoch",
         component_name = paste0("epoch_", epoch),
         attributes = list(
           epoch = as.integer(epoch),
-          n_epochs = as.integer(epochs),
+          n_epochs = as.integer(trace_epochs),
           n_examples = nrow(data)
         ),
         module = module,
@@ -476,7 +481,11 @@ evaluate.Module <- function(
           # their own cache partition, so they sample fresh responses instead
           # of replaying epoch 1 from the cache.
           trace_count_before <- evaluation_trace_cursor(module)
-          epoch_scope <- if (epoch > 1) paste0("epoch-", epoch) else NULL
+          epoch_scope <- if (local_epoch > 1L) {
+            paste0("epoch-", local_epoch)
+          } else {
+            NULL
+          }
           evaluated <- with_rollout_scope(
             epoch_scope,
             tryCatch(
@@ -519,7 +528,7 @@ evaluate.Module <- function(
                   stop(provider_condition)
                 }
                 cli::cli_abort(c(
-                  "Epoch {epoch}/{epochs} failed during module execution",
+                  "Epoch {epoch}/{trace_epochs} failed during module execution",
                   "x" = conditionMessage(e),
                   "i" = "Successfully completed {epoch - 1} epoch(s) before failure",
                   "i" = "Consider reducing dataset size or using sequential execution"
@@ -624,8 +633,8 @@ evaluate.Module <- function(
                 errors[i] <<- e$message
 
                 # Include epoch context in error message
-                epoch_context <- if (epochs > 1) {
-                  paste0(" (epoch ", epoch, "/", epochs, ")")
+                epoch_context <- if (trace_epochs > 1) {
+                  paste0(" (epoch ", epoch, "/", trace_epochs, ")")
                 } else {
                   ""
                 }
@@ -864,7 +873,7 @@ evaluate.Module <- function(
     attributes = list(
       module_class = class(module)[1L],
       n_examples = nrow(data),
-      n_epochs = as.integer(epochs)
+      n_epochs = as.integer(trace_epochs)
     ),
     module = module,
     on_end = function(res) {
