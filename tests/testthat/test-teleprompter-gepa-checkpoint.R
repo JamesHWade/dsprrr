@@ -510,6 +510,99 @@ test_that("checkpointed GEPA isolates mixed pipeline Chats per row", {
   expect_length(default_chat$get_turns(), 0L)
 })
 
+test_that("GEPA fingerprints the effective Chat of a function module", {
+  withr::local_options(dsprrr.default_chat = NULL)
+  rlang::local_bindings(default_chat = NULL, .env = .dsprrr_env)
+  step <- module_fn("question -> middle", function(question, .llm) {
+    list(middle = .llm$chat(question))
+  })
+  predictor <- module(signature("middle -> answer"))
+  predictor$chat <- gepa_resume_test_chat("predictor")
+  program <- pipeline(step, predictor)
+  step_identity <- function() {
+    gepa_checkpoint_task_runtime_identity(program, .llm = NULL)$nodes[[1L]]
+  }
+
+  expect_identical(step_identity(), list(kind = "deterministic_fn"))
+  step$chat <- gepa_resume_test_chat("task", system_prompt = "Original")
+  original <- step_identity()
+  expect_identical(original$kind, "ellmer_chat_v1")
+  step$chat <- gepa_resume_test_chat("task", system_prompt = "Changed")
+  expect_false(identical(step_identity(), original))
+
+  withr::local_options(dsprrr.default_chat = step$chat)
+  changed <- step_identity()
+  step$chat <- NULL
+  expect_identical(step_identity(), changed)
+})
+
+test_that("checkpointed GEPA uses a parallel parent's Chat for unbound branches", {
+  skip_on_cran()
+  gepa_resume_test_disable_cache()
+  withr::local_options(dsprrr.default_chat = NULL)
+  rlang::local_bindings(default_chat = NULL, .env = .dsprrr_env)
+  mocks <- gepa_resume_test_mocks()
+  testthat::local_mocked_bindings(
+    gepa_propose_component_instructions = mocks$propose,
+    .package = "dsprrr"
+  )
+  requests <- new.env(parent = emptyenv())
+  requests$models <- character()
+  httr2::local_mocked_responses(function(req) {
+    requests$models <- c(requests$models, req$body$data$model)
+    gepa_resume_test_http_response(req)
+  })
+  parent <- gepa_resume_test_chat("parent")
+  second <- gepa_resume_test_program()
+  second$chat <- gepa_resume_test_chat("attached")
+  program <- parallel(
+    first = gepa_resume_test_program(),
+    second = second,
+    .chat = parent
+  )
+  result <- compile(
+    program,
+    GEPA(
+      metric = function(prediction, expected) 1,
+      population_size = 2L,
+      generations = 1L,
+      seed = 21L,
+      verbose = FALSE
+    ),
+    data.frame(question = c("q1", "q2"), answer = c("a1", "a2")),
+    .llm = NULL,
+    .reflection_llm = gepa_resume_test_chat("reflection"),
+    control = optimizer_control(
+      checkpoint_path = withr::local_tempfile(fileext = ".rds"),
+      max_metric_calls = 1L,
+      progress = FALSE
+    )
+  )
+
+  expect_true(gepa_test_metadata(result)$partial)
+  expect_identical(requests$models, c("parent", "attached"))
+  expect_identical(
+    unname(gepa_effective_task_models(program, NULL)),
+    requests$models
+  )
+  expect_length(parent$get_turns(), 0L)
+  expect_length(second$chat$get_turns(), 0L)
+
+  withr::local_options(dsprrr.default_chat = gepa_resume_test_chat("default"))
+  nested <- parallel(
+    inner = program,
+    other = gepa_resume_test_program(),
+    .chat = gepa_resume_test_chat("outer")
+  )
+  expect_identical(
+    unname(gepa_effective_task_models(
+      gepa_checkpoint_attach_default_chats(nested),
+      NULL
+    )),
+    c("parent", "attached", "outer")
+  )
+})
+
 test_that("checkpointed GEPA preserves attached Chat precedence", {
   skip_on_cran()
   mocks <- gepa_resume_test_mocks()

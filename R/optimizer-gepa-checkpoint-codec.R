@@ -68,25 +68,46 @@ gepa_checkpoint_chat_identity <- function(chat, path, registry = list()) {
   )
 }
 
-gepa_checkpoint_leaf_modules <- function(program) {
-  module_leaf_nodes(program, cycles = "error")
+gepa_checkpoint_leaf_modules <- function(
+  program,
+  default_chat = get_default_chat(create = FALSE)
+) {
+  graph <- module_graph(program, cycles = "error")
+  parents <- match(graph$parent_path, graph$path)
+  leaves <- which(!seq_len(nrow(graph)) %in% parents)
+  nodes <- graph[leaves, , drop = FALSE]
+  nodes$chat <- lapply(leaves, function(i) {
+    chat <- graph$module[[i]]$chat
+    # ParallelModule scopes its Chat to branches without their own Chat.
+    # Walk outward so nested parallel branches use the closest scope.
+    while (is.null(chat) && !is.na(parents[[i]])) {
+      parent <- parents[[i]]
+      owner <- graph$module[[parent]]
+      if (
+        inherits(owner, "ParallelModule") && is.null(graph$module[[i]]$chat)
+      ) {
+        chat <- owner$chat
+      }
+      i <- parent
+    }
+    chat %||% default_chat
+  })
+  nodes
 }
 
 gepa_checkpoint_attach_default_chats <- function(program) {
-  graph <- gepa_checkpoint_leaf_modules(program)
-  needs_default <- vapply(
-    graph$module,
-    function(module) {
-      !inherits(module, "FnModule") &&
-        is.null(tryCatch(module$chat, error = function(e) NULL))
-    },
-    logical(1)
-  )
+  # Leave inherited Chats on their owners. Each row copies the entire graph.
+  graph <- gepa_checkpoint_leaf_modules(program, default_chat = NULL)
+  needs_default <- vapply(graph$chat, is.null, logical(1))
   if (!any(needs_default)) {
     return(program)
   }
   default_chat <- get_default_chat(create = FALSE)
   if (is.null(default_chat)) {
+    unbound <- graph$module[needs_default]
+    if (all(vapply(unbound, inherits, logical(1), "FnModule"))) {
+      return(program)
+    }
     cli::cli_abort(
       "No default Chat is available for GEPA checkpoint row evaluation",
       class = "dsprrr_optimizer_checkpoint_fingerprint_error"
@@ -119,13 +140,12 @@ gepa_checkpoint_task_runtime_identity <- function(
   }
 
   graph <- gepa_checkpoint_leaf_modules(program)
-  default_chat <- get_default_chat(create = FALSE)
   identities <- lapply(seq_len(nrow(graph)), function(index) {
     module <- graph$module[[index]]
-    if (inherits(module, "FnModule")) {
+    chat <- graph$chat[[index]]
+    if (is.null(chat) && inherits(module, "FnModule")) {
       return(list(kind = "deterministic_fn"))
     }
-    chat <- tryCatch(module$chat, error = function(e) NULL) %||% default_chat
     if (is.null(chat)) {
       cli::cli_abort(
         c(

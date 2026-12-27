@@ -664,13 +664,8 @@ gepa_effective_task_models <- function(program, .llm) {
   if (!is.null(.llm)) {
     return(gepa_chat_model_name(.llm))
   }
-  graph <- module_leaf_nodes(program, cycles = "error")
-  default_chat <- get_default_chat(create = FALSE)
-  models <- lapply(seq_len(nrow(graph)), function(index) {
-    module <- graph$module[[index]]
-    chat <- tryCatch(module$chat, error = function(e) NULL) %||% default_chat
-    gepa_chat_model_name(chat)
-  })
+  graph <- gepa_checkpoint_leaf_modules(program)
+  models <- lapply(graph$chat, gepa_chat_model_name)
   names(models) <- graph$path
   if (all(vapply(models, is.null, logical(1)))) {
     return(NULL)
