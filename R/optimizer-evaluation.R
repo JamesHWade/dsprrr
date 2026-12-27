@@ -591,6 +591,22 @@ optimizer_eval_row_record <- function(eval_result, row_index) {
 }
 
 optimizer_eval_checkpoint_records <- function(records, project = NULL) {
+  if (length(records) > 1L) {
+    row_idx <- vapply(
+      records,
+      function(record) {
+        if (is.list(record) && !is.null(record$row_index)) {
+          as.integer(record$row_index)
+        } else {
+          NA_integer_
+        }
+      },
+      integer(1)
+    )
+    if (!anyNA(row_idx)) {
+      records <- records[order(row_idx)]
+    }
+  }
   if (is.function(project)) {
     projected <- project(records)
     if (!is.list(projected) || length(projected) != length(records)) {

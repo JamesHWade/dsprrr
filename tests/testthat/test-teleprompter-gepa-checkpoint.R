@@ -2062,6 +2062,120 @@ test_that("checkpointed GEPA screens children on validation minibatches and resu
   )
 })
 
+test_that("checkpointed GEPA sorts rotated promoted minibatch rows before persisting", {
+  dir <- local_private_storage_dir()
+  path <- file.path(dir, "gepa-rotated-promote.rds")
+
+  valset <- data.frame(
+    question = paste0("q", seq_len(6L)),
+    answer = paste0("v", seq_len(6L)),
+    stringsAsFactors = FALSE
+  )
+
+  # Candidate 1 (baseline): scores 0.5 on rows 1..6.
+  # Candidate 2 (first child): screened on rows 1..2 -> scores 0 (rejected).
+  # Candidate 3 (second child): screened on rotated rows 3..4 -> scores 1 (promoted!).
+  # Promotion runs remaining rows 1, 2, 5, 6; interrupting after row 1 gives
+  # rows {3, 4, 1}, which must be persisted strictly sorted as {1, 3, 4} so
+  # resume succeeds cleanly.
+  eval_calls <- new.env(parent = emptyenv())
+  eval_calls$n <- 0L
+  mocks <- gepa_resume_test_mocks()
+  testthat::local_mocked_bindings(
+    eval_program = function(program, dataset, metric, .llm = NULL, ...) {
+      eval_calls$n <- eval_calls$n + 1L
+      instr <- program$signature@instructions
+      score <- if (grepl("Child2", instr, fixed = TRUE)) {
+        1
+      } else if (grepl("Child1", instr, fixed = TRUE)) {
+        0
+      } else {
+        0.5
+      }
+      EvalResult(
+        examples = data.frame(
+          score = score,
+          error = NA_character_,
+          predicted = as.character(dataset$answer[[1L]]),
+          feedback = NA_character_
+        ),
+        mean_score = score,
+        n_evaluated = 1L,
+        n_errors = 0L,
+        provider_calls = 0L,
+        metric_calls = 1L,
+        provider_usage_unknown = FALSE,
+        token_usage_unknown = FALSE
+      )
+    },
+    gepa_propose_component_instructions = function(
+      instruction,
+      failed_examples,
+      .llm,
+      verbose,
+      budget,
+      unit_id
+    ) {
+      res <- mocks$propose(
+        instruction,
+        failed_examples,
+        .llm,
+        verbose,
+        budget,
+        unit_id
+      )
+      if (!is.null(res)) {
+        paste0("Child", mocks$proposal_calls$n)
+      } else {
+        NULL
+      }
+    },
+    .package = "dsprrr"
+  )
+
+  teleprompter <- GEPA(
+    metric = gepa_resume_test_metrics()[[1L]],
+    population_size = 3L,
+    generations = 1L,
+    minibatch_size = 2L,
+    seed = 41L,
+    verbose = FALSE
+  )
+
+  # 6 (baseline) + 2 (Child1 screen rejected) + 2 (Child2 rotated screen rows 3,4)
+  # + 1 (promoted row 1) = 11 metric calls
+  partial <- gepa_resume_test_compile(
+    path,
+    control_args = list(max_metric_calls = 11L),
+    teleprompter = teleprompter,
+    trainset = valset,
+    valset = valset
+  )
+  expect_true(gepa_test_metadata(partial)$partial)
+  saved_rows <- optimizer_checkpoint_read(
+    path
+  )$progress$search_state$active_evaluation$rows
+  row_indices <- vapply(
+    saved_rows,
+    function(r) as.integer(r$row_index),
+    integer(1)
+  )
+  expect_identical(row_indices, c(1L, 3L, 4L))
+
+  # Resume must validate rows cleanly and finish remaining rows 2, 5, 6
+  resumed <- gepa_resume_test_compile(
+    path,
+    control_args = list(max_metric_calls = 100L),
+    teleprompter = teleprompter,
+    trainset = valset,
+    valset = valset,
+    resume = TRUE
+  )
+  expect_false(gepa_test_metadata(resumed)$partial)
+  expect_identical(resumed$signature@instructions, "Child2")
+  expect_identical(eval_calls$n, 14L)
+})
+
 test_that("checkpointed GEPA defers max_trials exhaustion until minibatch promotion finishes", {
   dir <- local_private_storage_dir()
   path <- file.path(dir, "gepa-val-promote-max-trials.rds")
