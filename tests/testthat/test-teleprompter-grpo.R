@@ -472,3 +472,95 @@ test_that("GRPO preserves sampled ReAct trajectories, resolves default Chat temp
     "unknown_provider"
   )
 })
+
+test_that("GRPO rejects unsupported standalone RAGModule targets and overrides module temperature during rollouts", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  # 1. Standalone RAGModule is rejected cleanly as ineligible (for both strip_demos = TRUE and FALSE)
+  rag <- rag_module(
+    "question -> answer",
+    retriever = function(q, k = 1L) list(list(text = "doc"))
+  )
+  for (strip_flag in c(TRUE, FALSE)) {
+    expect_error(
+      compile(
+        rag,
+        GRPO(
+          metric = metric_exact_match(field = "answer"),
+          strip_demos = strip_flag,
+          backend = rl_jsonl_backend(dir = withr::local_tempdir())
+        ),
+        trainset = data.frame(question = "q", answer = "a"),
+        .llm = new_test_chat()
+      ),
+      class = "dsprrr_optimizer_ineligible_error"
+    )
+  }
+
+  # 2. rollout_temperature overrides module config$temperature = 0 and config$params$temperature = 0
+  for (cfg in list(
+    list(temperature = 0),
+    list(params = list(temperature = 0, max_tokens = 128L))
+  )) {
+    seen_temps <- numeric()
+    seen_max_tokens <- numeric()
+    make_spy_chat <- function(temp = 0, max_tok = NA_real_) {
+      ch <- new_test_chat()
+      params_init <- list(temperature = temp)
+      if (!is.na(max_tok)) {
+        params_init$max_tokens <- max_tok
+      }
+      dsprrr:::ellmer_chat_set_runtime_params(ch, params_init)
+      override_test_chat_method(
+        ch,
+        "chat_structured",
+        function(prompt, type, ...) {
+          st <- dsprrr:::ellmer_chat_private_state(ch, "inspect rollout params")
+          p <- S7::prop(st$model, "params")
+          seen_temps <<- c(seen_temps, p$temperature %||% NA_real_)
+          seen_max_tokens <<- c(seen_max_tokens, p$max_tokens %||% NA_real_)
+          list(answer = if (length(seen_temps) %% 2L == 1L) "ok" else "no")
+        }
+      )
+      override_test_chat_method(ch, "clone", function(deep = TRUE) {
+        st <- dsprrr:::ellmer_chat_private_state(ch, "clone rollout params")
+        p <- S7::prop(st$model, "params")
+        make_spy_chat(
+          temp = p$temperature %||% 0,
+          max_tok = p$max_tokens %||% NA_real_
+        )
+      })
+      ch
+    }
+
+    mod_zero <- module(signature("question -> answer"), config = cfg)
+    compiled <- compile(
+      mod_zero,
+      GRPO(
+        metric = metric_exact_match(field = "answer"),
+        backend = rl_jsonl_backend(dir = withr::local_tempdir()),
+        num_train_steps = 1L,
+        num_dspy_examples_per_grpo_step = 1L,
+        num_rollouts_per_input = 2L,
+        rollout_temperature = 0.9,
+        seed = 5L
+      ),
+      trainset = data.frame(question = "q", answer = "ok"),
+      .llm = make_spy_chat()
+    )
+
+    expect_equal(seen_temps, c(0.9, 0.9))
+    if (!is.null(cfg$params$max_tokens)) {
+      expect_equal(seen_max_tokens, c(128, 128))
+    }
+    # Original and compiled module retain their configured temperature = 0
+    orig_temp <- mod_zero$config$temperature %||%
+      mod_zero$config$params$temperature
+    comp_temp <- compiled$config$temperature %||%
+      compiled$config$params$temperature
+    expect_equal(orig_temp, 0)
+    expect_equal(comp_temp, 0)
+  }
+})

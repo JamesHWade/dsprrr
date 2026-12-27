@@ -234,7 +234,8 @@ grpo_format_rollout_record <- function(
     inputs = trace$inputs,
     output = trace$output,
     strip_demos = strip_demos,
-    path = path
+    path = path,
+    raw_output = trace$raw_output %||% NULL
   )
   traj <- react_normalize_trajectory(trace$trajectory)
   if (length(traj) == 0L) {
@@ -303,6 +304,21 @@ grpo_rollout_chat <- function(chat, temperature = NULL) {
   cloned
 }
 
+#' Override runtime sampling temperature on an isolated rollout module copy
+#' @noRd
+grpo_apply_rollout_temperature <- function(module, temperature = NULL) {
+  if (is.null(temperature)) {
+    return(invisible(NULL))
+  }
+  cfg <- module$config %||% list()
+  cfg$temperature <- temperature
+  params <- cfg$params %||% list()
+  params$temperature <- temperature
+  cfg$params <- params
+  module$config <- cfg
+  invisible(NULL)
+}
+
 #' Compile method for GRPO
 #' @noRd
 compile_grpo <- function(
@@ -328,17 +344,29 @@ compile_grpo <- function(
     cli::cli_abort("GRPO requires a reward metric function")
   }
 
-  targets <- graph_demo_targets(program, boundaries = "respect")
+  targets <- Filter(
+    function(mod) inherits(mod, "PredictModule"),
+    graph_demo_targets(program, boundaries = "respect")
+  )
   if (length(targets) == 0L) {
-    targets <- graph_instruction_targets(program, boundaries = "respect")
+    targets <- Filter(
+      function(mod) inherits(mod, "PredictModule"),
+      graph_instruction_targets(program, boundaries = "respect")
+    )
   }
   if (length(targets) == 0L) {
     cli::cli_abort(
-      "GRPO requires at least one mutable predictor in the program graph",
+      c(
+        "GRPO requires at least one mutable PredictModule target in the program graph",
+        "i" = "Modules without prompt-template predictors (such as standalone RAGModule) are not supported."
+      ),
       class = "dsprrr_optimizer_ineligible_error"
     )
   }
   target_paths <- names(targets)
+  for (path in target_paths) {
+    finetune_validate_target_adapter(targets[[path]], path = path)
+  }
   is_single_root <- length(target_paths) == 1L && identical(target_paths, "$")
 
   control <- optimizer_control_for_teleprompter(
@@ -471,6 +499,12 @@ compile_grpo <- function(
           }),
           target_paths
         )
+        for (path in target_paths) {
+          grpo_apply_rollout_temperature(
+            rollout_targets[[path]],
+            temperature = teleprompter@rollout_temperature
+          )
+        }
         collector <- new_predictor_trace_collector(rollout_targets)
         rollout_llm <- grpo_rollout_chat(
           current_chat,
