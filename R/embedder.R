@@ -247,35 +247,24 @@ embedder <- function(
 
   dimensions_missing <- missing(dimensions)
   if (!is.null(dimensions)) {
-    valid_dim <- is.numeric(dimensions) &&
-      length(dimensions) == 1L &&
-      !is.na(dimensions) &&
-      is.finite(dimensions) &&
-      dimensions >= 1 &&
-      dimensions == floor(dimensions)
-    if (!valid_dim) {
-      cli::cli_abort(
-        "{.arg dimensions} must be a positive integer or {.code NULL}",
-        class = "dsprrr_embedder_config_error"
-      )
-    }
-    dimensions <- as.integer(dimensions)
-  }
-
-  if (
-    !is.numeric(batch_size) ||
-      length(batch_size) != 1L ||
-      is.na(batch_size) ||
-      !is.finite(batch_size) ||
-      batch_size < 1 ||
-      batch_size != floor(batch_size)
-  ) {
-    cli::cli_abort(
-      "{.arg batch_size} must be a positive integer",
+    dimensions <- validate_integer_bound(
+      dimensions,
+      "dimensions",
+      message = "{.arg dimensions} must be a positive integer or {.code NULL}",
       class = "dsprrr_embedder_config_error"
     )
   }
-  batch_size <- as.integer(batch_size)
+  batch_size <- validate_integer_bound(
+    batch_size,
+    "batch_size",
+    class = "dsprrr_embedder_config_error"
+  )
+  if (!rlang::is_bool(caching) || !rlang::is_bool(normalize)) {
+    cli::cli_abort(
+      "{.arg caching} and {.arg normalize} must each be {.code TRUE} or {.code FALSE}",
+      class = "dsprrr_embedder_config_error"
+    )
+  }
 
   if (S7::S7_inherits(model, Embedder)) {
     if (dimensions_missing) {
@@ -335,7 +324,7 @@ embedder <- function(
     )
   }
 
-  cache_obj <- if (isTRUE(caching)) {
+  cache_obj <- if (caching) {
     cachem::cache_mem(max_size = 64 * 1024^2)
   } else {
     NULL
@@ -346,8 +335,8 @@ embedder <- function(
     provider = as.character(provider_label),
     fn = fn,
     batch_size = batch_size,
-    caching = isTRUE(caching),
-    normalize = isTRUE(normalize),
+    caching = caching,
+    normalize = normalize,
     dimensions = dimensions,
     args = extra_args,
     cache = cache_obj
@@ -423,6 +412,12 @@ embedder_coerce_matrix <- function(raw, expected_rows, dimensions = NULL) {
     )
   }
 
+  if (ncol(mat) == 0L) {
+    cli::cli_abort(
+      "Embedding backend returned rows with no dimensions",
+      class = "dsprrr_embedder_output_error"
+    )
+  }
   if (!is.null(dimensions) && ncol(mat) != dimensions) {
     cli::cli_abort(
       c(
@@ -555,7 +550,7 @@ embed <- function(x, texts, ...) {
       component_kind = "provider",
       component_name = "embedder",
       expr = lapply(starts, function(start) {
-        end <- min(start + bsize - 1L, n_miss)
+        end <- min(start + as.double(bsize) - 1, n_miss)
         batch_texts <- miss_texts[start:end]
         raw <- x@fn(batch_texts)
         mat <- embedder_coerce_matrix(
@@ -590,11 +585,7 @@ embed <- function(x, texts, ...) {
     computed_mat <- do.call(rbind, computed_batches)
     for (j in seq_along(miss_indices)) {
       idx <- miss_indices[[j]]
-      vec <- computed_mat[j, , drop = TRUE]
-      cached_rows[[idx]] <- vec
-      if (!is.null(cache_obj)) {
-        cache_obj$set(cache_keys[[idx]], vec)
-      }
+      cached_rows[[idx]] <- computed_mat[j, , drop = TRUE]
     }
   }
 
@@ -607,6 +598,13 @@ embed <- function(x, texts, ...) {
       ),
       class = "dsprrr_embedder_output_error"
     )
+  }
+
+  # A rejected batch must not leave incompatible rows in the cache.
+  if (!is.null(cache_obj)) {
+    for (idx in miss_indices) {
+      cache_obj$set(cache_keys[[idx]], cached_rows[[idx]])
+    }
   }
 
   unique_mat <- do.call(rbind, cached_rows)

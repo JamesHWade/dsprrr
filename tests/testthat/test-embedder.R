@@ -40,6 +40,20 @@ test_that("embedder() builds custom and provider-spec Embedders and validates in
     class = "dsprrr_embedder_config_error"
   )
   expect_error(
+    embedder(toy_fn, dimensions = .Machine$integer.max + 1),
+    class = "dsprrr_embedder_config_error"
+  )
+  expect_error(
+    embedder(toy_fn, caching = "yes"),
+    class = "dsprrr_embedder_config_error"
+  )
+  expect_error(
+    embedder(toy_fn, normalize = NA),
+    class = "dsprrr_embedder_config_error"
+  )
+  large_batch <- embedder(toy_fn, batch_size = .Machine$integer.max)
+  expect_identical(dim(embed(large_batch, "a")), c(1L, 2L))
+  expect_error(
     embedder(toy_fn, "unnamed"),
     class = "dsprrr_embedder_config_error"
   )
@@ -87,6 +101,14 @@ test_that("embed() handles batching, deduplication, caching, normalization, and 
 })
 
 test_that("embed() validates inputs, backend shape, and dimensions", {
+  empty_rows <- embedder(function(texts) {
+    matrix(numeric(), nrow = length(texts), ncol = 0L)
+  })
+  expect_error(
+    embed(empty_rows, "a"),
+    class = "dsprrr_embedder_output_error"
+  )
+
   bad_rows <- embedder(function(texts) matrix(1, nrow = 1L, ncol = 2L))
   expect_error(
     embed(bad_rows, c("a", "b")),
@@ -199,11 +221,11 @@ test_that("wrapping an existing Embedder rebuilds its callable with updated args
   )
 })
 
-test_that("embed() rejects mismatched widths between cached and newly computed rows", {
+test_that("embed() rejects mismatched widths without caching rejected rows", {
   call_n <- 0L
   drifting_backend <- function(texts) {
     call_n <<- call_n + 1L
-    if (call_n == 1L) {
+    if (call_n != 2L) {
       matrix(1, nrow = length(texts), ncol = 2L)
     } else {
       matrix(2, nrow = length(texts), ncol = 4L)
@@ -218,6 +240,9 @@ test_that("embed() rejects mismatched widths between cached and newly computed r
     embed(emb, c("cached_text", "fresh_text")),
     class = "dsprrr_embedder_output_error"
   )
+  result <- embed(emb, c("cached_text", "fresh_text"))
+  expect_identical(result, matrix(1, nrow = 2L, ncol = 2L))
+  expect_identical(call_n, 3L)
 })
 
 test_that("embed() rejects list batches with unequal vector widths before binding", {
