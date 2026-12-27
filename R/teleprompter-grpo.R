@@ -442,6 +442,7 @@ compile_grpo <- function(
     }
   }
   best_program <- copy_module(working_program)
+  best_model <- current_model
   best_val_score <- NA_real_
   has_validated_best <- FALSE
 
@@ -471,7 +472,7 @@ compile_grpo <- function(
       }
       row_idx <- batch_indices[[b_pos]]
       row_df <- trainset[row_idx, , drop = FALSE]
-      example_inputs <- as.list(row_df[intersect(input_names, names(row_df))])
+      example_inputs <- finetune_extract_row_inputs(row_df, input_names)
       group_id <- paste0("step:", step, ":row:", row_idx)
 
       group_rewards <- rep(NA_real_, teleprompter@num_rollouts_per_input)
@@ -753,11 +754,14 @@ compile_grpo <- function(
         best_val_score <- val_score
         has_validated_best <- TRUE
         best_program <- copy_module(working_program)
+        best_model <- current_model
       } else if (!isTRUE(has_validated_best)) {
         best_program <- copy_module(working_program)
+        best_model <- current_model
       }
     } else if (!isTRUE(has_validated_best)) {
       best_program <- copy_module(working_program)
+      best_model <- current_model
     }
 
     step_rows[[length(step_rows) + 1L]] <- tibble::tibble(
@@ -827,7 +831,7 @@ compile_grpo <- function(
     best_params = list(
       backend = backend$name,
       steps_executed = as.integer(steps_executed),
-      model = current_model %||% NA_character_
+      model = best_model %||% NA_character_
     ),
     trials = trials,
     lineage = list(

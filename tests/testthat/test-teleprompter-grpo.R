@@ -653,4 +653,51 @@ test_that("GRPO preserves predictor-local Chats over default LM and reports erro
     "backend step exploded"
   )
   expect_identical(observed_stop_reason, "error")
+
+  # 3. Validation-selected earlier policy records its own model in best_params$model
+  make_named_chat <- function(model_name, val_answer) {
+    rollout_n <- 0L
+    new_test_chat(
+      model = model_name,
+      chat_structured = function(prompt, ...) {
+        if (grepl("val-q", prompt, fixed = TRUE)) {
+          list(answer = val_answer)
+        } else {
+          rollout_n <<- rollout_n + 1L
+          list(answer = if (rollout_n %% 2L == 1L) "ok" else "no")
+        }
+      }
+    )
+  }
+  val_backend <- rl_training_backend(
+    name = "val_select_rl",
+    start = function(model, config) list(model = model),
+    step = function(session, batch_records, step_index) {
+      next_model <- paste0("rl-step-", step_index)
+      next_chat <- make_named_chat(
+        next_model,
+        val_answer = if (step_index == 1L) "ok" else "wrong"
+      )
+      list(model = next_model, chat = next_chat)
+    }
+  )
+  compiled_val <- compile(
+    module(signature("question -> answer")),
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = val_backend,
+      num_train_steps = 2L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      eval_every = 1L,
+      seed = 9L
+    ),
+    trainset = data.frame(question = "train-q", answer = "ok"),
+    valset = data.frame(question = "val-q", answer = "ok"),
+    .llm = make_named_chat("base-model", val_answer = "wrong")
+  )
+  res_val <- optimization_result(compiled_val)
+  expect_identical(compiled_val$chat$get_model(), "rl-step-1")
+  expect_identical(res_val$best_params$model, "rl-step-1")
+  expect_identical(res_val$lineage$final_model, "rl-step-2")
 })
