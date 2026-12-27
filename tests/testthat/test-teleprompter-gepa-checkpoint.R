@@ -820,6 +820,55 @@ test_that("checkpointed reflection evidence respects metric_threshold", {
   ))
 })
 
+test_that("GEPA reports the same multi-metric search with and without a checkpoint", {
+  skip_on_cran()
+  gepa_resume_test_disable_cache()
+  mocks <- gepa_resume_test_mocks()
+  local_mocked_bindings(gepa_propose_component_instructions = mocks$propose)
+  # Exercise real evaluation. A one-row EvalResult stub would undercount
+  # the ordinary path, which can submit an entire batch at once.
+  calls <- 0L
+  httr2::local_mocked_responses(function(req) {
+    calls <<- calls + 1L
+    gepa_resume_test_http_response(req)
+  })
+  tp <- GEPA(
+    metrics = c(
+      gepa_resume_test_metrics(),
+      list(
+        nonempty = function(prediction, expected) as.numeric(nzchar(prediction))
+      )
+    ),
+    population_size = 2L,
+    generations = 1L,
+    mutation_rate = 1,
+    crossover_rate = 0,
+    selection = "pareto",
+    seed = 44L,
+    verbose = FALSE
+  )
+  search <- function(path) {
+    compiled <- gepa_resume_test_compile(
+      path,
+      teleprompter = tp,
+      trainset = data.frame(question = c("t1", "t2"), answer = c("a1", "a2")),
+      valset = data.frame(question = c("v1", "v2"), answer = c("a1", "a2"))
+    )
+    optimization_result(compiled)
+  }
+  plain <- search(NULL)
+  expect_identical(calls, 8L)
+  checkpointed <- search(withr::local_tempfile(fileext = ".rds"))
+  expect_identical(calls, 16L)
+  expect_identical(plain$trials, checkpointed$trials)
+  expect_identical(plain$lineage, checkpointed$lineage)
+  expect_identical(plain$best_trial, checkpointed$best_trial)
+  expect_identical(plain$best_params, checkpointed$best_params)
+  counts <- c("provider_calls", "metric_calls", "known_cost")
+  expect_identical(plain$budget[counts], checkpointed$budget[counts])
+  expect_identical(plain$budget$metric_calls, 12L)
+})
+
 test_that("checkpointed GEPA resumes a partial second metric", {
   skip_on_cran()
   mocks <- gepa_resume_test_mocks()

@@ -2496,25 +2496,7 @@ compile_gepa_components <- function(
   } else {
     best_record$scores
   }
-  objective_frontier <- list()
-  if (length(selectable_records) > 0L) {
-    objective_records <- gepa_unique_component_records(selectable_records)
-    scores_matrix <- do.call(
-      rbind,
-      lapply(objective_records, function(record) record$scores)
-    )
-    frontier_index <- pareto_frontier(scores_matrix)
-    objective_frontier <- lapply(
-      objective_records[frontier_index],
-      function(record) {
-        list(
-          candidate_id = record$candidate_id,
-          candidate = gepa_component_candidate_params(record$candidate),
-          scores = record$scores
-        )
-      }
-    )
-  }
+  objective_frontier <- gepa_objective_frontier(selectable_records)
 
   validation_result <- gepa_component_validation_result(
     selectable_records,
@@ -2571,42 +2553,21 @@ compile_gepa_components <- function(
     merge_gate_rejections = merge_gate_rejections,
     merge_gate_cache_hits = merge_gate_cache_hits
   )
-  aggregate_scores <- validation_result$val_aggregate_scores
-  candidate_ids <- names(aggregate_scores)
-  if (is.null(candidate_ids)) {
-    candidate_ids <- names(validation_result$candidates)
-  }
-  if (
-    is.null(candidate_ids) || length(candidate_ids) != length(aggregate_scores)
-  ) {
-    candidate_ids <- as.character(seq_along(aggregate_scores))
-  }
-  trials <- tibble::tibble(
-    trial_id = seq_along(aggregate_scores),
-    candidate_id = candidate_ids,
-    score = as.numeric(aggregate_scores)
+  selection <- gepa_project_selection(
+    validation_result,
+    best_record,
+    final_scores
   )
-  best_candidate_id <- best_record$candidate_id %||% NULL
-  best_trial <- match(best_candidate_id, trials$candidate_id)
-  best_score <- if (length(final_scores) == 0L || all(is.na(final_scores))) {
-    NULL
-  } else {
-    mean(final_scores, na.rm = TRUE)
-  }
   record_optimization_result(
     optimized,
     optimizer = "GEPA",
     status = if (optimizer_budget_stopped(budget)) "partial" else "completed",
-    best_score = best_score,
-    best_trial = if (length(best_trial) == 0L || is.na(best_trial)) {
-      NULL
-    } else {
-      best_trial
-    },
+    best_score = selection$score,
+    best_trial = selection$trial,
     best_params = details$best_candidate %||% list(),
-    trials = trials,
+    trials = selection$trials,
     lineage = list(
-      best_candidate_id = best_candidate_id,
+      best_candidate_id = selection$candidate_id,
       parents = validation_result$parents
     ),
     budget = budget_summary,
@@ -2674,5 +2635,64 @@ gepa_component_semantics <- function(
       "available via optimizer_control(checkpoint_path = ...); inference-time",
       "candidate selection is not yet implemented."
     )
+  )
+}
+
+
+gepa_objective_frontier <- function(selectable_records) {
+  objective_frontier <- list()
+  if (length(selectable_records) > 0L) {
+    objective_records <- gepa_unique_component_records(selectable_records)
+    scores_matrix <- do.call(
+      rbind,
+      lapply(objective_records, function(record) record$scores)
+    )
+    frontier_index <- pareto_frontier(scores_matrix)
+    objective_frontier <- lapply(
+      objective_records[frontier_index],
+      function(record) {
+        list(
+          candidate_id = record$candidate_id,
+          candidate = gepa_component_candidate_params(record$candidate),
+          scores = record$scores
+        )
+      }
+    )
+  }
+  objective_frontier
+}
+
+gepa_project_selection <- function(
+  validation_result,
+  best_record,
+  final_scores
+) {
+  aggregate_scores <- validation_result$val_aggregate_scores
+  candidate_ids <- names(aggregate_scores)
+  if (is.null(candidate_ids)) {
+    candidate_ids <- names(validation_result$candidates)
+  }
+  if (
+    is.null(candidate_ids) || length(candidate_ids) != length(aggregate_scores)
+  ) {
+    candidate_ids <- as.character(seq_along(aggregate_scores))
+  }
+  trials <- tibble::tibble(
+    trial_id = seq_along(aggregate_scores),
+    candidate_id = candidate_ids,
+    score = as.numeric(aggregate_scores)
+  )
+  best_candidate_id <- best_record$candidate_id %||% NULL
+  best_trial <- match(best_candidate_id, trials$candidate_id)
+  best_score <- if (length(final_scores) == 0L || all(is.na(final_scores))) {
+    NULL
+  } else {
+    mean(final_scores, na.rm = TRUE)
+  }
+  list(
+    score = best_score,
+    trial = if (length(best_trial) && !is.na(best_trial)) best_trial,
+    candidate_id = best_candidate_id,
+    trials = trials
   )
 }

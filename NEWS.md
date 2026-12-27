@@ -1,5 +1,8 @@
 # dsprrr (development version)
 
+* `COPRO()` and `SIMBA()` report the trial that produced the selected
+  program, even after a partial evaluation or with statistics off (#318).
+* `SIMBA()` records completed steps in ordinary and resumed searches (#327).
 * `finetune_jsonl_backend()` and `rl_jsonl_backend()` now publish complete
   files under distinct paths when a label or step number is reused (#319).
 * `KNNFewShot()` checks training and query embeddings for numeric, finite

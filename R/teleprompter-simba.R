@@ -277,6 +277,7 @@ compile_simba <- function(
   rules <- character()
   added_demos <- list()
   no_improvement <- 0L
+  steps_completed <- 0L
 
   for (step in seq_len(teleprompter@max_steps)) {
     if (optimizer_budget_stopped(budget)) {
@@ -336,6 +337,7 @@ compile_simba <- function(
 
     for (path in target_paths) {
       if (optimizer_budget_stopped(budget)) {
+        step_stopped_incomplete <- TRUE
         break
       }
 
@@ -461,6 +463,9 @@ compile_simba <- function(
       break
     }
 
+    if (!step_stopped_incomplete) {
+      steps_completed <- step
+    }
     improved <- step_best_complete &&
       !is.na(step_best_score) &&
       (!best_complete || is.na(best_score) || step_best_score > best_score)
@@ -507,37 +512,64 @@ compile_simba <- function(
     }
   }
 
+  simba_finalize_result(
+    best_program,
+    teleprompter,
+    target_paths,
+    budget,
+    trials = purrr::list_rbind(trial_records),
+    baseline_score = best_eval@mean_score,
+    best = list(
+      score = best_score,
+      complete = best_complete,
+      rules = rules,
+      added_demos = added_demos
+    ),
+    steps_completed = steps_completed,
+    complete = !optimizer_budget_stopped(budget),
+    checkpointed = FALSE
+  )
+}
+
+simba_finalize_result <- function(
+  best_program,
+  teleprompter,
+  target_paths,
+  budget,
+  trials,
+  baseline_score,
+  best,
+  steps_completed,
+  complete,
+  checkpointed
+) {
   budget_summary <- optimizer_budget_summary(budget)
-  trials <- purrr::list_rbind(trial_records)
-  best_trial <- if (nrow(trials) > 0L) {
-    which.max(replace(trials$score, is.na(trials$score), -Inf))
-  } else {
-    NULL
-  }
+  best_trial <- simba_selected_trial(trials, best$score, best$complete)
   record_optimization_result(
     best_program,
     optimizer = "SIMBA",
-    status = if (optimizer_budget_stopped(budget)) "partial" else "completed",
-    baseline_score = best_eval@mean_score,
-    best_score = best_score,
+    status = if (complete) "completed" else "partial",
+    baseline_score = baseline_score,
+    best_score = best$score,
     best_trial = best_trial,
     best_params = list(
-      rules_added = length(rules),
-      demos_added = length(added_demos)
+      rules_added = length(best$rules),
+      demos_added = length(best$added_demos)
     ),
     trials = trials,
+    lineage = list(steps_completed = as.integer(steps_completed)),
     budget = budget_summary,
     stop_reason = optimization_stop_reason(budget_summary),
     extensions = list(
       steps = teleprompter@max_steps,
       patience = teleprompter@patience,
       target_paths = target_paths,
-      best_complete = best_complete,
-      rules = rules,
-      demos = added_demos
+      best_complete = best$complete,
+      resume_supported = checkpointed,
+      rules = best$rules,
+      demos = best$added_demos
     )
   )
-
   best_program
 }
 
@@ -637,42 +669,24 @@ simba_variability <- function(
   valid_outputs <- purrr::compact(outputs)
   valid_scores <- purrr::compact(score_outputs)
 
-  variability <- vector("list", nrow(minibatch))
-  for (i in seq_len(nrow(minibatch))) {
-    predictions <- lapply(valid_outputs, function(x) x[[i]])
-    normalized <- vapply(predictions, normalize_simba_output, character(1))
-    variation <- if (successful_runs > 1) {
-      freqs <- table(normalized)
-      1 - max(freqs) / successful_runs
-    } else {
-      0
-    }
+  simba_variability_from_outputs(
+    minibatch,
+    valid_outputs,
+    valid_scores,
+    output_col
+  )
+}
 
-    mean_score <- NA_real_
-    if (!is.null(output_col)) {
-      scores <- vapply(valid_scores, function(x) x[[i]], numeric(1))
-      mean_score <- if (all(is.na(scores))) {
-        NA_real_
-      } else {
-        mean(scores, na.rm = TRUE)
-      }
-    }
-
-    difficulty <- if (is.na(mean_score)) {
-      variation
-    } else {
-      (1 - mean_score) + variation
-    }
-
-    variability[[i]] <- tibble::tibble(
-      row_id = i,
-      variability = variation,
-      mean_score = mean_score,
-      difficulty = difficulty
-    )
+simba_selected_trial <- function(trials, score, complete) {
+  if (!nrow(trials)) {
+    return(NULL)
   }
-
-  purrr::list_rbind(variability)
+  if (!isTRUE(complete)) {
+    return(1L)
+  }
+  # Ties retain the first accepted program.
+  matches <- which(trials$complete & trials$score == score)
+  if (length(matches)) matches[[1L]] else NULL
 }
 
 select_simba_hard_examples <- function(minibatch, variability, max_examples) {
@@ -1049,39 +1063,18 @@ simba_build_checkpoint_result_program <- function(
     eff_best$demos_by_path,
     is_single_root
   )
-  budget_summary <- optimizer_budget_summary(budget)
-  trials <- simba_trial_records_tibble(state$trial_records)
-  best_trial <- if (nrow(trials) > 0L) {
-    which.max(replace(trials$score, is.na(trials$score), -Inf))
-  } else {
-    NULL
-  }
-  record_optimization_result(
+  simba_finalize_result(
     best_program,
-    optimizer = "SIMBA",
-    status = if (identical(state$phase, "complete")) "completed" else "partial",
+    teleprompter,
+    target_paths,
+    budget,
+    trials = simba_trial_records_tibble(state$trial_records),
     baseline_score = state$baseline$score,
-    best_score = eff_best$score,
-    best_trial = best_trial,
-    best_params = list(
-      rules_added = length(eff_best$rules),
-      demos_added = length(eff_best$added_demos)
-    ),
-    trials = trials,
-    lineage = list(steps_completed = as.integer(state$steps_completed)),
-    budget = budget_summary,
-    stop_reason = optimization_stop_reason(budget_summary),
-    extensions = list(
-      steps = teleprompter@max_steps,
-      patience = teleprompter@patience,
-      target_paths = target_paths,
-      best_complete = eff_best$complete,
-      resume_supported = TRUE,
-      rules = eff_best$rules,
-      demos = eff_best$added_demos
-    )
+    best = eff_best,
+    steps_completed = state$steps_completed,
+    complete = identical(state$phase, "complete"),
+    checkpointed = TRUE
   )
-  best_program
 }
 
 simba_validate_checkpoint_state <- function(
