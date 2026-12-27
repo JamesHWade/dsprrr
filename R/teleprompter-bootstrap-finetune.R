@@ -185,6 +185,84 @@ finetune_validate_target_decisions <- function(
   invisible(NULL)
 }
 
+#' Validate target module compatibility for chat training record formatting
+#' @noRd
+finetune_validate_target_module <- function(predictor, path = "$") {
+  if (
+    inherits(predictor, "ReactModule") &&
+      identical(
+        predictor$config$.react_finalization %||% "structured",
+        "submit"
+      )
+  ) {
+    cli::cli_abort(
+      c(
+        "Submit-finalized ReAct target {.val {path}} is not supported for chat training record export",
+        "x" = "{.code finalization = \"submit\"} requires tool-call submissions that chat record formatting does not emit.",
+        "i" = "Use {.code finalization = \"structured\"} on {.fn react} targets."
+      ),
+      class = "dsprrr_optimizer_ineligible_error"
+    )
+  }
+  finetune_validate_target_adapter(predictor, path = path)
+}
+
+#' Preserve schema-declared array shapes before JSON serialization with auto_unbox = TRUE
+#' @noRd
+finetune_prepare_json_value <- function(value, type_spec) {
+  if (is.null(value) || is.null(type_spec)) {
+    return(value)
+  }
+  if (inherits(type_spec, "ellmer::TypeArray")) {
+    item_spec <- tryCatch(type_spec@items, error = function(e) NULL)
+    items <- if (is.list(value) && !is.data.frame(value)) {
+      unname(value)
+    } else if (is.data.frame(value)) {
+      lapply(seq_len(nrow(value)), function(i) {
+        as.list(value[i, , drop = FALSE])
+      })
+    } else {
+      as.list(unname(value))
+    }
+    prepared <- lapply(
+      items,
+      finetune_prepare_json_value,
+      type_spec = item_spec
+    )
+    return(I(prepared))
+  }
+  if (
+    inherits(type_spec, "ellmer::TypeObject") &&
+      is.list(value) &&
+      !is.null(names(value))
+  ) {
+    props <- tryCatch(type_spec@properties, error = function(e) list())
+    out <- value
+    for (nm in intersect(names(out), names(props))) {
+      out[[nm]] <- finetune_prepare_json_value(out[[nm]], props[[nm]])
+    }
+    return(out)
+  }
+  value
+}
+
+#' Format a single ChatAdapter field value while preserving array/object JSON shapes
+#' @noRd
+finetune_format_chat_adapter_field <- function(value, type_spec) {
+  if (
+    inherits(type_spec, "ellmer::TypeArray") ||
+      inherits(type_spec, "ellmer::TypeObject")
+  ) {
+    prepared <- finetune_prepare_json_value(value, type_spec)
+    return(as.character(jsonlite::toJSON(
+      prepared,
+      auto_unbox = TRUE,
+      null = "null"
+    )))
+  }
+  chat_adapter_format_value(value)
+}
+
 #' Format a structured output value using ChatAdapter marker syntax
 #' @noRd
 finetune_format_chat_adapter_output <- function(output, output_type) {
@@ -203,7 +281,7 @@ finetune_format_chat_adapter_output <- function(output, output_type) {
     }
     lines <- c(
       paste0("[[ ## ", output_names[[1L]], " ## ]]"),
-      chat_adapter_format_value(val)
+      finetune_format_chat_adapter_field(val, output_specs[[1L]])
     )
   } else {
     out_list <- if (is.list(output) && !is.null(names(output))) {
@@ -220,7 +298,10 @@ finetune_format_chat_adapter_output <- function(output, output_type) {
       lines <- c(
         lines,
         paste0("[[ ## ", name, " ## ]]"),
-        chat_adapter_format_value(out_list[[name]])
+        finetune_format_chat_adapter_field(
+          out_list[[name]],
+          output_specs[[name]]
+        )
       )
     }
   }
@@ -241,7 +322,7 @@ finetune_format_chat_record <- function(
   if (isTRUE(strip_demos)) {
     clean_mod$demos <- list()
   }
-  active_adapter <- finetune_validate_target_adapter(clean_mod, path = path)
+  active_adapter <- finetune_validate_target_module(clean_mod, path = path)
   decisions <- module_decisions(clean_mod)
   req_output_type <- decision_request_type(
     clean_mod$signature@output_type,
@@ -291,10 +372,15 @@ finetune_format_chat_record <- function(
       template_prompt = adapter_rendered_template(clean_mod, inputs)
     )
     output_specs <- adapter_output_specs(req_output_type)
-    out_obj <- if (is.list(target_output) && !is.null(names(target_output))) {
-      target_output
+    prepared <- finetune_prepare_json_value(target_output, req_output_type)
+    out_obj <- if (
+      inherits(req_output_type, "ellmer::TypeObject") &&
+        is.list(prepared) &&
+        !is.null(names(prepared))
+    ) {
+      prepared
     } else {
-      stats::setNames(list(target_output), names(output_specs)[[1L]])
+      stats::setNames(list(prepared), names(output_specs)[[1L]])
     }
     assistant_content <- as.character(jsonlite::toJSON(
       out_obj,
@@ -303,13 +389,16 @@ finetune_format_chat_record <- function(
     ))
   } else {
     user_content <- request$user_message %||% request$full_prompt %||% ""
-    assistant_content <- if (
-      is.character(target_output) && length(target_output) == 1L
-    ) {
+    is_plain_scalar_string <- !inherits(req_output_type, "ellmer::TypeArray") &&
+      !inherits(req_output_type, "ellmer::TypeObject") &&
+      is.character(target_output) &&
+      length(target_output) == 1L
+    assistant_content <- if (is_plain_scalar_string) {
       target_output
     } else {
+      prepared <- finetune_prepare_json_value(target_output, req_output_type)
       as.character(jsonlite::toJSON(
-        target_output,
+        prepared,
         auto_unbox = TRUE,
         null = "null"
       ))
@@ -412,7 +501,7 @@ compile_bootstrap_finetune <- function(
 
   for (path in target_paths) {
     student_target <- graph_target_module(program, path)
-    finetune_validate_target_adapter(student_target, path = path)
+    finetune_validate_target_module(student_target, path = path)
     finetune_validate_target_decisions(
       student_target,
       teacher_target = teacher_targets[[path]],

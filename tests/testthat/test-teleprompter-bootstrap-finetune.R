@@ -806,3 +806,115 @@ test_that("BootstrapFinetune preserves pre-decoding decision probability evidenc
   )
   expect_identical(teacher_calls, 0L)
 })
+
+test_that("BootstrapFinetune preserves singleton schema arrays and rejects submit-finalized ReAct targets", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  arr_sig <- signature(
+    inputs = list(input("text")),
+    output_type = ellmer::type_object(
+      label = ellmer::type_string(),
+      tags = ellmer::type_array(ellmer::type_string())
+    )
+  )
+  trainset <- data.frame(text = "green apple", stringsAsFactors = FALSE)
+
+  # 1. Native structured output preserves singleton array ["green"] while keeping scalar "fruit"
+  native_mod <- module(arr_sig)
+  captured_native <- NULL
+  capture_be <- function(sink_fn) {
+    finetune_backend(
+      name = "cap_arr",
+      start = function(dataset, target_model, train_kwargs, metadata) {
+        sink_fn(dataset)
+        new_finetune_job(
+          id = "ft-arr",
+          backend = "cap_arr",
+          status = "succeeded",
+          target_model = target_model,
+          fine_tuned_model = "ft:arr"
+        )
+      }
+    )
+  }
+  compile(
+    native_mod,
+    BootstrapFinetune(
+      backend = capture_be(function(d) {
+        captured_native <<- d
+      })
+    ),
+    trainset,
+    .llm = new_test_chat(chat_structured = function(...) {
+      list(label = "fruit", tags = "green")
+    })
+  )
+  native_asst <- captured_native[[1L]]$messages[[
+    length(captured_native[[1L]]$messages)
+  ]]$content
+  expect_identical(native_asst, '{"label":"fruit","tags":["green"]}')
+
+  # 2. JSONAdapter(use_native_structured_output = FALSE) also preserves ["green"]
+  json_mod <- module(
+    arr_sig,
+    config = list(adapter = JSONAdapter(use_native_structured_output = FALSE))
+  )
+  captured_json <- NULL
+  compile(
+    json_mod,
+    BootstrapFinetune(
+      backend = capture_be(function(d) {
+        captured_json <<- d
+      })
+    ),
+    trainset,
+    .llm = new_test_chat(chat = function(...) {
+      '{"label":"fruit","tags":["green"]}'
+    })
+  )
+  json_asst <- captured_json[[1L]]$messages[[
+    length(captured_json[[1L]]$messages)
+  ]]$content
+  expect_identical(json_asst, '{"label":"fruit","tags":["green"]}')
+
+  # 3. ChatAdapter also formats singleton array as valid JSON ["green"] that round-trips
+  chat_mod <- module(arr_sig, config = list(adapter = ChatAdapter()))
+  captured_chat <- NULL
+  compile(
+    chat_mod,
+    BootstrapFinetune(
+      backend = capture_be(function(d) {
+        captured_chat <<- d
+      })
+    ),
+    trainset,
+    .llm = new_test_chat(chat = function(...) {
+      '[[ ## label ## ]]\nfruit\n[[ ## tags ## ]]\n["green"]\n[[ ## completed ## ]]'
+    })
+  )
+  chat_asst <- captured_chat[[1L]]$messages[[
+    length(captured_chat[[1L]]$messages)
+  ]]$content
+  expect_match(chat_asst, '["green"]', fixed = TRUE)
+  parsed_chat <- adapter_parse(ChatAdapter(), chat_asst, arr_sig@output_type)
+  expect_identical(parsed_chat$label, "fruit")
+
+  # 4. Submit-finalized ReAct targets are rejected before any provider call
+  submit_react <- react("text -> label: string", finalization = "submit")
+  react_calls <- 0L
+  expect_error(
+    compile(
+      submit_react,
+      BootstrapFinetune(backend = capture_be(function(d) NULL)),
+      trainset,
+      .llm = new_test_chat(chat = function(...) {
+        react_calls <<- react_calls + 1L
+        "should not run"
+      })
+    ),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+  expect_identical(react_calls, 0L)
+})
