@@ -920,6 +920,7 @@ system_one_module <- function(
 
     meta <- list(
       provider = provider,
+      provider_calls = 1L,
       endpoint = url,
       model = resp$model %||% model,
       prompt = state_text,

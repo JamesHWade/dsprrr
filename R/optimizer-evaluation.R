@@ -376,6 +376,10 @@ extract_optimizer_usage <- function(program, metadata, epochs = 1L) {
 }
 
 optimizer_min_provider_calls <- function(program) {
+  # System One sends all questions in a single request for each row.
+  if (inherits(program, "SystemOneModule")) {
+    return(1L)
+  }
   if (inherits(program, "FnModule")) {
     return(0L)
   }

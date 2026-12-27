@@ -123,6 +123,7 @@ test_that("system_one_module() maps signature primitives, decodes evidence, and 
   expect_identical(res$output$kind, "bug")
   expect_true(res$output$urgent)
   expect_identical(res$output$severity, "high")
+  expect_identical(res$metadata$provider_calls, 1L)
   expect_equal(res$metadata$cost, 0.00003)
   expect_identical(res$metadata$total_tokens, 85L)
   expect_equal(res$metadata$min_confidence, 0.025, tolerance = 1e-12)
@@ -167,6 +168,45 @@ test_that("system_one_module() maps signature primitives, decodes evidence, and 
   expect_identical(res_w$kind, "feature")
   expect_false(res_w$urgent)
   expect_identical(captured[[2L]]$url, "http://localhost:11434/v1/systemone")
+})
+
+test_that("System One counts one transport per row and respects provider limits", {
+  calls <- 0L
+  classify <- system_one_module(
+    "text -> urgent: bool",
+    provider = "ollama",
+    .transport = function(...) {
+      calls <<- calls + 1L
+      list(answers = list(urgent = list(probability = 0.8)))
+    }
+  )
+  prepare <- module_fn("issue -> text", function(issue) issue)
+  program <- pipeline(prepare, classify)
+  data <- data.frame(issue = letters[1:3], urgent = TRUE)
+  metric <- metric_exact_match(field = "urgent")
+  evaluated <- eval_program(program, data, metric, .cache = FALSE)
+  expect_identical(calls, 3L)
+  expect_identical(evaluated@provider_calls, 3L)
+  expect_false(evaluated@provider_usage_unknown)
+
+  for (limit in c(0L, 2L)) {
+    calls <- 0L
+    control <- optimizer_control(max_provider_calls = limit)
+    budget <- new_optimizer_budget(control)
+    optimizer_eval_program(
+      classify,
+      data.frame(text = data$issue, urgent = TRUE),
+      metric,
+      control = control,
+      budget = budget,
+      stage = "baseline",
+      unit_id = "system-one",
+      .cache = FALSE
+    )
+    expect_identical(calls, limit)
+    expect_equal(budget$provider_calls, limit)
+    expect_identical(budget$stop_reason$code, "max_provider_calls")
+  }
 })
 
 test_that("system_one_module() validates unsupported output types and missing answers", {
