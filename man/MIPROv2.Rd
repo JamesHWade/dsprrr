@@ -9,6 +9,9 @@ MIPROv2(
   metric_threshold = NULL,
   max_errors = 5L,
   task_model = NULL,
+  prompt_model = NULL,
+  init_temperature = 1,
+  propose_instructions = NULL,
   teacher_settings = NULL,
   max_bootstrapped_demos = 4L,
   max_labeled_demos = 4L,
@@ -36,6 +39,22 @@ evaluations when \code{\link[=compile]{compile()}} gets no \code{control} (defau
 search. \code{NULL} (the default) uses the \code{.llm} passed to \code{\link[=compile]{compile()}}. The
 demonstration runs always use \code{.llm}, and the compiled program does not
 keep \code{task_model}.}
+
+\item{prompt_model}{Optional ellmer Chat used to summarize the dataset and
+propose grounded instruction candidates. Each proposal uses a fresh,
+turn-cleared clone so the supplied Chat is never mutated. When \code{NULL} (the
+default) and \code{propose_instructions = TRUE}, \code{.llm} is used instead.}
+
+\item{init_temperature}{Optional sampling temperature applied to cloned
+\code{prompt_model} calls during instruction proposal (default \code{1.0}). Set to
+\code{NULL} to keep the prompt Chat's configured temperature unchanged.}
+
+\item{propose_instructions}{Optional logical controlling whether MIPROv2
+calls an LLM to propose grounded instruction candidates. \code{NULL} (the
+default) enables LLM proposals automatically when \code{prompt_model} is
+supplied and uses static tips otherwise. \code{TRUE} enables LLM proposals using
+\code{prompt_model \%||\% .llm} (falling back cleanly to static tips if
+unavailable); \code{FALSE} always uses static tips.}
 
 \item{teacher_settings}{Passed to the \code{\link[=BootstrapFewShot]{BootstrapFewShot()}} demonstration
 runs. These settings do not affect candidate scoring.}
@@ -85,13 +104,14 @@ best combination.
 rows, plus \code{\link[=BootstrapFewShot]{BootstrapFewShot()}} runs with different seeds. Because
 BootstrapFewShot does not currently shuffle rows, the bootstrapped sets
 are often identical.
-\item Instructions: the program's own instructions, plus variants that append a
-short dataset summary (the input and output column names) and one tip
-from a fixed list: "Be concise and accurate.", "Reason step-by-step before
-answering.", "Only use information in the inputs.", "Avoid assumptions;
-stick to the data." and "Return only the final output field." Unlike
-DSPy's MIPROv2, no model writes instructions, so there are at most six
-distinct instruction candidates.
+\item Instructions: the program's own instructions, plus candidate rewrites.
+When \code{prompt_model} is provided or \code{propose_instructions = TRUE}, MIPROv2
+uses a grounded LLM proposer (calling \code{prompt_model \%||\% .llm} on a fresh,
+turn-cleared clone with \code{init_temperature}) that summarizes the dataset,
+inspects sampled demonstrations and signature fields, and proposes diverse
+task-specific instructions. When disabled (\code{propose_instructions = FALSE})
+or when no prompt Chat is available or a proposal fails, MIPROv2 falls back
+cleanly to deterministic tip-based variants (up to 6 distinct candidates).
 }
 }
 
