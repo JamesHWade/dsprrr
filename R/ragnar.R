@@ -165,8 +165,9 @@ format_search_results <- function(results) {
 #'
 #' @param documents A character vector of documents, or a data frame with a
 #'   `text` or `content` column.
-#' @param embedding_fn An embedding function, passed to
-#'   `ragnar::ragnar_store_create()` as `embed`, for example
+#' @param embedding_fn An [Embedder()] created with [embedder()] or an embedding
+#'   function, passed to `ragnar::ragnar_store_create()` as `embed`, for example
+#'   `embedder("openai/text-embedding-3-small")` or
 #'   `\(x) ragnar::embed_openai(x, model = "text-embedding-3-small")`.
 #' @param k Number of chunks to return per search.
 #' @param name Tool name shown to the model.
@@ -218,6 +219,8 @@ create_search_tool <- function(
     }
     documents <- documents[[text_col[[1]]]]
   }
+
+  embedding_fn <- as_vectorizer(embedding_fn)
 
   # Build an in-memory store (or wherever `...` points ragnar), one document
   # per entry, then index it for retrieval.

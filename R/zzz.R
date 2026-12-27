@@ -29,6 +29,7 @@
   S7::method(print, KNNFewShot) <- print_knn_few_shot
   S7::method(print, ReAnchor) <- print_reanchor
   S7::method(print, Adapter) <- print_adapter
+  S7::method(print, Embedder) <- print_embedder
 
   # Register compile methods for teleprompters (still S7)
   S7::method(
