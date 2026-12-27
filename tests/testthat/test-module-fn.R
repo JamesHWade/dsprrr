@@ -228,6 +228,35 @@ test_that("provider-free function steps preserve pipeline call counts", {
   expect_false(evaluated@provider_usage_unknown)
 })
 
+test_that("function modules need both token counts to infer a total", {
+  with_prompt_history({
+    mod <- module_fn("text -> answer", function(text) {
+      list(answer = text, .metadata = list(tokens = list(input_tokens = 100L)))
+    })
+    result <- run(
+      mod,
+      text = "a",
+      .return_format = "structured",
+      .cache = FALSE
+    )
+    expect_identical(result$metadata$input_tokens, 100L)
+    expect_identical(result$metadata$output_tokens, NA_integer_)
+    expect_identical(result$metadata$total_tokens, NA_integer_)
+    expect_identical(mod$state$traces[[1L]]$tokens$total_tokens, NA_integer_)
+    usage <- optimizer_metadata_usage(mod, result$metadata)
+    expect_identical(usage$total_tokens, NA_integer_)
+
+    total <- function(...) {
+      telemetry <- fn_module_extract_telemetry(list(tokens = list(...)))
+      telemetry$tokens$total_tokens
+    }
+    expect_identical(total(output_tokens = 8L), NA_integer_)
+    expect_identical(total(input_tokens = 100L, total_tokens = 105L), 105L)
+    expect_identical(total(input_tokens = 100L, output_tokens = 0L), 100L)
+    expect_identical(total(prompt_tokens = 100L, completion_tokens = 5L), 105L)
+  })
+})
+
 test_that("function modules keep uncertain and explicit provider usage", {
   chat_step <- module_fn("text -> answer", function(text, .llm) .llm$chat(text))
   result <- run(

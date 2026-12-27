@@ -310,10 +310,8 @@ fn_module_extract_telemetry <- function(metadata, llm = NULL) {
   total_tokens <- as_opt_int(
     raw_tokens$total_tokens %||% metadata$total_tokens
   )
-  if (is.na(total_tokens) && !is.na(input_tokens)) {
-    total_tokens <- as.integer(
-      input_tokens + if (is.na(output_tokens)) 0L else output_tokens
-    )
+  if (is.na(total_tokens)) {
+    total_tokens <- input_tokens + output_tokens
   }
 
   cost <- as_opt_num(metadata$cost)
