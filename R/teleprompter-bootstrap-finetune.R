@@ -298,7 +298,7 @@ finetune_prepare_json_value <- function(value, type_spec) {
     props <- tryCatch(type_spec@properties, error = function(e) list())
     out <- value
     for (nm in intersect(names(out), names(props))) {
-      out[[nm]] <- finetune_prepare_json_value(out[[nm]], props[[nm]])
+      out[nm] <- list(finetune_prepare_json_value(out[[nm]], props[[nm]]))
     }
     return(out)
   }

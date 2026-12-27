@@ -687,6 +687,28 @@ test_that("BootstrapFinetune round-trips whole-object adapter targets", {
   }
 })
 
+test_that("BootstrapFinetune keeps explicit optional nulls in adapter targets", {
+  schema <- ellmer::type_object(
+    answer = ellmer::type_integer(),
+    note = ellmer::type_object(text = ellmer::type_string(), .required = FALSE),
+    details = ellmer::type_object(
+      source = ellmer::type_string(required = FALSE)
+    )
+  )
+  sig <- Signature(inputs = list(input("q")), output_type = schema)
+  value <- list(answer = 4L, note = NULL, details = list(source = NULL))
+  for (adapter in list(
+    ChatAdapter(),
+    JSONAdapter(),
+    JSONAdapter(use_native_structured_output = FALSE)
+  )) {
+    mod <- module(sig, config = list(adapter = adapter))
+    record <- finetune_format_chat_record(mod, list(q = "example"), value)
+    target <- record$messages[[length(record$messages)]]$content
+    expect_identical(adapter_parse(adapter, target, schema), value)
+  }
+})
+
 test_that("BootstrapFinetune preserves pre-decoding decision probability evidence", {
   local_reset_cache()
   configure_cache(enable = FALSE)
