@@ -557,9 +557,11 @@ optimizer_budgeted_provider_call <- function(
 
 optimizer_eval_row_record <- function(eval_result, row_index) {
   example <- eval_result@examples[1L, , drop = FALSE]
+  raw_score <- as.numeric(example$score[[1L]] %||% NA_real_)
+  row_mean <- as.numeric(eval_result@mean_score %||% NA_real_)
   record <- list(
     row_index = as.integer(row_index),
-    score = as.numeric(example$score[[1L]] %||% NA_real_),
+    score = raw_score,
     error = as.character(example$error[[1L]] %||% NA_character_),
     predicted = if ("predicted" %in% names(example)) {
       example$predicted[[1L]]
@@ -586,6 +588,9 @@ optimizer_eval_row_record <- function(eval_result, row_index) {
     record$error_class <- as.character(
       example$error_class[[1L]] %||% NA_character_
     )
+  }
+  if (is.na(raw_score) && !is.na(row_mean) && row_mean != 0) {
+    record$mean_score <- row_mean
   }
   record
 }
@@ -765,9 +770,21 @@ optimizer_combine_eval_records <- function(
     integer = TRUE
   )
 
+  effective_scores <- vapply(
+    records,
+    function(record) {
+      if (!is.null(record$mean_score) && !is.na(record$mean_score)) {
+        as.numeric(record$mean_score)
+      } else {
+        as.numeric(record$score)
+      }
+    },
+    numeric(1)
+  )
+
   EvalResult(
     examples = examples,
-    mean_score = failure_adjusted_mean(scores),
+    mean_score = failure_adjusted_mean(effective_scores),
     std_error = std_error,
     n_evaluated = as.integer(sum(!is.na(scores))),
     n_errors = as.integer(sum(is.na(scores))),
@@ -948,15 +965,165 @@ optimizer_eval_program <- function(
     }
   }
 
+  dots <- list(...)
+  epochs <- if (
+    is.numeric(dots$epochs) &&
+      length(dots$epochs) == 1L &&
+      !is.na(dots$epochs) &&
+      dots$epochs > 1
+  ) {
+    as.integer(dots$epochs)
+  } else {
+    1L
+  }
+  multi_epoch <- epochs > 1L
+  single_epoch_dots <- dots
+  single_epoch_dots$epochs <- NULL
+
   evaluate_row <- function(program, row, llm, control, index) {
-    eval_program(
-      program,
-      row,
-      metric,
-      .llm = llm,
-      control = control,
-      .trace_row_ids = index,
-      ...
+    if (!multi_epoch) {
+      return(eval_program(
+        program,
+        row,
+        metric,
+        .llm = llm,
+        control = control,
+        .trace_row_ids = index,
+        ...
+      ))
+    }
+
+    epoch_evals <- vector("list", epochs)
+    epoch_scores <- rep(NA_real_, epochs)
+    epoch_errors <- rep(NA_character_, epochs)
+    for (ep in seq_len(epochs)) {
+      epoch_scope <- if (ep > 1L) paste0("epoch-", ep) else NULL
+      ep_llm <- if (!is.null(llm)) {
+        tryCatch(
+          clone_ellmer_chat(llm, arg = ".llm", reset_turns = TRUE),
+          error = function(e) llm
+        )
+      } else {
+        NULL
+      }
+      ep_prog <- if (is.null(ep_llm)) {
+        tryCatch(
+          optimizer_clone_program_leaf_chats(copy_module(program)),
+          error = function(e) program
+        )
+      } else {
+        program
+      }
+      ep_res <- with_rollout_scope(
+        epoch_scope,
+        do.call(
+          eval_program,
+          c(
+            list(
+              program = ep_prog,
+              dataset = row,
+              metric = metric,
+              .llm = ep_llm,
+              control = control,
+              .trace_row_ids = index,
+              epochs = 1L
+            ),
+            single_epoch_dots
+          )
+        )
+      )
+      epoch_evals[[ep]] <- ep_res
+      if (nrow(ep_res@examples) >= 1L) {
+        epoch_scores[[ep]] <- as.numeric(
+          ep_res@examples$score[[1L]] %||% NA_real_
+        )
+        epoch_errors[[ep]] <- as.character(
+          ep_res@examples$error[[1L]] %||% NA_character_
+        )
+      }
+    }
+
+    last_res <- epoch_evals[[epochs]]
+    diag_score <- if (anyNA(epoch_scores)) NA_real_ else mean(epoch_scores)
+    non_na_errors <- epoch_errors[!is.na(epoch_errors) & nzchar(epoch_errors)]
+    combined_error <- if (length(non_na_errors) > 0L) {
+      paste(unique(non_na_errors), collapse = "; ")
+    } else {
+      NA_character_
+    }
+    ex <- if (nrow(last_res@examples) >= 1L) {
+      last_res@examples[1L, , drop = FALSE]
+    } else {
+      tibble::tibble(
+        row_id = as.integer(index),
+        score = diag_score,
+        error = combined_error,
+        predicted = list(NA),
+        feedback = NA_character_,
+        program_trace = list(NULL)
+      )
+    }
+    ex$score <- diag_score
+    ex$error <- combined_error
+
+    sum_known <- function(vals, integer = FALSE) {
+      if (length(vals) == 0L || anyNA(vals)) {
+        return(if (integer) NA_integer_ else NA_real_)
+      }
+      if (integer) as.integer(sum(vals)) else sum(vals)
+    }
+    in_tok <- sum_known(
+      vapply(epoch_evals, function(r) r@input_tokens, integer(1)),
+      integer = TRUE
+    )
+    out_tok <- sum_known(
+      vapply(epoch_evals, function(r) r@output_tokens, integer(1)),
+      integer = TRUE
+    )
+    tot_tok <- sum_known(
+      vapply(epoch_evals, function(r) r@total_tokens, integer(1)),
+      integer = TRUE
+    )
+    tot_cost <- sum_known(
+      vapply(epoch_evals, function(r) r@total_cost, numeric(1))
+    )
+    prov_calls <- sum_known(
+      vapply(epoch_evals, function(r) r@provider_calls, integer(1)),
+      integer = TRUE
+    )
+    met_calls <- sum_known(
+      vapply(epoch_evals, function(r) r@metric_calls, integer(1)),
+      integer = TRUE
+    )
+    lat_ms <- sum_known(
+      vapply(epoch_evals, function(r) r@total_latency_ms, numeric(1))
+    )
+    prov_unknown <- any(vapply(
+      epoch_evals,
+      function(r) isTRUE(r@provider_usage_unknown),
+      logical(1)
+    ))
+    tok_unknown <- any(vapply(
+      epoch_evals,
+      function(r) isTRUE(r@token_usage_unknown),
+      logical(1)
+    ))
+
+    EvalResult(
+      examples = ex,
+      mean_score = failure_adjusted_mean(epoch_scores),
+      n_evaluated = as.integer(!is.na(diag_score)),
+      n_errors = as.integer(is.na(diag_score)),
+      input_tokens = in_tok,
+      output_tokens = out_tok,
+      total_tokens = tot_tok,
+      total_cost = tot_cost,
+      provider_calls = prov_calls,
+      metric_calls = met_calls,
+      provider_usage_unknown = prov_unknown || is.na(prov_calls),
+      token_usage_unknown = tok_unknown,
+      total_latency_ms = lat_ms,
+      trace_context = current_trace_context()
     )
   }
   records <- optimizer_eval_rows(
@@ -972,7 +1139,8 @@ optimizer_eval_program <- function(
     checkpoint_projection,
     clone_program_per_row,
     evaluate_row,
-    row_indices = row_indices
+    row_indices = row_indices,
+    allow_chunking = !isTRUE(multi_epoch)
   )
   optimizer_eval_finish(
     records,
@@ -1203,7 +1371,8 @@ optimizer_eval_rows <- function(
   checkpoint_projection,
   clone_program_per_row,
   evaluate_row,
-  row_indices = NULL
+  row_indices = NULL,
+  allow_chunking = TRUE
 ) {
   completed_rows <- if (length(records) == 0L) {
     integer()
@@ -1226,7 +1395,11 @@ optimizer_eval_rows <- function(
   }
 
   pending_rows <- setdiff(target_rows, completed_rows)
-  threads <- optimizer_eval_effective_threads(program, dataset, .llm, control)
+  threads <- if (isTRUE(allow_chunking)) {
+    optimizer_eval_effective_threads(program, dataset, .llm, control)
+  } else {
+    1L
+  }
   pos <- 1L
 
   while (pos <= length(pending_rows)) {

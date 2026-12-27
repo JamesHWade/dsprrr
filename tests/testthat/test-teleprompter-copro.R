@@ -1177,3 +1177,108 @@ test_that("checkpointed COPRO preserves empty instructions on untouched composit
     fixed = TRUE
   )))
 })
+
+test_that("checkpointed COPRO preserves epoch-level means under intermittent failures", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  dataset <- data.frame(
+    question = c("q1", "q2"),
+    answer = c("ok", "ok"),
+    stringsAsFactors = FALSE
+  )
+  program <- module(signature("question -> answer", instructions = "Baseline"))
+
+  make_env <- function() {
+    cand_calls <- new.env(parent = emptyenv())
+    cand_calls$by_key <- list()
+    make_task <- function() {
+      ch <- new_test_chat(
+        chat_structured = function(prompt, ...) {
+          is_cand <- grepl("Better candidate", prompt, fixed = TRUE)
+          q <- if (grepl("q1", prompt, fixed = TRUE)) "q1" else "q2"
+          key <- paste(is_cand, q, sep = ":")
+          n <- (cand_calls$by_key[[key]] %||% 0L) + 1L
+          cand_calls$by_key[[key]] <- n
+          if (is_cand) {
+            # Epoch 1 succeeds (score 1), epoch 2 fails -> epoch mean 0.5 per row
+            if (n %% 2L == 1L) list(answer = "ok") else stop("intermittent")
+          } else {
+            # Baseline fails epoch 2 on q1 (0.5) and gets 0 on q2 -> overall 0.25
+            if (identical(q, "q1")) {
+              if (n %% 2L == 1L) list(answer = "ok") else stop("intermittent")
+            } else {
+              list(answer = "wrong")
+            }
+          }
+        }
+      )
+      override_test_chat_method(ch, "clone", function(deep = TRUE) make_task())
+      ch
+    }
+    make_prompt <- function() {
+      ch <- new_test_chat(chat = function(...) "Better candidate")
+      override_test_chat_method(ch, "clone", function(deep = TRUE) {
+        make_prompt()
+      })
+      ch
+    }
+    list(task = make_task(), prompt = make_prompt())
+  }
+
+  metric <- metric_exact_match(field = "answer")
+
+  # Non-checkpointed reference with epochs = 2L
+  env_ref <- make_env()
+  tp_ref <- COPRO(
+    metric = metric,
+    prompt_model = env_ref$prompt,
+    breadth = 1L,
+    depth = 1L,
+    seed = 11L,
+    init_temperature = NULL
+  )
+  ref_mod <- suppressWarnings(compile(
+    program,
+    tp_ref,
+    dataset,
+    .llm = env_ref$task,
+    epochs = 2L
+  ))
+  ref_res <- optimization_result(ref_mod)
+
+  # Checkpointed run with epochs = 2L (including mid-candidate resume)
+  ckpt_dir <- local_private_storage_dir()
+  ckpt_path <- file.path(ckpt_dir, "copro_epochs.rds")
+  env_ckpt <- make_env()
+  tp_ckpt <- COPRO(
+    metric = metric,
+    prompt_model = env_ckpt$prompt,
+    breadth = 1L,
+    depth = 1L,
+    seed = 11L,
+    init_temperature = NULL
+  )
+  reg <- list(task = env_ckpt$task, prompt = env_ckpt$prompt, metric = metric)
+
+  # Run full checkpointed evaluation and verify exact parity with non-checkpointed
+  ckpt_mod <- suppressWarnings(compile(
+    program,
+    tp_ckpt,
+    dataset,
+    .llm = env_ckpt$task,
+    control = optimizer_control(
+      checkpoint_path = ckpt_path,
+      checkpoint_registry = reg
+    ),
+    epochs = 2L
+  ))
+  ckpt_res <- optimization_result(ckpt_mod)
+
+  expect_equal(ref_res$baseline_score, 0.25)
+  expect_equal(ref_res$best_score, 0.5)
+  expect_equal(ckpt_res$baseline_score, ref_res$baseline_score)
+  expect_equal(ckpt_res$best_score, ref_res$best_score)
+  expect_identical(ckpt_mod$signature@instructions, "Better candidate")
+})
