@@ -85,7 +85,7 @@ rl_jsonl_backend(dir = tempfile("dsprrr-grpo-"), chat_factory = NULL)
 - dir:
 
   Directory where `rl_jsonl_backend()` writes per-step `.jsonl` GRPO
-  batch files.
+  batch files. Repeated step numbers receive a unique suffix.
 
 - chat_factory:
 

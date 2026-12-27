@@ -57,7 +57,8 @@ finetune_openai_backend(
 - dir:
 
   Directory where `finetune_jsonl_backend()` writes `.jsonl` training
-  files. Created automatically if needed.
+  files. Created automatically if needed. Reusing a label adds a unique
+  suffix to preserve earlier exports.
 
 - chat_factory:
 

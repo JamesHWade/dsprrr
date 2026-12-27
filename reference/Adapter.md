@@ -7,6 +7,19 @@ and
 from how prompts are rendered for a language model and how responses are
 parsed back into typed R values (analogous to DSPy's `Adapter` layer).
 
+Adapter demonstrations show the input and final answer. Intermediate
+tool trajectories are included only by the native prompt formatter.
+
+Custom subclasses of Adapter must implement both
+[`adapter_format()`](https://jameshwade.github.io/dsprrr/reference/adapter_format.md)
+and
+[`adapter_parse()`](https://jameshwade.github.io/dsprrr/reference/adapter_parse.md).
+Formatting returns one prompt string and accepts `template_prompt`
+through `...`. When `include_instructions = FALSE` is supplied through
+`...`, the instructions are already in the system message. Omit them
+from the user prompt. Parsing returns a typed prediction. The base class
+alone cannot execute a request.
+
 Built-in adapters:
 
 - [`JSONAdapter()`](https://jameshwade.github.io/dsprrr/reference/JSONAdapter.md):

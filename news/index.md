@@ -2,6 +2,65 @@
 
 ## dsprrr (development version)
 
+- The Shiny demo highlights the current investigation phase with a ring
+  in the phase color
+  ([\#331](https://github.com/JamesHWade/dsprrr/issues/331)).
+- RLM replay now evaluates nested calls such as `note(llm_query(q))` in
+  execution order in both
+  [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md) and
+  [`run_async()`](https://jameshwade.github.io/dsprrr/reference/run_async.md)
+  ([\#326](https://github.com/JamesHWade/dsprrr/issues/326)).
+- [`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md)
+  and
+  [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md)
+  report the trial that produced the selected program, even after a
+  partial evaluation or with statistics off
+  ([\#318](https://github.com/JamesHWade/dsprrr/issues/318)).
+- [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md)
+  records completed steps in ordinary and resumed searches
+  ([\#327](https://github.com/JamesHWade/dsprrr/issues/327)).
+- [`finetune_jsonl_backend()`](https://jameshwade.github.io/dsprrr/reference/finetune_backend.md)
+  and
+  [`rl_jsonl_backend()`](https://jameshwade.github.io/dsprrr/reference/rl_training_backend.md)
+  now publish complete files under distinct paths when a label or step
+  number is reused
+  ([\#319](https://github.com/JamesHWade/dsprrr/issues/319)).
+- [`KNNFewShot()`](https://jameshwade.github.io/dsprrr/reference/KNNFewShot.md)
+  checks training and query embeddings for numeric, finite values and
+  compatible dimensions before ranking or caching
+  ([\#321](https://github.com/JamesHWade/dsprrr/issues/321)).
+- [`run_async()`](https://jameshwade.github.io/dsprrr/reference/run_async.md)
+  waits for text-mode ReAct tools to finish before recording their
+  observations or requesting the next action
+  ([\#320](https://github.com/JamesHWade/dsprrr/issues/320)).
+- [`system_one_module()`](https://jameshwade.github.io/dsprrr/reference/system_one_module.md)
+  validates provider evidence before decoding and uses the current
+  signature when running, copying and restoring
+  ([\#317](https://github.com/JamesHWade/dsprrr/issues/317),
+  [\#322](https://github.com/JamesHWade/dsprrr/issues/322)).
+- [`ChatAdapter()`](https://jameshwade.github.io/dsprrr/reference/ChatAdapter.md)
+  and
+  [`JSONAdapter()`](https://jameshwade.github.io/dsprrr/reference/JSONAdapter.md)
+  preserve arrays in demonstrations and training examples. Nested errors
+  name the offending field
+  ([\#323](https://github.com/JamesHWade/dsprrr/issues/323),
+  [\#330](https://github.com/JamesHWade/dsprrr/issues/330)).
+- [`module_fn()`](https://jameshwade.github.io/dsprrr/reference/module_fn.md)
+  now checks required fields inside returned objects and arrays without
+  coercing their values
+  ([\#330](https://github.com/JamesHWade/dsprrr/issues/330)).
+- Predict renders templates once and records the prompts and request
+  counts for adapter attempts, including retries and cache replays
+  ([\#314](https://github.com/JamesHWade/dsprrr/issues/314),
+  [\#315](https://github.com/JamesHWade/dsprrr/issues/315)).
+- Predict modules validate custom adapters and their fallbacks before
+  execution. Built-in adapters retain their identities after loading
+  ([\#324](https://github.com/JamesHWade/dsprrr/issues/324),
+  [\#325](https://github.com/JamesHWade/dsprrr/issues/325)).
+- [`run_stream()`](https://jameshwade.github.io/dsprrr/reference/run_stream.md)
+  delivers completed fields for adapters. Raw streams reject adapters
+  before contacting the model
+  ([\#316](https://github.com/JamesHWade/dsprrr/issues/316)).
 - Added
   [`GRPO()`](https://jameshwade.github.io/dsprrr/reference/GRPO.md)
   (Group Relative Policy Optimization) teleprompter and a

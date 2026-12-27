@@ -1,5 +1,8 @@
 # Run a module with streaming callbacks
 
+With an active adapter, matching listeners receive each parsed field
+once after completion, including in pipelines.
+
 `run_stream()` runs a module or pipeline like
 [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md), but
 sends output text to

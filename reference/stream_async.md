@@ -6,6 +6,9 @@ function (for example with the coro package). The response is plain
 streamed text: the signature's output types are not applied. For
 per-field callbacks and structured results, use
 [`run_stream()`](https://jameshwade.github.io/dsprrr/reference/run_stream.md).
+Raw token streams do not support adapters. Use
+[`run_stream()`](https://jameshwade.github.io/dsprrr/reference/run_stream.md)
+to receive parsed fields instead.
 
 ## Usage
 
