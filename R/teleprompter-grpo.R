@@ -791,6 +791,8 @@ compile_grpo <- function(
         valset,
         metric = metric,
         .llm = NULL,
+        # A backend can update weights without changing the model or endpoint.
+        .cache = FALSE,
         control = control,
         budget = budget,
         stage = "grpo_validation",

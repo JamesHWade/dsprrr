@@ -176,6 +176,46 @@ test_that("GRPO respects OptimizerBudget caps and tears down backend on budget s
   expect_identical(stopped_reasons, "budget_stopped")
 })
 
+test_that("GRPO validates fresh weights behind an unchanged model name", {
+  local_reset_cache()
+  configure_cache(enable_disk = FALSE)
+  calls <- new.env(parent = emptyenv())
+  calls$n <- 0L
+  # Each step makes two rollouts and one validation request. Only the first
+  # policy gets the validation question right.
+  answers <- c("yes", "no", "yes", "yes", "no", "no")
+  local_cache_openai_backend(calls, response = function(i) {
+    list(answer = answers[[i]])
+  })
+  backend <- rl_training_backend(
+    name = "in_place",
+    start = function(model, config) list(model = model),
+    step = function(session, batch_records, step_index) {
+      list(model = session$model, chat = cache_real_chat())
+    }
+  )
+  compiled <- compile(
+    module(signature("question -> answer")),
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = backend,
+      num_train_steps = 2L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      eval_every = 1L
+    ),
+    trainset = data.frame(question = "train", answer = "yes"),
+    valset = data.frame(question = "validate", answer = "yes"),
+    .llm = cache_real_chat()
+  )
+
+  result <- optimization_result(compiled)
+  expect_identical(calls$n, 6L)
+  expect_identical(result$trials$val_score, c(1, 0))
+  expect_identical(result$best_trial, 1L)
+  expect_true(cache_enabled())
+})
+
 test_that("GRPO records the final policy when training rewards decline without validation", {
   answers <- c("yes", "yes", "yes", "no", "yes", "no", "no", "no")
   calls <- 0L

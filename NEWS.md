@@ -4,8 +4,10 @@
   provider-neutral RL training boundary (`rl_training_backend()`,
   `rl_jsonl_backend()`) with group-relative advantage normalization, zero-variance
   group filtering, `OptimizerBudget` accounting, guaranteed backend teardown,
-  and artifact-safe provenance. When validation is disabled, the recorded
-  trial and score describe the final policy returned by `compile()` (#231).
+  and artifact-safe provenance. Validation bypasses the response cache so
+  each score reflects the current policy. When validation is disabled, the
+  recorded trial and score describe the final policy returned by `compile()`
+  (#231).
 * Added `BootstrapFinetune()` teleprompter and a provider-neutral fine-tuning
   backend contract (`finetune_backend()`, `finetune_jsonl_backend()`,
   `finetune_openai_backend()`) for distilling teacher traces into fine-tuned
