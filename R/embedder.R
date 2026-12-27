@@ -400,6 +400,12 @@ embedder_coerce_matrix <- function(raw, expected_rows, dimensions = NULL) {
       class = "dsprrr_embedder_output_error"
     )
   }
+  if (!all(is.finite(mat))) {
+    cli::cli_abort(
+      "Embedding backend must return finite values",
+      class = "dsprrr_embedder_output_error"
+    )
+  }
   storage.mode(mat) <- "double"
 
   if (nrow(mat) != expected_rows) {
@@ -461,6 +467,10 @@ embedder_normalize_rows <- function(mat) {
 #' })
 #' embed(emb, c("Alpha", "BETA"))
 embed <- function(x, texts, ...) {
+  embed_matrix(x, texts)
+}
+
+embed_matrix <- function(x, texts, expected_width = NULL) {
   if (!is.character(texts)) {
     cli::cli_abort(
       "{.arg texts} must be a character vector",
@@ -478,7 +488,18 @@ embed <- function(x, texts, ...) {
     if (length(texts) == 0L) {
       return(matrix(numeric(0), nrow = 0L, ncol = 0L))
     }
-    return(embedder_coerce_matrix(x(texts), expected_rows = length(texts)))
+    raw <- x(texts)
+    # Legacy vectorizers can return a flat, column-major set of rows.
+    if (
+      is.numeric(raw) && is.null(dim(raw)) && length(raw) %% length(texts) == 0L
+    ) {
+      raw <- matrix(raw, nrow = length(texts))
+    }
+    return(embedder_coerce_matrix(
+      raw,
+      expected_rows = length(texts),
+      dimensions = expected_width
+    ))
   }
 
   if (!S7::S7_inherits(x, Embedder)) {
@@ -600,6 +621,12 @@ embed <- function(x, texts, ...) {
     )
   }
 
+  if (!is.null(expected_width) && any(row_widths != expected_width)) {
+    cli::cli_abort(
+      "Expected {expected_width} embedding columns, got {row_widths[[1L]]}.",
+      class = "dsprrr_embedder_output_error"
+    )
+  }
   # A rejected batch must not leave incompatible rows in the cache.
   if (!is.null(cache_obj)) {
     for (idx in miss_indices) {
