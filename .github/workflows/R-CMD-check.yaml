@@ -1,9 +1,5 @@
 # Workflow derived from https://github.com/r-lib/actions/tree/v2/examples
 # Need help debugging build failures? Start at https://github.com/r-lib/actions#where-to-find-help
-#
-# NOTE: This workflow is overkill for most R packages and
-# check-standard.yaml is likely a better choice.
-# usethis::use_github_action("check-standard") will install it.
 on:
   push:
     branches: [main, master]
@@ -13,24 +9,44 @@ name: R-CMD-check.yaml
 
 permissions: read-all
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   R-CMD-check:
-    runs-on: ${{ matrix.config.os }}
-    timeout-minutes: ${{ matrix.config.timeout }}
-
-    name: ${{ matrix.config.os }} (${{ matrix.config.r }})
+    runs-on: ${{ matrix.os }}
+    # Allow for cold macOS caches and Windows vignette checks after long test runs.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 60 || matrix.os == 'windows-latest' && 45 || 30 }}
+    name: ${{ matrix.os }} (${{ matrix.r }})
 
     strategy:
       fail-fast: false
       matrix:
-        config:
-          # macos-latest runs on Apple Silicon (ARM64) and passed qualification
-          # in ~25 min; keep the 60-minute cap for cold-cache headroom.
-          - {os: macos-latest,   r: 'release', timeout: 60}
-          # Windows can reach 30 minutes before vignette checks finish.
-          - {os: windows-latest, r: 'release', timeout: 45}
-          - {os: ubuntu-latest,  r: 'release', timeout: 30}
-          - {os: ubuntu-latest,  r: 'oldrel-1', timeout: 30}
+        os: [macos-latest, windows-latest, ubuntu-latest]
+        r: [release, oldrel-1]
+        # A partially merged stack can have a new bottom above position 1.
+        # Keep the same predicate in pkgdown and test-coverage. Only a
+        # confirmed middle layer gets the single Ubuntu release check.
+        scope:
+          - >-
+            ${{ (
+              github.event_name == 'pull_request' &&
+              github.event.pull_request.stack != null &&
+              github.event.pull_request.stack.number > 0 &&
+              github.event.pull_request.stack.base.ref != '' &&
+              github.event.pull_request.stack.base.sha != '' &&
+              github.event.pull_request.base.ref != '' &&
+              github.event.pull_request.base.ref != github.event.pull_request.stack.base.ref &&
+              github.event.pull_request.stack.position > 1 &&
+              github.event.pull_request.stack.position < github.event.pull_request.stack.size
+            ) && 'middle' || 'full' }}
+        exclude:
+          - {os: macos-latest, r: oldrel-1}
+          - {os: windows-latest, r: oldrel-1}
+          - {scope: middle, os: macos-latest}
+          - {scope: middle, os: windows-latest}
+          - {scope: middle, r: oldrel-1}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -43,7 +59,7 @@ jobs:
 
       - uses: r-lib/actions/setup-r@v2
         with:
-          r-version: ${{ matrix.config.r }}
+          r-version: ${{ matrix.r }}
           use-public-rspm: true
 
       - uses: r-lib/actions/setup-r-dependencies@v2
