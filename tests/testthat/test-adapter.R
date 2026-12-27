@@ -1973,6 +1973,51 @@ test_that("adapter configuration checks dispatch before provider work", {
   expect_null(resolve_module_adapter(mod))
 })
 
+test_that("cached instructions work with zero-input adapter requests", {
+  instructions <- "Generate a constant"
+  sig <- signature(" -> answer", instructions = instructions)
+  make_chat <- function() {
+    check_prompt <- function(prompt) {
+      expect_identical(ch$get_system_prompt(), instructions)
+      expect_false(grepl(instructions, prompt, fixed = TRUE))
+    }
+    ch <- new_test_chat(
+      clone = function(deep = TRUE) make_chat(),
+      chat = function(prompt, ...) {
+        check_prompt(prompt)
+        if (grepl("## answer ##", prompt, fixed = TRUE)) {
+          "[[ ## answer ## ]]\nok\n[[ ## completed ## ]]"
+        } else {
+          '{"answer":"ok"}'
+        }
+      },
+      chat_structured = function(prompt, ...) {
+        check_prompt(prompt)
+        list(answer = "ok")
+      }
+    )
+    ch$chat_async <- function(...) promises::promise_resolve(ch$chat(...))
+    ch$chat_structured_async <- function(...) {
+      promises::promise_resolve(ch$chat_structured(...))
+    }
+    ch
+  }
+  for (adapter in list(
+    ChatAdapter(fallback = FALSE),
+    JSONAdapter(fallback = FALSE),
+    JSONAdapter(use_native_structured_output = FALSE)
+  )) {
+    m <- module(sig, config = list(adapter = adapter, prompt_cache = TRUE))
+    expect_identical(
+      run(m, .llm = make_chat(), .cache = FALSE),
+      list(answer = "ok")
+    )
+    async <- run_async(m, .llm = make_chat(), .cache = FALSE)
+    expect_identical(promise_value(async), list(answer = "ok"))
+    expect_identical(m$signature, sig)
+  }
+})
+
 test_that("Predict renders once and retains each attempt through fallback", {
   original <- build_prompt_parts
   renders <- 0L

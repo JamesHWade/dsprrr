@@ -24,7 +24,9 @@ values (analogous to DSPy's \code{Adapter} layer).
 
 Custom subclasses of Adapter must implement both \code{\link[=adapter_format]{adapter_format()}} and
 \code{\link[=adapter_parse]{adapter_parse()}}. Formatting returns one prompt string and accepts
-\code{template_prompt} through \code{...}. Parsing returns a typed prediction.
+\code{template_prompt} through \code{...}. When \code{include_instructions = FALSE} is
+supplied through \code{...}, the instructions are already in the system
+message. Omit them from the user prompt. Parsing returns a typed prediction.
 The base class alone cannot execute a request.
 
 Built-in adapters:
