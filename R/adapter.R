@@ -1236,8 +1236,22 @@ adapter_call_llm_async <- function(
   request,
   output_type,
   .cache = NULL,
-  use_template = TRUE
+  use_template = TRUE,
+  is_cancelled = NULL
 ) {
+  cancelled <- function() {
+    is.function(is_cancelled) && isTRUE(is_cancelled())
+  }
+  cancelled_cnd <- function() {
+    rlang::error_cnd(
+      class = c("dsprrr_react_async_aborted", "dsprrr_react_async_cancelled"),
+      message = "Async adapter execution cancelled"
+    )
+  }
+  if (cancelled()) {
+    return(promises::promise_reject(cancelled_cnd()))
+  }
+
   demos <- if (inherits(module, "PredictModule")) {
     module$demos %||% list()
   } else {
@@ -1251,6 +1265,9 @@ adapter_call_llm_async <- function(
   )
 
   call_chat_async <- function(payload) {
+    if (cancelled()) {
+      return(promises::promise_reject(cancelled_cnd()))
+    }
     chat_async <- tryCatch(llm[["chat_async"]], error = function(e) NULL)
     if (!is.function(chat_async)) {
       cli::cli_abort(
@@ -1278,6 +1295,9 @@ adapter_call_llm_async <- function(
     return(promises::then(
       call_chat_async(payload),
       onFulfilled = function(text_response) {
+        if (cancelled()) {
+          rlang::cnd_signal(cancelled_cnd())
+        }
         parsed <- tryCatch(
           adapter_parse(adapter, text_response, output_type),
           dsprrr_adapter_parse_error = function(e) e
@@ -1293,6 +1313,9 @@ adapter_call_llm_async <- function(
         if (!isTRUE(adapter@fallback)) {
           rlang::cnd_signal(parsed)
         }
+        if (cancelled()) {
+          rlang::cnd_signal(cancelled_cnd())
+        }
         fb <- adapter@fallback_adapter %||% JSONAdapter()
         turns_before_fallback <- batch_chat_turns(llm)
         promises::then(
@@ -1304,7 +1327,8 @@ adapter_call_llm_async <- function(
             request = request,
             output_type = output_type,
             .cache = .cache,
-            use_template = use_template
+            use_template = use_template,
+            is_cancelled = is_cancelled
           ),
           function(fb_res) {
             if (identical(fb_res$lookup$status, "hit")) {
@@ -1313,13 +1337,17 @@ adapter_call_llm_async <- function(
             if (
               is.list(fb_res$lookup) &&
                 identical(fb_res$lookup$status, "miss") &&
-                !is.null(fb_res$lookup$key)
+                !is.null(fb_res$lookup$key) &&
+                !cancelled()
             ) {
               cache_structured_store(
                 lookup = fb_res$lookup,
                 llm = llm,
                 result = fb_res$output
               )
+            }
+            if (cancelled()) {
+              rlang::cnd_signal(cancelled_cnd())
             }
             fb_res$adapter <- paste0("ChatAdapter->", fb_res$adapter)
             fb_res$fallback <- TRUE
@@ -1334,6 +1362,9 @@ adapter_call_llm_async <- function(
 
   if (S7::S7_inherits(adapter, JSONAdapter)) {
     json_text_fallback <- function(was_fallback) {
+      if (cancelled()) {
+        return(promises::promise_reject(cancelled_cnd()))
+      }
       formatted <- adapter_format_module_prompt(
         adapter,
         sig,
@@ -1345,6 +1376,9 @@ adapter_call_llm_async <- function(
       promises::then(
         call_chat_async(payload),
         function(text_response) {
+          if (cancelled()) {
+            rlang::cnd_signal(cancelled_cnd())
+          }
           list(
             output = adapter_parse(adapter, text_response, output_type),
             adapter = "JSONAdapter",
@@ -1401,6 +1435,9 @@ adapter_call_llm_async <- function(
       return(promises::then(
         native_promise,
         onFulfilled = function(val) {
+          if (cancelled()) {
+            rlang::cnd_signal(cancelled_cnd())
+          }
           list(
             output = val,
             adapter = "JSONAdapter",
@@ -1409,6 +1446,9 @@ adapter_call_llm_async <- function(
           )
         },
         onRejected = function(err) {
+          if (cancelled()) {
+            rlang::cnd_signal(cancelled_cnd())
+          }
           if (!isTRUE(adapter@fallback)) {
             rlang::cnd_signal(err)
           }
@@ -1431,6 +1471,9 @@ adapter_call_llm_async <- function(
   promises::then(
     call_chat_async(payload),
     function(text_response) {
+      if (cancelled()) {
+        rlang::cnd_signal(cancelled_cnd())
+      }
       list(
         output = adapter_parse(adapter, text_response, output_type),
         adapter = class(adapter)[1L],
@@ -2026,7 +2069,11 @@ react_run_async_text_tools <- function(
         request = final_request,
         output_type = module$signature@output_type,
         .cache = FALSE,
-        use_template = FALSE
+        use_template = FALSE,
+        is_cancelled = function() {
+          isTRUE(settled$done) ||
+            (!is.null(control) && isTRUE(control$is_cancelled()))
+        }
       ),
       function(final_res) {
         if (isTRUE(settled$done)) {

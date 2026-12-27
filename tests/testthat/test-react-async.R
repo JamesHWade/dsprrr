@@ -1847,4 +1847,46 @@ test_that("hard abort immediately rejects pending text-adapter async ReAct", {
   while (!later::loop_empty() && Sys.time() < deadline2) {
     later::run_now(0.05)
   }
+
+  # Aborting during finalization stops ChatAdapter -> JSONAdapter fallback chain
+  fallback_calls <- 0L
+  fin_idx <- 0L
+  chat_fin <- new_test_chat()
+  chat_fin$chat_async <- function(...) {
+    fin_idx <<- fin_idx + 1L
+    if (fin_idx == 1L) {
+      promises::promise_resolve(
+        "Thought: ready\nAction: finish\nAction Input: {}"
+      )
+    } else {
+      promises::promise(function(resolve, reject) {
+        later::later(
+          function() resolve("unparseable late reply without markers"),
+          delay = 0.12
+        )
+      })
+    }
+  }
+  chat_fin$chat_structured_async <- function(...) {
+    fallback_calls <<- fallback_calls + 1L
+    promises::promise_resolve(list(answer = "should-not-run"))
+  }
+
+  control3 <- react_async_control(abort_mode = "hard")
+  p3 <- run_async(
+    mod,
+    question = "Abort during finalization",
+    .llm = chat_fin,
+    .control = control3
+  )
+  later::later(function() control3$abort("stop finalization"), delay = 0.03)
+  outcome3 <- react_async_test_settle(p3)
+  expect_s3_class(outcome3$error, "dsprrr_react_async_aborted")
+
+  deadline3 <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline3) {
+    later::run_now(0.05)
+  }
+  expect_identical(fallback_calls, 0L)
+  expect_no_error(assert_async_chat_available(chat_fin))
 })
