@@ -396,7 +396,10 @@ system_one_decode_field <- function(
     probs <- NULL
     if (is.list(raw_answer) && is.list(raw_answer$probabilities)) {
       probs <- unlist(raw_answer$probabilities)
-      probs <- stats::setNames(as.numeric(probs), names(probs))
+      probs <- stats::setNames(
+        suppressWarnings(as.numeric(probs)),
+        names(probs)
+      )
     } else if (is.list(raw_answer) && is.numeric(raw_answer$probabilities)) {
       probs <- raw_answer$probabilities
     }
@@ -483,22 +486,21 @@ system_one_decode_field <- function(
     }
 
     # Unordered choice
-    weights <- if (is.list(dec_spec)) dec_spec$weights else NULL
-    if (!is.null(weights)) {
-      if (is.null(probs) || length(probs) == 0L) {
+    validate_choice_probs <- function(p) {
+      if (is.null(p) || length(p) == 0L) {
         decision_evidence_abort(
-          "System One response for {.field {field}} omitted probabilities needed to apply choice weights"
+          "Decision {.field {field}} reported no probability mass"
         )
       }
-      if (is.null(names(probs)) && length(probs) == length(levels)) {
-        names(probs) <- levels
+      if (is.null(names(p)) && length(p) == length(levels)) {
+        names(p) <- levels
       }
-      if (is.null(names(probs))) {
+      if (is.null(names(p))) {
         decision_evidence_abort(
-          "System One response for {.field {field}} returned unnamed probabilities of length {length(probs)} (expected {length(levels)})"
+          "System One response for {.field {field}} returned unnamed probabilities of length {length(p)} (expected {length(levels)})"
         )
       }
-      extra_levels <- setdiff(names(probs), levels)
+      extra_levels <- setdiff(names(p), levels)
       if (length(extra_levels) > 0L) {
         cli::cli_abort(
           c(
@@ -509,14 +511,30 @@ system_one_decode_field <- function(
           class = "dsprrr_system_one_response_error"
         )
       }
-      if (any(is.na(probs) | !is.finite(probs) | probs < 0)) {
+      if (any(is.na(p) | !is.finite(p) | p < 0 | p > 1)) {
         decision_evidence_abort(
           "System One response for {.field {field}} returned invalid probabilities"
         )
       }
       aligned <- stats::setNames(rep(0, length(levels)), levels)
-      aligned[names(probs)] <- as.numeric(probs)
-      probs <- aligned
+      aligned[names(p)] <- as.numeric(p)
+      total_mass <- sum(aligned)
+      if (!is.finite(total_mass) || total_mass <= 0) {
+        decision_evidence_abort(
+          "Decision {.field {field}} reported no probability mass"
+        )
+      }
+      aligned
+    }
+
+    weights <- if (is.list(dec_spec)) dec_spec$weights else NULL
+    if (!is.null(weights)) {
+      if (is.null(probs) || length(probs) == 0L) {
+        decision_evidence_abort(
+          "System One response for {.field {field}} omitted probabilities needed to apply choice weights"
+        )
+      }
+      probs <- validate_choice_probs(probs)
       w <- stats::setNames(rep(1, length(levels)), levels)
       matched <- intersect(names(weights), levels)
       w[matched] <- as.numeric(weights[matched])
@@ -534,12 +552,17 @@ system_one_decode_field <- function(
     } else if (is.character(raw_answer) && length(raw_answer) == 1L) {
       chosen <- raw_answer
     } else if (is.list(raw_answer)) {
-      chosen <- as.character(
-        raw_answer$choice %||%
-          raw_answer$answer %||%
-          raw_answer$value %||%
-          if (!is.null(probs)) names(probs)[[which.max(probs)]] else ""
-      )
+      explicit_choice <- raw_answer$choice %||%
+        raw_answer$answer %||%
+        raw_answer$value
+      if (!is.null(explicit_choice)) {
+        chosen <- as.character(explicit_choice)
+      } else if (!is.null(probs)) {
+        probs <- validate_choice_probs(probs)
+        chosen <- levels[[which.max(probs)]]
+      } else {
+        chosen <- ""
+      }
     } else {
       chosen <- ""
     }

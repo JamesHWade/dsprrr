@@ -487,3 +487,64 @@ test_that("system_one_module() persists and restores cleanly via save_program() 
   res <- run(restored_pipe, issue = "Crash on startup")
   expect_identical(res$kind, "bug")
 })
+
+test_that("system_one_module() validates probability evidence for unweighted choices", {
+  sig <- signature("issue -> kind: enum('bug', 'feature')")
+
+  for (bad_probs in list(
+    list(bug = 0, feature = 0),
+    list(bug = -0.2, feature = 0.8),
+    list(bug = NA_real_, feature = 0.8),
+    list(bug = Inf, feature = 0.2),
+    list(bug = 1.5, feature = 0),
+    list()
+  )) {
+    mod <- system_one_module(
+      sig,
+      provider = "ollama",
+      .transport = function(body, url, headers) {
+        list(
+          answers = list(kind = list(probabilities = bad_probs)),
+          usage = list(prompt_tokens = 10L, completion_tokens = 0L)
+        )
+      }
+    )
+    expect_error(
+      run(mod, issue = "test"),
+      class = "dsprrr_decision_evidence_error"
+    )
+  }
+
+  # Unknown probability level names are rejected cleanly
+  mod_unknown <- system_one_module(
+    sig,
+    provider = "ollama",
+    .transport = function(body, url, headers) {
+      list(
+        answers = list(
+          kind = list(probabilities = list(bogus = 0.9, bug = 0.1))
+        ),
+        usage = list(prompt_tokens = 10L, completion_tokens = 0L)
+      )
+    }
+  )
+  expect_error(
+    run(mod_unknown, issue = "test"),
+    class = "dsprrr_system_one_response_error"
+  )
+
+  # Valid probability-only response works (including declared-order tie breaking)
+  mod_tie <- system_one_module(
+    sig,
+    provider = "ollama",
+    .transport = function(body, url, headers) {
+      list(
+        answers = list(
+          kind = list(probabilities = list(feature = 0.5, bug = 0.5))
+        ),
+        usage = list(prompt_tokens = 10L, completion_tokens = 0L)
+      )
+    }
+  )
+  expect_identical(run(mod_tie, issue = "test")$kind, "bug")
+})
