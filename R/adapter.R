@@ -246,9 +246,10 @@ adapter_type_label <- function(type_spec) {
     return(paste0("JSON array of ", adapter_describe_field(type_spec@items)))
   }
   if (inherits(type_spec, "ellmer::TypeObject")) {
-    props <- type_spec@properties
-    keep <- !vapply(props, inherits, logical(1), what = "ellmer::TypeIgnore")
-    props <- props[keep]
+    props <- adapter_output_specs(type_spec)
+    if (!length(props) && isTRUE(type_spec@additional_properties)) {
+      return("JSON object with arbitrary keys")
+    }
     fields <- vapply(
       names(props),
       function(nm) {
@@ -343,6 +344,15 @@ adapter_coerce_output <- function(parsed, output_type) {
   result
 }
 
+# A schema without visible fields needs one JSON object, including for demos.
+adapter_format_whole_object <- function(value, output_type) {
+  if (is.list(value) && !length(value)) {
+    return("{}")
+  }
+  value <- adapter_coerce_output(value, output_type)
+  as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null"))
+}
+
 # ChatAdapter format & parse ----------------------------------------------
 
 #' Format a value for a ChatAdapter marker block
@@ -419,6 +429,10 @@ S7::method(adapter_format, ChatAdapter) <- function(
   }
 
   output_specs <- adapter_output_specs(signature@output_type)
+  whole_object <- !length(output_specs)
+  if (whole_object) {
+    output_specs <- list(answer = signature@output_type)
+  }
   output_names <- names(output_specs)
 
   parts <- character()
@@ -479,7 +493,13 @@ S7::method(adapter_format, ChatAdapter) <- function(
         }
         out <- demo$output
         if (!is.null(out)) {
-          if (length(output_names) == 1L && !is.list(out)) {
+          if (whole_object) {
+            block <- c(
+              block,
+              "[[ ## answer ## ]]",
+              adapter_format_whole_object(out, signature@output_type)
+            )
+          } else if (length(output_names) == 1L && !is.list(out)) {
             block <- c(
               block,
               paste0("[[ ## ", output_names[[1L]], " ## ]]"),
@@ -553,7 +573,8 @@ S7::method(adapter_parse, ChatAdapter) <- function(
   }
 
   output_specs <- adapter_output_specs(output_type)
-  output_names <- names(output_specs)
+  whole_object <- !length(output_specs)
+  output_names <- if (whole_object) "answer" else names(output_specs)
 
   pattern <- "\\[\\[\\s*##\\s*([\\p{L}\\p{M}\\p{N}_.-]+)\\s*##\\s*\\]\\]"
   matches <- gregexpr(pattern, response, perl = TRUE)[[1L]]
@@ -597,6 +618,21 @@ S7::method(adapter_parse, ChatAdapter) <- function(
       next
     }
     sections[[key]] <- raw_val
+  }
+
+  if (whole_object) {
+    if (is.null(sections[["answer"]])) {
+      cli::cli_abort(
+        "ChatAdapter expected a JSON object in the `[[ ## answer ## ]]` section",
+        class = "dsprrr_adapter_parse_error"
+      )
+    }
+    parsed <- chat_adapter_parse_field(
+      sections[["answer"]],
+      output_type,
+      "answer"
+    )
+    return(adapter_coerce_output(parsed, output_type))
   }
 
   # For single non-object outputs, allow matching either the field name or
@@ -785,8 +821,9 @@ S7::method(adapter_format, JSONAdapter) <- function(
     },
     character(1)
   )
-  parts <- c(
-    parts,
+  schema <- if (!length(output_specs)) {
+    paste("Respond with a valid", adapter_describe_field(signature@output_type))
+  } else {
     paste(
       c(
         "Respond with a valid JSON object containing these fields:",
@@ -796,7 +833,8 @@ S7::method(adapter_format, JSONAdapter) <- function(
       ),
       collapse = "\n"
     )
-  )
+  }
+  parts <- c(parts, schema)
 
   if (length(demos) > 0L) {
     demo_lines <- character()
@@ -813,22 +851,17 @@ S7::method(adapter_format, JSONAdapter) <- function(
       }
       out <- demo$output
       if (!is.null(out)) {
-        out_obj <- if (is.list(out) && !is.null(names(out))) {
-          out
+        demo_json <- if (!length(output_specs)) {
+          adapter_format_whole_object(out, signature@output_type)
         } else {
-          stats::setNames(list(out), output_names[[1L]])
+          out_obj <- if (is.list(out) && !is.null(names(out))) {
+            out
+          } else {
+            stats::setNames(list(out), output_names[[1L]])
+          }
+          as.character(jsonlite::toJSON(out_obj, auto_unbox = TRUE))
         }
-        demo_lines <- c(
-          demo_lines,
-          paste0(
-            "JSON: ",
-            as.character(jsonlite::toJSON(
-              out_obj,
-              auto_unbox = TRUE,
-              pretty = FALSE
-            ))
-          )
-        )
+        demo_lines <- c(demo_lines, paste0("JSON: ", demo_json))
       }
       demo_lines <- c(demo_lines, "")
     }

@@ -111,6 +111,67 @@ test_that("ChatAdapter reads non-ASCII field markers without a fallback", {
   expect_identical(parsed$count, 2L)
 })
 
+test_that("ChatAdapter uses a single JSON section for an open object", {
+  schema <- ellmer::TypeObject(
+    description = "Keep all keys.",
+    additional_properties = TRUE
+  )
+  sig <- Signature(inputs = list(input("text")), output_type = schema)
+  adapter <- ChatAdapter(fallback = FALSE)
+  demo <- list(inputs = list(text = "example"), output = list(key = "value"))
+  prompt <- adapter_format(
+    adapter,
+    sig,
+    list(text = "item"),
+    demos = list(demo)
+  )
+  expect_match(prompt, "Keep all keys.", fixed = TRUE)
+  expect_match(prompt, '[[ ## answer ## ]]\n{"key":"value"}', fixed = TRUE)
+  expect_match(prompt, "starting with `[[ ## answer ## ]]", fixed = TRUE)
+
+  reply <- paste(
+    "[[ ## answer ## ]]",
+    '{"answer":"nested","meta":{"code":2},"other":null}',
+    "[[ ## completed ## ]]",
+    sep = "\n"
+  )
+  expected <- list(answer = "nested", meta = list(code = 2L), other = NULL)
+  calls <- 0L
+  chat <- new_test_chat(chat = function(...) {
+    calls <<- calls + 1L
+    reply
+  })
+  mod <- module(sig, config = list(adapter = adapter))
+  expect_identical(
+    run(mod, text = "item", .llm = chat, .cache = FALSE),
+    expected
+  )
+  expect_identical(calls, 1L)
+  expect_error(
+    adapter_parse(adapter, "[[ ## answer ## ]]\n[1,2]", schema),
+    class = "dsprrr_adapter_parse_error"
+  )
+  expect_error(
+    adapter_parse(adapter, "[[ ## completed ## ]]", schema),
+    class = "dsprrr_adapter_parse_error"
+  )
+})
+
+test_that("adapters handle empty object demos and ignore hidden fields", {
+  schema <- ellmer::type_object(hidden = ellmer::type_ignore())
+  schema@additional_properties <- TRUE
+  sig <- Signature(inputs = list(input("text")), output_type = schema)
+  demo <- list(inputs = list(text = "example"), output = list())
+  chat <- ChatAdapter()
+  json <- JSONAdapter(use_native_structured_output = FALSE)
+  prompt <- adapter_format(chat, sig, list(text = "item"), demos = list(demo))
+  expect_match(prompt, "[[ ## answer ## ]]\n{}", fixed = TRUE)
+  prompt <- adapter_format(json, sig, list(text = "item"), demos = list(demo))
+  expect_match(prompt, "JSON: {}", fixed = TRUE)
+  reply <- '[[ ## answer ## ]]\n{"hidden":0,"visible":1}\n[[ ## completed ## ]]'
+  expect_identical(adapter_parse(chat, reply, schema), list(visible = 1L))
+})
+
 test_that("JSONAdapter preserves permitted extras while coercing declared fields", {
   adapter <- JSONAdapter(use_native_structured_output = FALSE)
   schema <- ellmer::type_object(
