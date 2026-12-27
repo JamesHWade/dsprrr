@@ -365,7 +365,7 @@ compile_grpo <- function(
   }
   target_paths <- names(targets)
   for (path in target_paths) {
-    finetune_validate_target_adapter(targets[[path]], path = path)
+    finetune_validate_target_module(targets[[path]], path = path)
   }
   is_single_root <- length(target_paths) == 1L && identical(target_paths, "$")
 
@@ -387,13 +387,23 @@ compile_grpo <- function(
   ))
   policy_chat <- .llm %||%
     program$chat %||%
-    tryCatch(
-      get_default_chat(create = !has_target_chats),
-      error = function(e) NULL
-    )
+    if (!has_target_chats) {
+      tryCatch(
+        get_default_chat(create = TRUE),
+        error = function(e) NULL
+      )
+    } else {
+      NULL
+    }
+  first_target_chat <- if (has_target_chats) {
+    Find(function(mod) !is.null(mod$chat), targets)$chat
+  } else {
+    NULL
+  }
+  template_chat <- policy_chat %||% first_target_chat
   base_model <- teleprompter@target_model %||%
-    if (!is.null(policy_chat)) {
-      tryCatch(policy_chat$get_model(), error = function(e) NULL)
+    if (!is.null(template_chat)) {
+      tryCatch(template_chat$get_model(), error = function(e) NULL)
     } else {
       NULL
     }
@@ -410,7 +420,7 @@ compile_grpo <- function(
     teleprompter@train_kwargs
   )
   session <- backend$start(model = base_model, config = session_config)
-  stop_reason_backend <- "completed"
+  stop_reason_backend <- "error"
   on.exit(
     tryCatch(
       backend$stop(session, reason = stop_reason_backend),
@@ -443,7 +453,6 @@ compile_grpo <- function(
 
   for (step in seq_len(teleprompter@num_train_steps)) {
     if (optimizer_budget_stopped(budget)) {
-      stop_reason_backend <- "budget_stopped"
       break
     }
 
@@ -692,10 +701,6 @@ compile_grpo <- function(
       }
     }
 
-    if (optimizer_budget_stopped(budget)) {
-      stop_reason_backend <- "budget_stopped"
-    }
-
     # Dispatch policy update step when qualifying rollout records exist
     if (length(step_records) > 0L) {
       step_out <- backend$step(
@@ -710,7 +715,7 @@ compile_grpo <- function(
         current_model <- as.character(step_out$model)[[1L]]
       }
       updated_chat <- step_out$chat %||%
-        backend$as_chat(session, current_model, template_chat = policy_chat)
+        backend$as_chat(session, current_model, template_chat = template_chat)
       if (!is.null(updated_chat)) {
         current_chat <- updated_chat
         for (path in target_paths) {
@@ -847,6 +852,11 @@ compile_grpo <- function(
     )
   )
 
+  stop_reason_backend <- if (optimizer_budget_stopped(budget)) {
+    "budget_stopped"
+  } else {
+    "completed"
+  }
   best_program
 }
 

@@ -564,3 +564,93 @@ test_that("GRPO rejects unsupported standalone RAGModule targets and overrides m
     expect_equal(comp_temp, 0)
   }
 })
+
+test_that("GRPO preserves predictor-local Chats over default LM and reports error teardown reason on abort", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  # 1. Pipeline with predictor-local Chats keeps local Chats even when with_lm() default exists
+  default_calls <- 0L
+  local1_calls <- 0L
+  local2_calls <- 0L
+  default_chat <- new_test_chat(
+    chat_structured = function(...) {
+      default_calls <<- default_calls + 1L
+      list(draft = "wrong", answer = "wrong")
+    }
+  )
+  local_chat1 <- new_test_chat(
+    chat_structured = function(...) {
+      local1_calls <<- local1_calls + 1L
+      list(draft = "from-local-1")
+    }
+  )
+  local_chat2 <- new_test_chat(
+    chat_structured = function(...) {
+      local2_calls <<- local2_calls + 1L
+      list(answer = if (local2_calls %% 2L == 1L) "ok" else "no")
+    }
+  )
+  pipe_local <- pipeline(
+    module(signature("question -> draft"), chat = local_chat1),
+    module(signature("draft -> answer"), chat = local_chat2)
+  )
+
+  with_lm(
+    default_chat,
+    compile(
+      pipe_local,
+      GRPO(
+        metric = metric_exact_match(field = "answer"),
+        backend = rl_jsonl_backend(dir = withr::local_tempdir()),
+        num_train_steps = 1L,
+        num_dspy_examples_per_grpo_step = 1L,
+        num_rollouts_per_input = 2L,
+        seed = 7L
+      ),
+      trainset = data.frame(question = "q", answer = "ok")
+    )
+  )
+  expect_identical(default_calls, 0L)
+  expect_identical(local1_calls, 2L)
+  expect_identical(local2_calls, 2L)
+
+  # 2. Aborting inside backend$step() passes reason = "error" to backend$stop()
+  observed_stop_reason <- NULL
+  failing_backend <- rl_training_backend(
+    name = "failing_rl",
+    start = function(model, config) list(model = model),
+    step = function(session, batch_records, step_index) {
+      stop("backend step exploded", call. = FALSE)
+    },
+    stop = function(session, reason) {
+      observed_stop_reason <<- reason
+      invisible(NULL)
+    }
+  )
+  step_calls <- 0L
+  step_chat <- new_test_chat(
+    chat_structured = function(...) {
+      step_calls <<- step_calls + 1L
+      list(answer = if (step_calls %% 2L == 1L) "ok" else "no")
+    }
+  )
+  expect_error(
+    compile(
+      module(signature("question -> answer")),
+      GRPO(
+        metric = metric_exact_match(field = "answer"),
+        backend = failing_backend,
+        num_train_steps = 1L,
+        num_dspy_examples_per_grpo_step = 1L,
+        num_rollouts_per_input = 2L,
+        seed = 8L
+      ),
+      trainset = data.frame(question = "q", answer = "ok"),
+      .llm = step_chat
+    ),
+    "backend step exploded"
+  )
+  expect_identical(observed_stop_reason, "error")
+})
