@@ -113,6 +113,9 @@ best combination.</p>
 <span>  metric_threshold <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  max_errors <span class="op">=</span> <span class="fl">5L</span>,</span>
 <span>  task_model <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  prompt_model <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  init_temperature <span class="op">=</span> <span class="fl">1</span>,</span>
+<span>  propose_instructions <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  teacher_settings <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  max_bootstrapped_demos <span class="op">=</span> <span class="fl">4L</span>,</span>
 <span>  max_labeled_demos <span class="op">=</span> <span class="fl">4L</span>,</span>
@@ -151,6 +154,28 @@ evaluations when <code><a href="compile.html">compile()</a></code> gets no <code
 search. <code>NULL</code> (the default) uses the <code>.llm</code> passed to <code><a href="compile.html">compile()</a></code>. The
 demonstration runs always use <code>.llm</code>, and the compiled program does not
 keep <code>task_model</code>.</p></dd>
+
+
+<dt id="arg-prompt-model">prompt_model<a class="anchor" aria-label="anchor" href="#arg-prompt-model"></a></dt>
+<dd><p>Optional ellmer Chat used to summarize the dataset and
+propose grounded instruction candidates. Each proposal uses a fresh,
+turn-cleared clone so the supplied Chat is never mutated. When <code>NULL</code> (the
+default) and <code>propose_instructions = TRUE</code>, <code>.llm</code> is used instead.</p></dd>
+
+
+<dt id="arg-init-temperature">init_temperature<a class="anchor" aria-label="anchor" href="#arg-init-temperature"></a></dt>
+<dd><p>Optional sampling temperature applied to cloned
+<code>prompt_model</code> calls during instruction proposal (default <code>1.0</code>). Set to
+<code>NULL</code> to keep the prompt Chat's configured temperature unchanged.</p></dd>
+
+
+<dt id="arg-propose-instructions">propose_instructions<a class="anchor" aria-label="anchor" href="#arg-propose-instructions"></a></dt>
+<dd><p>Optional logical controlling whether MIPROv2
+calls an LLM to propose grounded instruction candidates. <code>NULL</code> (the
+default) enables LLM proposals automatically when <code>prompt_model</code> is
+supplied and uses static tips otherwise. <code>TRUE</code> enables LLM proposals using
+<code>prompt_model %||% .llm</code> (falling back cleanly to static tips if
+unavailable); <code>FALSE</code> always uses static tips.</p></dd>
 
 
 <dt id="arg-teacher-settings">teacher_settings<a class="anchor" aria-label="anchor" href="#arg-teacher-settings"></a></dt>
@@ -216,13 +241,14 @@ including when a later trial scores the same candidate again.</p></dd>
 rows, plus <code><a href="BootstrapFewShot.html">BootstrapFewShot()</a></code> runs with different seeds. Because
 BootstrapFewShot does not currently shuffle rows, the bootstrapped sets
 are often identical.</p></li>
-<li><p>Instructions: the program's own instructions, plus variants that append a
-short dataset summary (the input and output column names) and one tip
-from a fixed list: "Be concise and accurate.", "Reason step-by-step before
-answering.", "Only use information in the inputs.", "Avoid assumptions;
-stick to the data." and "Return only the final output field." Unlike
-DSPy's MIPROv2, no model writes instructions, so there are at most six
-distinct instruction candidates.</p></li>
+<li><p>Instructions: the program's own instructions, plus candidate rewrites.
+When <code>prompt_model</code> is provided or <code>propose_instructions = TRUE</code>, MIPROv2
+uses a grounded LLM proposer (calling <code>prompt_model %||% .llm</code> on a fresh,
+turn-cleared clone with <code>init_temperature</code>) that summarizes the dataset,
+inspects sampled demonstrations and signature fields, and proposes diverse
+task-specific instructions. When disabled (<code>propose_instructions = FALSE</code>)
+or when no prompt Chat is available or a proposal fails, MIPROv2 falls back
+cleanly to deterministic tip-based variants (up to 6 distinct candidates).</p></li>
 </ul></div>
 
 <div class="section">
@@ -272,8 +298,10 @@ inner predictor's instructions and keeps their demonstrations. Set
 <code><a href="BetterTogether.html">BetterTogether()</a></code>,
 <code><a href="BootstrapFewShot.html">BootstrapFewShot()</a></code>,
 <code><a href="BootstrapFewShotWithRandomSearch.html">BootstrapFewShotWithRandomSearch()</a></code>,
+<code><a href="BootstrapFinetune.html">BootstrapFinetune()</a></code>,
 <code><a href="COPRO.html">COPRO()</a></code>,
 <code><a href="GEPA.html">GEPA()</a></code>,
+<code><a href="GRPO.html">GRPO()</a></code>,
 <code><a href="GridSearchTeleprompter.html">GridSearchTeleprompter()</a></code>,
 <code><a href="KNNFewShot.html">KNNFewShot()</a></code>,
 <code><a href="LabeledFewShot.html">LabeledFewShot()</a></code>,
@@ -282,7 +310,9 @@ inner predictor's instructions and keeps their demonstrations. Set
 <code><a href="ReAnchor.html">ReAnchor()</a></code>,
 <code><a href="SIMBA.html">SIMBA()</a></code>,
 <code><a href="Teleprompter.html">Teleprompter()</a></code>,
-<code><a href="compile.html">compile()</a></code></p></div>
+<code><a href="compile.html">compile()</a></code>,
+<code><a href="finetune_backend.html">finetune_backend()</a></code>,
+<code><a href="rl_training_backend.html">rl_training_backend()</a></code></p></div>
     </div>
 
     <div class="section level2">

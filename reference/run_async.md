@@ -62,16 +62,19 @@ run_async(
 
 - .history:
 
-  Explicit conversation history is not supported by async execution; use
-  synchronous
-  [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md) for
-  scalar root ReAct or RLM continuation.
+  Optional portable
+  [`conversation_history()`](https://jameshwade.github.io/dsprrr/reference/conversation_history.md)
+  for explicit scalar root
+  [`react()`](https://jameshwade.github.io/dsprrr/reference/react.md)
+  continuation. Other modules reject explicit `.history` in async
+  execution.
 
 - .control:
 
   An optional
   [`react_async_control()`](https://jameshwade.github.io/dsprrr/reference/react_async_control.md)
-  for cooperative cancellation and progress reporting. Supported only
+  for progress reporting, tool execution concurrency (`"sequential"` or
+  `"concurrent"`), and cooperative or hard cancellation. Supported only
   for
   [`react()`](https://jameshwade.github.io/dsprrr/reference/react.md)
   modules.
@@ -106,21 +109,34 @@ reasoning remains `NULL`. ReAct failures and cancellations preserve the
 partial native Chat history, observed tool results, and
 requested-versus-result status in the trace. That partial history is not
 a portable continuation or an instruction to replay tools.
-Factory-backed code-running modules keep their simple result behavior;
-structured results are rejected because that worker path does not yet
-preserve the same trace contract. Modules bound to a caller-owned
-`runner` are rejected, because one runner cannot serve concurrent calls.
-Other specialized modules, such as pipelines, are rejected; use
+Factory-backed
+[`rlm_module()`](https://jameshwade.github.io/dsprrr/reference/rlm_module.md)
+runs execute through a native promise-based async iteration loop and
+async fallback extraction path supporting both
+`.return_format = "simple"` and `.return_format = "structured"` with
+trace and metadata parity matching synchronous
+[`run()`](https://jameshwade.github.io/dsprrr/reference/run.md). Other
+factory-backed code-running modules
+([`program_of_thought()`](https://jameshwade.github.io/dsprrr/reference/program_of_thought.md),
+[`code_act()`](https://jameshwade.github.io/dsprrr/reference/code_act.md))
+keep their simple worker result behavior and reject structured results.
+Modules bound to a caller-owned `runner` are rejected, because one
+runner cannot serve concurrent calls. Other specialized modules, such as
+pipelines, are rejected; use
 [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md).
 
 Each direct provider call reserves its resolved Chat until the promise
 settles. A concurrent call using that same Chat is rejected before
 provider work; use separate Chats for overlapping calls.
 
-ReAct modules use ellmer's sequential async tool loop and await their
-structured follow-up when configured. Their optional `.control` reports
-progress and supports cooperative cancellation between requests and
-tools; it does not interrupt a request or tool already in progress.
+ReAct modules use ellmer's async tool loop (`tool_mode = "sequential"`
+by default, or `"concurrent"` via
+[`react_async_control()`](https://jameshwade.github.io/dsprrr/reference/react_async_control.md))
+and await their structured follow-up when configured. They support
+explicit `.history` continuation (returning updated
+`metadata$conversation_history`), progress reporting, cooperative
+cancellation via `$cancel()`, and immediate hard abort via `$abort()` or
+`abort_mode = "hard"`.
 
 ## See also
 

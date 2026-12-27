@@ -53,7 +53,8 @@ Other decisions:
 [`ReAnchor()`](https://jameshwade.github.io/dsprrr/reference/ReAnchor.md),
 [`decision_evidence()`](https://jameshwade.github.io/dsprrr/reference/decision_evidence.md),
 [`decision_settings()`](https://jameshwade.github.io/dsprrr/reference/decision_settings.md),
-[`decision_types`](https://jameshwade.github.io/dsprrr/reference/decision_types.md)
+[`decision_types`](https://jameshwade.github.io/dsprrr/reference/decision_types.md),
+[`system_one_module()`](https://jameshwade.github.io/dsprrr/reference/system_one_module.md)
 
 ## Examples
 

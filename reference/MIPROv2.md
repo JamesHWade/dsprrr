@@ -15,6 +15,9 @@ MIPROv2(
   metric_threshold = NULL,
   max_errors = 5L,
   task_model = NULL,
+  prompt_model = NULL,
+  init_temperature = 1,
+  propose_instructions = NULL,
   teacher_settings = NULL,
   max_bootstrapped_demos = 4L,
   max_labeled_demos = 4L,
@@ -56,6 +59,29 @@ MIPROv2(
   [`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md).
   The demonstration runs always use `.llm`, and the compiled program
   does not keep `task_model`.
+
+- prompt_model:
+
+  Optional ellmer Chat used to summarize the dataset and propose
+  grounded instruction candidates. Each proposal uses a fresh,
+  turn-cleared clone so the supplied Chat is never mutated. When `NULL`
+  (the default) and `propose_instructions = TRUE`, `.llm` is used
+  instead.
+
+- init_temperature:
+
+  Optional sampling temperature applied to cloned `prompt_model` calls
+  during instruction proposal (default `1.0`). Set to `NULL` to keep the
+  prompt Chat's configured temperature unchanged.
+
+- propose_instructions:
+
+  Optional logical controlling whether MIPROv2 calls an LLM to propose
+  grounded instruction candidates. `NULL` (the default) enables LLM
+  proposals automatically when `prompt_model` is supplied and uses
+  static tips otherwise. `TRUE` enables LLM proposals using
+  `prompt_model %||% .llm` (falling back cleanly to static tips if
+  unavailable); `FALSE` always uses static tips.
 
 - teacher_settings:
 
@@ -126,14 +152,15 @@ A `MIPROv2` object to pass to
   runs with different seeds. Because BootstrapFewShot does not currently
   shuffle rows, the bootstrapped sets are often identical.
 
-- Instructions: the program's own instructions, plus variants that
-  append a short dataset summary (the input and output column names) and
-  one tip from a fixed list: "Be concise and accurate.", "Reason
-  step-by-step before answering.", "Only use information in the
-  inputs.", "Avoid assumptions; stick to the data." and "Return only the
-  final output field." Unlike DSPy's MIPROv2, no model writes
-  instructions, so there are at most six distinct instruction
-  candidates.
+- Instructions: the program's own instructions, plus candidate rewrites.
+  When `prompt_model` is provided or `propose_instructions = TRUE`,
+  MIPROv2 uses a grounded LLM proposer (calling `prompt_model %||% .llm`
+  on a fresh, turn-cleared clone with `init_temperature`) that
+  summarizes the dataset, inspects sampled demonstrations and signature
+  fields, and proposes diverse task-specific instructions. When disabled
+  (`propose_instructions = FALSE`) or when no prompt Chat is available
+  or a proposal fails, MIPROv2 falls back cleanly to deterministic
+  tip-based variants (up to 6 distinct candidates).
 
 ### Search
 
@@ -183,8 +210,10 @@ Other teleprompters:
 [`BetterTogether()`](https://jameshwade.github.io/dsprrr/reference/BetterTogether.md),
 [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md),
 [`BootstrapFewShotWithRandomSearch()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShotWithRandomSearch.md),
+[`BootstrapFinetune()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFinetune.md),
 [`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md),
 [`GEPA()`](https://jameshwade.github.io/dsprrr/reference/GEPA.md),
+[`GRPO()`](https://jameshwade.github.io/dsprrr/reference/GRPO.md),
 [`GridSearchTeleprompter()`](https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.md),
 [`KNNFewShot()`](https://jameshwade.github.io/dsprrr/reference/KNNFewShot.md),
 [`LabeledFewShot()`](https://jameshwade.github.io/dsprrr/reference/LabeledFewShot.md),
@@ -193,7 +222,9 @@ Other teleprompters:
 [`ReAnchor()`](https://jameshwade.github.io/dsprrr/reference/ReAnchor.md),
 [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md),
 [`Teleprompter()`](https://jameshwade.github.io/dsprrr/reference/Teleprompter.md),
-[`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md)
+[`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md),
+[`finetune_backend()`](https://jameshwade.github.io/dsprrr/reference/finetune_backend.md),
+[`rl_training_backend()`](https://jameshwade.github.io/dsprrr/reference/rl_training_backend.md)
 
 ## Examples
 

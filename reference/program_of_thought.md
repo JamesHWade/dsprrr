@@ -120,7 +120,8 @@ Other program constructors:
 [`rag_module()`](https://jameshwade.github.io/dsprrr/reference/rag_module.md),
 [`react()`](https://jameshwade.github.io/dsprrr/reference/react.md),
 [`rlm()`](https://jameshwade.github.io/dsprrr/reference/rlm.md),
-[`rlm_module()`](https://jameshwade.github.io/dsprrr/reference/rlm_module.md)
+[`rlm_module()`](https://jameshwade.github.io/dsprrr/reference/rlm_module.md),
+[`system_one_module()`](https://jameshwade.github.io/dsprrr/reference/system_one_module.md)
 
 Other code execution:
 [`code_act()`](https://jameshwade.github.io/dsprrr/reference/code_act.md),

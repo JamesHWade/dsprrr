@@ -55,7 +55,17 @@ A module (an R6 object of class `FnModule`).
 
 ## Details
 
-Function-backed modules record traces but not token counts or costs.
+Function-backed modules record traces automatically. To integrate custom
+API or non-generative models (such as System One decision models) with
+[`summarize_traces()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces.md),
+[`export_traces()`](https://jameshwade.github.io/dsprrr/reference/export_traces.md),
+[`session_cost()`](https://jameshwade.github.io/dsprrr/reference/session_cost.md),
+and
+[`decision_evidence()`](https://jameshwade.github.io/dsprrr/reference/decision_evidence.md),
+return a named list containing a `.metadata` element with optional
+`tokens` (list of `input_tokens`, `output_tokens`,
+`cached_input_tokens`, `total_tokens`), `cost`, `model`, `prompt`,
+`confidence`, `probabilities`, or `decisions` fields.
 [`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md)
 and the optimizers refuse them, because there is no prompt to optimize.
 
@@ -71,7 +81,8 @@ Other program constructors:
 [`rag_module()`](https://jameshwade.github.io/dsprrr/reference/rag_module.md),
 [`react()`](https://jameshwade.github.io/dsprrr/reference/react.md),
 [`rlm()`](https://jameshwade.github.io/dsprrr/reference/rlm.md),
-[`rlm_module()`](https://jameshwade.github.io/dsprrr/reference/rlm_module.md)
+[`rlm_module()`](https://jameshwade.github.io/dsprrr/reference/rlm_module.md),
+[`system_one_module()`](https://jameshwade.github.io/dsprrr/reference/system_one_module.md)
 
 ## Examples
 

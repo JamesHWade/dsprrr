@@ -44,9 +44,11 @@
 <url><loc>https://jameshwade.github.io/dsprrr/reference/BetterTogether.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/BootstrapFewShotWithRandomSearch.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/BootstrapFinetune.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/COPRO.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/ChatAdapter.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/GEPA.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/GRPO.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/JSONAdapter.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/KNNFewShot.html</loc></url>
@@ -66,6 +68,7 @@
 <url><loc>https://jameshwade.github.io/dsprrr/reference/as_dsprrr_traces.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/as_ellmer_tool.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/as_reward_fn.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/as_vectorizer.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/as_vitals_cost.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/as_vitals_samples.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/as_vitals_solver.html</loc></url>
@@ -103,11 +106,14 @@
 <url><loc>https://jameshwade.github.io/dsprrr/reference/dsp_configure.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/dsprrr-package.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/dsprrr_sitrep.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/embed.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/embedder.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/ensemble.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/eval_program.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/evaluate.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/export_module_code.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/export_traces.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/finetune_backend.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/fit_llm_predict.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/flex.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/get_default_chat.html</loc></url>
@@ -167,6 +173,7 @@
 <url><loc>https://jameshwade.github.io/dsprrr/reference/refine.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/register_dsprrr_engine.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/restore_module_config.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/rl_training_backend.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/rlm.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/rlm_module.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/run.html</loc></url>
@@ -185,6 +192,7 @@
 <url><loc>https://jameshwade.github.io/dsprrr/reference/stream_listener.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/summarize_traces.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/summarize_traces_df.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/system_one_module.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/temperature.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/top_p.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/top_trials.html</loc></url>

@@ -147,7 +147,10 @@ appending a fixed instruction suffix when no reflection chat is available.</p>
 <span>  verbose <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  track_stats <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  track_best_outputs <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  reflection_temperature <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  reflection_temperature <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  minibatch_size <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  auto <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  max_full_evals <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -250,6 +253,27 @@ highest-scoring output. Requires <code>track_stats = TRUE</code>.</p></dd>
 and subsequent reflection calls. The default <code>NULL</code> keeps the reflection
 chat's settings. Task evaluation keeps its own settings.</p></dd>
 
+
+<dt id="arg-minibatch-size">minibatch_size<a class="anchor" aria-label="anchor" href="#arg-minibatch-size"></a></dt>
+<dd><p>Optional positive integer minibatch size for discovery
+failure mining and screening newly mutated/merged children before full
+validation evaluation. <code>NULL</code> (the default) evaluates every candidate on
+the full dataset (or defaults to <code>3L</code> when <code>auto</code> is set and the dataset
+has more than 3 rows).</p></dd>
+
+
+<dt id="arg-auto">auto<a class="anchor" aria-label="anchor" href="#arg-auto"></a></dt>
+<dd><p>Optional budget-driven search preset matching DSPy GEPA:
+<code>"light"</code> (6 full-eval budget), <code>"medium"</code> (12 full-eval budget), or
+<code>"heavy"</code> (18 full-eval budget). Mutually exclusive with <code>max_full_evals</code>.
+When <code>NULL</code> (the default), GEPA runs fixed <code>population_size</code> and
+<code>generations</code>.</p></dd>
+
+
+<dt id="arg-max-full-evals">max_full_evals<a class="anchor" aria-label="anchor" href="#arg-max-full-evals"></a></dt>
+<dd><p>Optional positive integer specifying the budget-driven
+search cap in full-validation equivalents. Mutually exclusive with <code>auto</code>.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -294,14 +318,16 @@ separate cache entry. Metrics for the same candidate can reuse predictions.</p>
 <h3 id="differences-from-dspy-s-gepa">Differences from DSPy's GEPA<a class="anchor" aria-label="anchor" href="#differences-from-dspy-s-gepa"></a></h3>
 
 
-<p>This is an adapted implementation. It keeps reflective rewriting guided by
+<p>This is an adapted implementation. It supports reflective rewriting guided by
 failures and feedback, per-row winner frontiers, component selection,
-lineage-aware merges and Pareto selection over several metrics, but runs a
-fixed number of generations instead of DSPy's budget-driven search.
-Checkpoint resume is available for sequential searches with the
-<code>round_robin</code> component selector over plain <code>Predict</code> leaves and built-in
-predictor pipelines. Checkpointed predictions must be plain data. Flex
-modules, other component selectors, custom module types, custom Chats,
+lineage-aware merges gated by cached subsample checks, Pareto selection over
+several metrics, single-pass multi-metric scoring, minibatch screening, and
+budget-driven search via <code>auto</code> (<code>"light"</code>, <code>"medium"</code>, <code>"heavy"</code>) or
+<code>max_full_evals</code> alongside fixed <code>population_size</code> / <code>generations</code> runs.
+Checkpoint resume supports <code>Predict</code>, <code>Pipeline</code>, <code>Flex</code>, and composite
+modules with <code>"round_robin"</code>, <code>"all"</code>, and custom component selectors, as
+well as <code>num_threads &gt; 1</code> chunked evaluation and registered custom runtimes.
+Checkpointed predictions must be plain data. Unregistered custom Chats,
 Chats with tools, and Chats with existing conversation turns are rejected
 before provider work. Checkpointed searches with mutable components require
 at least one validation row, using <code>trainset</code> when <code>valset</code> is omitted.
@@ -341,7 +367,9 @@ reflection.</p>
 <code><a href="BetterTogether.html">BetterTogether()</a></code>,
 <code><a href="BootstrapFewShot.html">BootstrapFewShot()</a></code>,
 <code><a href="BootstrapFewShotWithRandomSearch.html">BootstrapFewShotWithRandomSearch()</a></code>,
+<code><a href="BootstrapFinetune.html">BootstrapFinetune()</a></code>,
 <code><a href="COPRO.html">COPRO()</a></code>,
+<code><a href="GRPO.html">GRPO()</a></code>,
 <code><a href="GridSearchTeleprompter.html">GridSearchTeleprompter()</a></code>,
 <code><a href="KNNFewShot.html">KNNFewShot()</a></code>,
 <code><a href="LabeledFewShot.html">LabeledFewShot()</a></code>,
@@ -351,7 +379,9 @@ reflection.</p>
 <code><a href="ReAnchor.html">ReAnchor()</a></code>,
 <code><a href="SIMBA.html">SIMBA()</a></code>,
 <code><a href="Teleprompter.html">Teleprompter()</a></code>,
-<code><a href="compile.html">compile()</a></code></p></div>
+<code><a href="compile.html">compile()</a></code>,
+<code><a href="finetune_backend.html">finetune_backend()</a></code>,
+<code><a href="rl_training_backend.html">rl_training_backend()</a></code></p></div>
     </div>
 
     <div class="section level2">

@@ -112,8 +112,10 @@ Other teleprompters:
 [`BetterTogether()`](https://jameshwade.github.io/dsprrr/reference/BetterTogether.md),
 [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md),
 [`BootstrapFewShotWithRandomSearch()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShotWithRandomSearch.md),
+[`BootstrapFinetune()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFinetune.md),
 [`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md),
 [`GEPA()`](https://jameshwade.github.io/dsprrr/reference/GEPA.md),
+[`GRPO()`](https://jameshwade.github.io/dsprrr/reference/GRPO.md),
 [`GridSearchTeleprompter()`](https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.md),
 [`KNNFewShot()`](https://jameshwade.github.io/dsprrr/reference/KNNFewShot.md),
 [`LabeledFewShot()`](https://jameshwade.github.io/dsprrr/reference/LabeledFewShot.md),
@@ -122,12 +124,15 @@ Other teleprompters:
 [`Omni()`](https://jameshwade.github.io/dsprrr/reference/Omni.md),
 [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md),
 [`Teleprompter()`](https://jameshwade.github.io/dsprrr/reference/Teleprompter.md),
-[`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md)
+[`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md),
+[`finetune_backend()`](https://jameshwade.github.io/dsprrr/reference/finetune_backend.md),
+[`rl_training_backend()`](https://jameshwade.github.io/dsprrr/reference/rl_training_backend.md)
 
 Other decisions:
 [`decision_evidence()`](https://jameshwade.github.io/dsprrr/reference/decision_evidence.md),
 [`decision_settings()`](https://jameshwade.github.io/dsprrr/reference/decision_settings.md),
 [`decision_types`](https://jameshwade.github.io/dsprrr/reference/decision_types.md),
+[`system_one_module()`](https://jameshwade.github.io/dsprrr/reference/system_one_module.md),
 [`with_decisions()`](https://jameshwade.github.io/dsprrr/reference/with_decisions.md)
 
 ## Examples

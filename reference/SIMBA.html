@@ -211,7 +211,12 @@ improve the score, resetting the count after an improvement. With
 <code>patience = 1L</code>, it stops at the first non-improving step.</p>
 <p>Each mini-batch run has its own cache entry, keyed by step and sample.
 Repeating the same search can reuse those entries. To draw new samples
-across searches, use <code><a href="clear_cache.html">clear_cache()</a></code> first.</p><div class="section">
+across searches, use <code><a href="clear_cache.html">clear_cache()</a></code> first.</p>
+<p>Fine-grained deterministic checkpoint resume is supported via
+<code>optimizer_control(checkpoint_path = ..., resume = TRUE)</code>. Checkpoints
+persist baseline rows, step/minibatch/variability candidate cursors,
+partial row evaluations, hard examples, generated rules and demos, patience
+state, best program, lineage, and RNG state.</p><div class="section">
 <h3 id="differences-from-dspy-s-simba">Differences from DSPy's SIMBA<a class="anchor" aria-label="anchor" href="#differences-from-dspy-s-simba"></a></h3>
 
 
@@ -229,8 +234,10 @@ programs. Expect similar behavior, not identical results.</p>
 <code><a href="BetterTogether.html">BetterTogether()</a></code>,
 <code><a href="BootstrapFewShot.html">BootstrapFewShot()</a></code>,
 <code><a href="BootstrapFewShotWithRandomSearch.html">BootstrapFewShotWithRandomSearch()</a></code>,
+<code><a href="BootstrapFinetune.html">BootstrapFinetune()</a></code>,
 <code><a href="COPRO.html">COPRO()</a></code>,
 <code><a href="GEPA.html">GEPA()</a></code>,
+<code><a href="GRPO.html">GRPO()</a></code>,
 <code><a href="GridSearchTeleprompter.html">GridSearchTeleprompter()</a></code>,
 <code><a href="KNNFewShot.html">KNNFewShot()</a></code>,
 <code><a href="LabeledFewShot.html">LabeledFewShot()</a></code>,
@@ -239,7 +246,9 @@ programs. Expect similar behavior, not identical results.</p>
 <code><a href="Omni.html">Omni()</a></code>,
 <code><a href="ReAnchor.html">ReAnchor()</a></code>,
 <code><a href="Teleprompter.html">Teleprompter()</a></code>,
-<code><a href="compile.html">compile()</a></code></p></div>
+<code><a href="compile.html">compile()</a></code>,
+<code><a href="finetune_backend.html">finetune_backend()</a></code>,
+<code><a href="rl_training_backend.html">rl_training_backend()</a></code></p></div>
     </div>
 
     <div class="section level2">

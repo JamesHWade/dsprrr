@@ -67,8 +67,8 @@ export_traces(shout)
 #> # A tibble: 2 × 11
 #>     timestamp latency_ms input_tokens cached_input_tokens output_tokens
 #>         <dbl>      <dbl>        <int>               <int>         <int>
-#> 1 1798377528.     0.0141           NA                  NA            NA
-#> 2 1798377528.     0.0134           NA                  NA            NA
+#> 1 1798377990.     0.0150           NA                  NA            NA
+#> 2 1798377990.     0.0165           NA                  NA            NA
 #> # ℹ 6 more variables: total_tokens <int>, cost <dbl>, model <chr>,
 #> #   prompt_length <int>, program_artifact_id <chr>, trace_context <list>
 export_traces(shout, include_outputs = TRUE)$output

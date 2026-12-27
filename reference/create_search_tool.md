@@ -28,8 +28,12 @@ create_search_tool(
 
 - embedding_fn:
 
-  An embedding function, passed to `ragnar::ragnar_store_create()` as
-  `embed`, for example
+  An
+  [`Embedder()`](https://jameshwade.github.io/dsprrr/reference/embedder.md)
+  created with
+  [embedder()](https://jameshwade.github.io/dsprrr/reference/embedder.md)
+  or an embedding function, passed to `ragnar::ragnar_store_create()` as
+  `embed`, for example `embedder("openai/text-embedding-3-small")` or
   `\(x) ragnar::embed_openai(x, model = "text-embedding-3-small")`.
 
 - k:

@@ -94,7 +94,8 @@ Other program constructors:
 [`program_of_thought()`](https://jameshwade.github.io/dsprrr/reference/program_of_thought.md),
 [`react()`](https://jameshwade.github.io/dsprrr/reference/react.md),
 [`rlm()`](https://jameshwade.github.io/dsprrr/reference/rlm.md),
-[`rlm_module()`](https://jameshwade.github.io/dsprrr/reference/rlm_module.md)
+[`rlm_module()`](https://jameshwade.github.io/dsprrr/reference/rlm_module.md),
+[`system_one_module()`](https://jameshwade.github.io/dsprrr/reference/system_one_module.md)
 
 ## Examples
 

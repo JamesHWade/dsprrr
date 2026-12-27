@@ -53,9 +53,9 @@ when the call fails. Creating the module does not start a runner:
 library(dsprrr)
 #> 
 #> Attaching package: 'dsprrr'
-#> The following object is masked from 'package:stats':
+#> The following objects are masked from 'package:stats':
 #> 
-#>     step
+#>     embed, step
 #> The following object is masked from 'package:methods':
 #> 
 #>     signature

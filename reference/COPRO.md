@@ -110,6 +110,12 @@ With `track_stats = TRUE` (the default), every scored instruction is
 listed in `optimization_result(compiled)$trials` and in
 `optimization_result(compiled)$extensions$copro$history`.
 
+Fine-grained deterministic checkpoint resume is supported via
+`optimizer_control(checkpoint_path = ..., resume = TRUE)`. Checkpoints
+persist failure-scan rows, baseline progress, per-depth/per-breadth
+generation cursors, candidate evaluation rows, instruction history, best
+program, lineage, and RNG state.
+
 ## See also
 
 Other teleprompters:
@@ -117,7 +123,9 @@ Other teleprompters:
 [`BetterTogether()`](https://jameshwade.github.io/dsprrr/reference/BetterTogether.md),
 [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md),
 [`BootstrapFewShotWithRandomSearch()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShotWithRandomSearch.md),
+[`BootstrapFinetune()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFinetune.md),
 [`GEPA()`](https://jameshwade.github.io/dsprrr/reference/GEPA.md),
+[`GRPO()`](https://jameshwade.github.io/dsprrr/reference/GRPO.md),
 [`GridSearchTeleprompter()`](https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.md),
 [`KNNFewShot()`](https://jameshwade.github.io/dsprrr/reference/KNNFewShot.md),
 [`LabeledFewShot()`](https://jameshwade.github.io/dsprrr/reference/LabeledFewShot.md),
@@ -127,7 +135,9 @@ Other teleprompters:
 [`ReAnchor()`](https://jameshwade.github.io/dsprrr/reference/ReAnchor.md),
 [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md),
 [`Teleprompter()`](https://jameshwade.github.io/dsprrr/reference/Teleprompter.md),
-[`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md)
+[`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md),
+[`finetune_backend()`](https://jameshwade.github.io/dsprrr/reference/finetune_backend.md),
+[`rl_training_backend()`](https://jameshwade.github.io/dsprrr/reference/rl_training_backend.md)
 
 ## Examples
 

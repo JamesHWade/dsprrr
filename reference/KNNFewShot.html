@@ -110,7 +110,7 @@ nearest rows. <code><a href="LabeledFewShot.html">LabeledFewShot()</a></code>, b
 <span>  metric_threshold <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  max_errors <span class="op">=</span> <span class="fl">5L</span>,</span>
 <span>  k <span class="op">=</span> <span class="fl">3L</span>,</span>
-<span>  vectorizer <span class="op">=</span> <span class="kw">function</span><span class="op">(</span><span class="op">)</span> <span class="cn">NULL</span>,</span>
+<span>  vectorizer <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  input_text <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  cache_embeddings <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  merge_demos <span class="op">=</span> <span class="cn">FALSE</span></span>
@@ -136,8 +136,9 @@ optimizers (see <code><a href="Teleprompter.html">Teleprompter()</a></code>); <c
 
 
 <dt id="arg-vectorizer">vectorizer<a class="anchor" aria-label="anchor" href="#arg-vectorizer"></a></dt>
-<dd><p>Required. A function that takes a character vector and
-returns a numeric matrix of embeddings, one row per string.</p></dd>
+<dd><p>Required. Either an <code><a href="embedder.html">Embedder()</a></code> created with <a href="embedder.html">embedder()</a>
+or a function that takes a character vector and returns a numeric matrix of
+embeddings, one row per string.</p></dd>
 
 
 <dt id="arg-input-text">input_text<a class="anchor" aria-label="anchor" href="#arg-input-text"></a></dt>
@@ -183,8 +184,10 @@ an automatically detected label column, as in <code><a href="LabeledFewShot.html
 <code><a href="BetterTogether.html">BetterTogether()</a></code>,
 <code><a href="BootstrapFewShot.html">BootstrapFewShot()</a></code>,
 <code><a href="BootstrapFewShotWithRandomSearch.html">BootstrapFewShotWithRandomSearch()</a></code>,
+<code><a href="BootstrapFinetune.html">BootstrapFinetune()</a></code>,
 <code><a href="COPRO.html">COPRO()</a></code>,
 <code><a href="GEPA.html">GEPA()</a></code>,
+<code><a href="GRPO.html">GRPO()</a></code>,
 <code><a href="GridSearchTeleprompter.html">GridSearchTeleprompter()</a></code>,
 <code><a href="LabeledFewShot.html">LabeledFewShot()</a></code>,
 <code><a href="MIPROv2.html">MIPROv2()</a></code>,
@@ -193,7 +196,9 @@ an automatically detected label column, as in <code><a href="LabeledFewShot.html
 <code><a href="ReAnchor.html">ReAnchor()</a></code>,
 <code><a href="SIMBA.html">SIMBA()</a></code>,
 <code><a href="Teleprompter.html">Teleprompter()</a></code>,
-<code><a href="compile.html">compile()</a></code></p></div>
+<code><a href="compile.html">compile()</a></code>,
+<code><a href="finetune_backend.html">finetune_backend()</a></code>,
+<code><a href="rl_training_backend.html">rl_training_backend()</a></code></p></div>
     </div>
 
     <div class="section level2">

@@ -195,6 +195,11 @@ score.</p></li>
 </ol><p>With <code>track_stats = TRUE</code> (the default), every scored instruction is listed
 in <code>optimization_result(compiled)$trials</code> and in
 <code>optimization_result(compiled)$extensions$copro$history</code>.</p>
+<p>Fine-grained deterministic checkpoint resume is supported via
+<code>optimizer_control(checkpoint_path = ..., resume = TRUE)</code>. Checkpoints
+persist failure-scan rows, baseline progress, per-depth/per-breadth
+generation cursors, candidate evaluation rows, instruction history, best
+program, lineage, and RNG state.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
@@ -203,7 +208,9 @@ in <code>optimization_result(compiled)$trials</code> and in
 <code><a href="BetterTogether.html">BetterTogether()</a></code>,
 <code><a href="BootstrapFewShot.html">BootstrapFewShot()</a></code>,
 <code><a href="BootstrapFewShotWithRandomSearch.html">BootstrapFewShotWithRandomSearch()</a></code>,
+<code><a href="BootstrapFinetune.html">BootstrapFinetune()</a></code>,
 <code><a href="GEPA.html">GEPA()</a></code>,
+<code><a href="GRPO.html">GRPO()</a></code>,
 <code><a href="GridSearchTeleprompter.html">GridSearchTeleprompter()</a></code>,
 <code><a href="KNNFewShot.html">KNNFewShot()</a></code>,
 <code><a href="LabeledFewShot.html">LabeledFewShot()</a></code>,
@@ -213,7 +220,9 @@ in <code>optimization_result(compiled)$trials</code> and in
 <code><a href="ReAnchor.html">ReAnchor()</a></code>,
 <code><a href="SIMBA.html">SIMBA()</a></code>,
 <code><a href="Teleprompter.html">Teleprompter()</a></code>,
-<code><a href="compile.html">compile()</a></code></p></div>
+<code><a href="compile.html">compile()</a></code>,
+<code><a href="finetune_backend.html">finetune_backend()</a></code>,
+<code><a href="rl_training_backend.html">rl_training_backend()</a></code></p></div>
     </div>
 
     <div class="section level2">

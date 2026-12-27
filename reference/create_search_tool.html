@@ -125,8 +125,9 @@ embedding provider.</p>
 
 
 <dt id="arg-embedding-fn">embedding_fn<a class="anchor" aria-label="anchor" href="#arg-embedding-fn"></a></dt>
-<dd><p>An embedding function, passed to
-<code>ragnar::ragnar_store_create()</code> as <code>embed</code>, for example
+<dd><p>An <code><a href="embedder.html">Embedder()</a></code> created with <a href="embedder.html">embedder()</a> or an embedding
+function, passed to <code>ragnar::ragnar_store_create()</code> as <code>embed</code>, for example
+<code>embedder("openai/text-embedding-3-small")</code> or
 <code>\(x) ragnar::embed_openai(x, model = "text-embedding-3-small")</code>.</p></dd>
 
 

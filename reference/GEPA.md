@@ -39,7 +39,10 @@ GEPA(
   verbose = TRUE,
   track_stats = TRUE,
   track_best_outputs = FALSE,
-  reflection_temperature = NULL
+  reflection_temperature = NULL,
+  minibatch_size = NULL,
+  auto = NULL,
+  max_full_evals = NULL
 )
 ```
 
@@ -140,6 +143,27 @@ GEPA(
   reflection calls. The default `NULL` keeps the reflection chat's
   settings. Task evaluation keeps its own settings.
 
+- minibatch_size:
+
+  Optional positive integer minibatch size for discovery failure mining
+  and screening newly mutated/merged children before full validation
+  evaluation. `NULL` (the default) evaluates every candidate on the full
+  dataset (or defaults to `3L` when `auto` is set and the dataset has
+  more than 3 rows).
+
+- auto:
+
+  Optional budget-driven search preset matching DSPy GEPA: `"light"` (6
+  full-eval budget), `"medium"` (12 full-eval budget), or `"heavy"` (18
+  full-eval budget). Mutually exclusive with `max_full_evals`. When
+  `NULL` (the default), GEPA runs fixed `population_size` and
+  `generations`.
+
+- max_full_evals:
+
+  Optional positive integer specifying the budget-driven search cap in
+  full-validation equivalents. Mutually exclusive with `auto`.
+
 ## Value
 
 A `GEPA` object to pass to
@@ -178,21 +202,24 @@ predictions.
 
 ### Differences from DSPy's GEPA
 
-This is an adapted implementation. It keeps reflective rewriting guided
-by failures and feedback, per-row winner frontiers, component selection,
-lineage-aware merges and Pareto selection over several metrics, but runs
-a fixed number of generations instead of DSPy's budget-driven search.
-Checkpoint resume is available for sequential searches with the
-`round_robin` component selector over plain `Predict` leaves and
-built-in predictor pipelines. Checkpointed predictions must be plain
-data. Flex modules, other component selectors, custom module types,
-custom Chats, Chats with tools, and Chats with existing conversation
-turns are rejected before provider work. Checkpointed searches with
-mutable components require at least one validation row, using `trainset`
-when `valset` is omitted. Checkpointed metrics must return finite scores
-or `NA`; infinite scores are rejected before their evaluation row is
-saved. Resource limits may change when resuming; the algorithm
-configuration and runtime identities must match.
+This is an adapted implementation. It supports reflective rewriting
+guided by failures and feedback, per-row winner frontiers, component
+selection, lineage-aware merges gated by cached subsample checks, Pareto
+selection over several metrics, single-pass multi-metric scoring,
+minibatch screening, and budget-driven search via `auto` (`"light"`,
+`"medium"`, `"heavy"`) or `max_full_evals` alongside fixed
+`population_size` / `generations` runs. Checkpoint resume supports
+`Predict`, `Pipeline`, `Flex`, and composite modules with
+`"round_robin"`, `"all"`, and custom component selectors, as well as
+`num_threads > 1` chunked evaluation and registered custom runtimes.
+Checkpointed predictions must be plain data. Unregistered custom Chats,
+Chats with tools, and Chats with existing conversation turns are
+rejected before provider work. Checkpointed searches with mutable
+components require at least one validation row, using `trainset` when
+`valset` is omitted. Checkpointed metrics must return finite scores or
+`NA`; infinite scores are rejected before their evaluation row is saved.
+Resource limits may change when resuming; the algorithm configuration
+and runtime identities must match.
 
 Completed proposals and evaluation rows are restored without repeating
 their work. A provider request that finishes after the last checkpoint
@@ -230,7 +257,9 @@ Other teleprompters:
 [`BetterTogether()`](https://jameshwade.github.io/dsprrr/reference/BetterTogether.md),
 [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md),
 [`BootstrapFewShotWithRandomSearch()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShotWithRandomSearch.md),
+[`BootstrapFinetune()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFinetune.md),
 [`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md),
+[`GRPO()`](https://jameshwade.github.io/dsprrr/reference/GRPO.md),
 [`GridSearchTeleprompter()`](https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.md),
 [`KNNFewShot()`](https://jameshwade.github.io/dsprrr/reference/KNNFewShot.md),
 [`LabeledFewShot()`](https://jameshwade.github.io/dsprrr/reference/LabeledFewShot.md),
@@ -240,7 +269,9 @@ Other teleprompters:
 [`ReAnchor()`](https://jameshwade.github.io/dsprrr/reference/ReAnchor.md),
 [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md),
 [`Teleprompter()`](https://jameshwade.github.io/dsprrr/reference/Teleprompter.md),
-[`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md)
+[`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md),
+[`finetune_backend()`](https://jameshwade.github.io/dsprrr/reference/finetune_backend.md),
+[`rl_training_backend()`](https://jameshwade.github.io/dsprrr/reference/rl_training_backend.md)
 
 ## Examples
 

@@ -2,6 +2,116 @@
 
 ## dsprrr (development version)
 
+- Added
+  [`GRPO()`](https://jameshwade.github.io/dsprrr/reference/GRPO.md)
+  (Group Relative Policy Optimization) teleprompter and a
+  provider-neutral RL training boundary
+  ([`rl_training_backend()`](https://jameshwade.github.io/dsprrr/reference/rl_training_backend.md),
+  [`rl_jsonl_backend()`](https://jameshwade.github.io/dsprrr/reference/rl_training_backend.md))
+  with group-relative advantage normalization, zero-variance group
+  filtering, `OptimizerBudget` accounting, guaranteed backend teardown,
+  and artifact-safe provenance. Validation bypasses the response cache
+  so each score reflects the current policy. Backends that update
+  weights in place can use `snapshot_chat` to preserve the winning
+  policy for inference. Compiled pipelines retain the fallback Chat used
+  by frozen predictors. Training records preserve each call’s system
+  prompt, adapter replies and retries, and the full text of ReAct tool
+  observations. Before starting a session, GRPO checks that mutable
+  predictors share one model and endpoint. Policy updates and selected
+  checkpoints now reach the Chats that multi-chain comparison and RLM
+  use to run their predictors. Exporting batches alone keeps the active
+  model in the trial history. GRPO stops if a backend changes models
+  without supplying a Chat for the new policy. When validation is
+  disabled, the recorded trial and score describe the final policy
+  returned by
+  [`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md)
+  ([\#231](https://github.com/JamesHWade/dsprrr/issues/231)).
+- Added
+  [`BootstrapFinetune()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFinetune.md)
+  teleprompter and a provider-neutral fine-tuning backend contract
+  ([`finetune_backend()`](https://jameshwade.github.io/dsprrr/reference/finetune_backend.md),
+  [`finetune_jsonl_backend()`](https://jameshwade.github.io/dsprrr/reference/finetune_backend.md),
+  [`finetune_openai_backend()`](https://jameshwade.github.io/dsprrr/reference/finetune_backend.md))
+  for distilling teacher traces into fine-tuned model weights across
+  single and multi-module programs. Training records retain probability
+  evidence only for student decision fields. Dataset runs use each
+  predictor’s model unless you pass `.llm`
+  ([\#232](https://github.com/JamesHWade/dsprrr/issues/232)).
+- Added a native promise-based async iteration loop and async fallback
+  extraction path for factory-backed
+  [`rlm_module()`](https://jameshwade.github.io/dsprrr/reference/rlm_module.md)
+  (`RLMModule$forward_async()` and
+  [`run_async()`](https://jameshwade.github.io/dsprrr/reference/run_async.md)),
+  supporting `.return_format = "structured"` with full trace, REPL
+  history, usage, and native reasoning parity matching synchronous
+  [`run()`](https://jameshwade.github.io/dsprrr/reference/run.md)
+  ([\#227](https://github.com/JamesHWade/dsprrr/issues/227)).
+- Enhanced
+  [`react()`](https://jameshwade.github.io/dsprrr/reference/react.md)
+  async execution and trajectory optimization:
+  [`run_async()`](https://jameshwade.github.io/dsprrr/reference/run_async.md)
+  now supports explicit `.history` continuation for scalar `ReactModule`
+  calls,
+  [`react_async_control()`](https://jameshwade.github.io/dsprrr/reference/react_async_control.md)
+  adds `tool_mode = c("sequential", "concurrent")` and hard abort
+  (`$abort()`, `abort_mode = "hard"`, and `$on_abort()` teardown hooks),
+  and ReAct traces record plain-data `trajectory` steps preserved by
+  [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md),
+  `format_demos()`, and
+  [`GEPA()`](https://jameshwade.github.io/dsprrr/reference/GEPA.md)
+  reflection ([\#194](https://github.com/JamesHWade/dsprrr/issues/194)).
+- Added fine-grained deterministic checkpoint resume to
+  [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md),
+  persisting baseline rows, step/minibatch/variability candidate
+  cursors, partial row evaluations, hard examples, generated rules and
+  demos, patience state, best program, lineage, and RNG state
+  ([\#207](https://github.com/JamesHWade/dsprrr/issues/207)).
+- Added fine-grained deterministic checkpoint resume to
+  [`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md),
+  persisting failure-scan rows, baseline evaluation, depth/breadth
+  generation cursors, deduplicated candidates, partial candidate
+  evaluation rows, instruction history, best program, lineage, and RNG
+  state ([\#206](https://github.com/JamesHWade/dsprrr/issues/206)).
+- Upgraded
+  [`GEPA()`](https://jameshwade.github.io/dsprrr/reference/GEPA.md) with
+  budget-driven search presets (`auto = c("light", "medium", "heavy")`)
+  and `max_full_evals`, a cached validation subsample acceptance gate
+  for lineage-merged candidates, and expanded deterministic checkpoint
+  resume for `FlexModule`, `"all"` and custom `component_selector`s,
+  `num_threads > 1`, and registered custom runtimes
+  ([\#199](https://github.com/JamesHWade/dsprrr/issues/199)).
+- Upgraded
+  [`GEPA()`](https://jameshwade.github.io/dsprrr/reference/GEPA.md) with
+  single-pass multi-metric scoring (evaluating model inference once per
+  candidate across all metrics in both standard and checkpointed runs)
+  and optional `minibatch_size` screening for discovery and child
+  acceptance ([\#221](https://github.com/JamesHWade/dsprrr/issues/221)).
+- Added an LLM-backed grounded instruction proposer and optional
+  `prompt_model`, `init_temperature`, and `propose_instructions`
+  controls to
+  [`MIPROv2()`](https://jameshwade.github.io/dsprrr/reference/MIPROv2.md),
+  grounding instruction proposals in dataset summaries and sampled
+  demonstrations with clean fallback to static tips
+  ([\#224](https://github.com/JamesHWade/dsprrr/issues/224)).
+- Added System One / Decisions API support via
+  [`system_one_module()`](https://jameshwade.github.io/dsprrr/reference/system_one_module.md)
+  (OpenRouter `/api/v1/decisions`, TypeSafe `/v1/systemone`, and Ollama
+  `/v1/systemone`) mapping signature fields to `choice`, `noul`, and
+  `score` primitives, and enabled structured `.metadata` telemetry
+  (`tokens`, `cost`, `model`, `prompt`, `confidence`, `probabilities`,
+  `decisions`) in
+  [`module_fn()`](https://jameshwade.github.io/dsprrr/reference/module_fn.md)
+  traces ([\#188](https://github.com/JamesHWade/dsprrr/issues/188)).
+- Added a unified `Embedder` abstraction (`Embedder`,
+  [`embedder()`](https://jameshwade.github.io/dsprrr/reference/embedder.md),
+  [`embed()`](https://jameshwade.github.io/dsprrr/reference/embed.md),
+  [`as_vectorizer()`](https://jameshwade.github.io/dsprrr/reference/as_vectorizer.md))
+  with batching, per-text in-memory caching, L2 normalization,
+  `ragnar::embed_*()` provider routing, and first-class support in
+  [`KNNFewShot()`](https://jameshwade.github.io/dsprrr/reference/KNNFewShot.md)
+  and
+  [`create_search_tool()`](https://jameshwade.github.io/dsprrr/reference/create_search_tool.md)
+  ([\#236](https://github.com/JamesHWade/dsprrr/issues/236)).
 - Added a DSPy-aligned Adapter abstraction
   ([`Adapter()`](https://jameshwade.github.io/dsprrr/reference/Adapter.md),
   [`ChatAdapter()`](https://jameshwade.github.io/dsprrr/reference/ChatAdapter.md),

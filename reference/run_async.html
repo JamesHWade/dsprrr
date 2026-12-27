@@ -151,13 +151,15 @@ calls also record it in the module's traces.</p></dd>
 
 
 <dt id="arg--history">.history<a class="anchor" aria-label="anchor" href="#arg--history"></a></dt>
-<dd><p>Explicit conversation history is not supported by async
-execution; use synchronous <code><a href="run.html">run()</a></code> for scalar root ReAct or RLM continuation.</p></dd>
+<dd><p>Optional portable <code><a href="conversation_history.html">conversation_history()</a></code> for explicit
+scalar root <code><a href="react.html">react()</a></code> continuation. Other modules reject explicit
+<code>.history</code> in async execution.</p></dd>
 
 
 <dt id="arg--control">.control<a class="anchor" aria-label="anchor" href="#arg--control"></a></dt>
-<dd><p>An optional <code><a href="react_async_control.html">react_async_control()</a></code> for cooperative
-cancellation and progress reporting. Supported only for <code><a href="react.html">react()</a></code> modules.</p></dd>
+<dd><p>An optional <code><a href="react_async_control.html">react_async_control()</a></code> for progress reporting,
+tool execution concurrency (<code>"sequential"</code> or <code>"concurrent"</code>), and
+cooperative or hard cancellation. Supported only for <code><a href="react.html">react()</a></code> modules.</p></dd>
 
 
 <dt id="arg--cache">.cache<a class="anchor" aria-label="anchor" href="#arg--cache"></a></dt>
@@ -187,18 +189,24 @@ ReAct failures and cancellations preserve the partial native Chat history,
 observed tool results, and requested-versus-result status in the trace. That
 partial history is not a portable continuation or an instruction to replay
 tools.
-Factory-backed code-running modules keep their simple result behavior;
-structured results are rejected because that worker path does not yet
-preserve the same trace contract. Modules bound to a caller-owned <code>runner</code>
-are rejected, because one runner cannot serve concurrent calls. Other
-specialized modules, such as pipelines, are rejected; use <code><a href="run.html">run()</a></code>.</p>
+Factory-backed <code><a href="rlm_module.html">rlm_module()</a></code> runs execute through a native promise-based
+async iteration loop and async fallback extraction path supporting both
+<code>.return_format = "simple"</code> and <code>.return_format = "structured"</code> with trace
+and metadata parity matching synchronous <code><a href="run.html">run()</a></code>. Other factory-backed
+code-running modules (<code><a href="program_of_thought.html">program_of_thought()</a></code>, <code><a href="code_act.html">code_act()</a></code>) keep their
+simple worker result behavior and reject structured results. Modules bound
+to a caller-owned <code>runner</code> are rejected, because one runner cannot serve
+concurrent calls. Other specialized modules, such as pipelines, are
+rejected; use <code><a href="run.html">run()</a></code>.</p>
 <p>Each direct provider call reserves its resolved Chat until the promise
 settles. A concurrent call using that same Chat is rejected before provider
 work; use separate Chats for overlapping calls.</p>
-<p>ReAct modules use ellmer's sequential async tool loop and await their
-structured follow-up when configured. Their optional <code>.control</code> reports
-progress and supports cooperative cancellation between requests and tools;
-it does not interrupt a request or tool already in progress.</p>
+<p>ReAct modules use ellmer's async tool loop (<code>tool_mode = "sequential"</code> by
+default, or <code>"concurrent"</code> via <code><a href="react_async_control.html">react_async_control()</a></code>) and await their
+structured follow-up when configured. They support explicit <code>.history</code>
+continuation (returning updated <code>metadata$conversation_history</code>), progress
+reporting, cooperative cancellation via <code>$cancel()</code>, and immediate hard
+abort via <code>$abort()</code> or <code>abort_mode = "hard"</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

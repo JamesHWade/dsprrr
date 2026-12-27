@@ -412,7 +412,7 @@
           <code><a href="react_async_control.html">react_async_control()</a></code>
 
         </dt>
-        <dd>Create cooperative control for asynchronous ReAct execution</dd>
+        <dd>Create control for asynchronous ReAct execution</dd>
 
         <dt>
 
@@ -776,7 +776,7 @@
       </dl></div><div class="section level2">
       <h2 id="experimental-optimizers">Experimental optimizers<a class="anchor" aria-label="anchor" href="#experimental-optimizers"></a></h2>
 
-      <div class="section-desc"><p>Compose optimizers, tune calibrated decision rules, or let an agent run experiments.</p></div>
+      <div class="section-desc"><p>Compose optimizers, tune calibrated decision rules, distill weights, or let an agent run experiments.</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -784,6 +784,34 @@
 
 
       <dl><dt>
+
+          <code><a href="BootstrapFinetune.html">BootstrapFinetune()</a></code>
+
+        </dt>
+        <dd>BootstrapFinetune: distill teacher traces into fine-tuned model weights</dd>
+
+        <dt>
+
+          <code><a href="finetune_backend.html">finetune_backend()</a></code> <code><a href="finetune_backend.html">finetune_jsonl_backend()</a></code> <code><a href="finetune_backend.html">finetune_openai_backend()</a></code>
+
+        </dt>
+        <dd>Create a provider-neutral fine-tuning backend</dd>
+
+        <dt>
+
+          <code><a href="GRPO.html">GRPO()</a></code>
+
+        </dt>
+        <dd>GRPO: group relative policy optimization</dd>
+
+        <dt>
+
+          <code><a href="rl_training_backend.html">rl_training_backend()</a></code> <code><a href="rl_training_backend.html">rl_jsonl_backend()</a></code>
+
+        </dt>
+        <dd>Create a provider-neutral RL training backend</dd>
+
+        <dt>
 
           <code><a href="Omni.html">Omni()</a></code>
 
@@ -878,7 +906,7 @@
       </dl></div><div class="section level2">
       <h2 id="calibrated-decisions">Calibrated decisions<a class="anchor" aria-label="anchor" href="#calibrated-decisions"></a></h2>
 
-      <div class="section-desc"><p>Experimental. Yes/no and label outputs decoded locally from probability evidence, with thresholds you can tune.</p></div>
+      <div class="section-desc"><p>Experimental. Yes/no and label outputs decoded locally from probability evidence, with thresholds you can tune, plus System One decision models.</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -912,6 +940,13 @@
           <span class="badge lifecycle lifecycle-experimental">experimental</span>
         </dt>
         <dd>Probability evidence behind decision outputs</dd>
+
+        <dt>
+
+          <code><a href="system_one_module.html">system_one_module()</a></code>
+          <span class="badge lifecycle lifecycle-experimental">experimental</span>
+        </dt>
+        <dd>Create a System One / Decisions API module</dd>
       </dl></div><div class="section level2">
       <h2 id="models-and-caching">Models and caching<a class="anchor" aria-label="anchor" href="#models-and-caching"></a></h2>
 
@@ -1252,7 +1287,7 @@
       </dl></div><div class="section level2">
       <h2 id="tools-and-retrieval">Tools and retrieval<a class="anchor" aria-label="anchor" href="#tools-and-retrieval"></a></h2>
 
-      <div class="section-desc"><p>Expose modules as ellmer tools and search document stores.</p></div>
+      <div class="section-desc"><p>Expose modules as ellmer tools, compute embeddings, and search document stores.</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -1265,6 +1300,27 @@
 
         </dt>
         <dd>Turn a module into an ellmer tool</dd>
+
+        <dt>
+
+          <code><a href="embedder.html">Embedder()</a></code> <code><a href="embedder.html">embedder()</a></code>
+
+        </dt>
+        <dd>Unified text embedding abstraction</dd>
+
+        <dt>
+
+          <code><a href="embed.html">embed()</a></code>
+
+        </dt>
+        <dd>Compute text embeddings using an Embedder or vectorizer function</dd>
+
+        <dt>
+
+          <code><a href="as_vectorizer.html">as_vectorizer()</a></code>
+
+        </dt>
+        <dd>Convert an Embedder to a plain vectorizer function</dd>
 
         <dt>
 

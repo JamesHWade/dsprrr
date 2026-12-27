@@ -145,7 +145,13 @@ fields, and values of the wrong type, are an error.</p></dd>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Function-backed modules record traces but not token counts or costs.
+    <p>Function-backed modules record traces automatically. To integrate custom API
+or non-generative models (such as System One decision models) with
+<code><a href="summarize_traces.html">summarize_traces()</a></code>, <code><a href="export_traces.html">export_traces()</a></code>, <code><a href="session_cost.html">session_cost()</a></code>, and
+<code><a href="decision_evidence.html">decision_evidence()</a></code>, return a named list containing a <code>.metadata</code> element
+with optional <code>tokens</code> (list of <code>input_tokens</code>, <code>output_tokens</code>,
+<code>cached_input_tokens</code>, <code>total_tokens</code>), <code>cost</code>, <code>model</code>, <code>prompt</code>,
+<code>confidence</code>, <code>probabilities</code>, or <code>decisions</code> fields.
 <code><a href="compile.html">compile()</a></code> and the optimizers refuse them, because there is no prompt to
 optimize.</p>
     </div>
@@ -161,7 +167,8 @@ optimize.</p>
 <code><a href="rag_module.html">rag_module()</a></code>,
 <code><a href="react.html">react()</a></code>,
 <code><a href="rlm.html">rlm()</a></code>,
-<code><a href="rlm_module.html">rlm_module()</a></code></p></div>
+<code><a href="rlm_module.html">rlm_module()</a></code>,
+<code><a href="system_one_module.html">system_one_module()</a></code></p></div>
     </div>
 
     <div class="section level2">

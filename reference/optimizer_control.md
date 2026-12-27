@@ -154,9 +154,11 @@ stores each completed proposal and evaluation row. A provider request
 that finishes after the previous checkpoint was written but before its
 result is committed can be retried after a crash; GEPA does not
 guarantee exactly-once provider effects.
-[`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md) and
-[`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md)
-respect budgets and return the best partial program, but reject
+[`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md) and
+[`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md)
+support fine-grained deterministic checkpoint resume.
+[`BootstrapFewShotWithRandomSearch()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShotWithRandomSearch.md)
+respects budgets and returns the best partial program, but rejects
 `resume = TRUE`.
 
 ## See also

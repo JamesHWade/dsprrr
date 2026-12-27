@@ -15,7 +15,7 @@ KNNFewShot(
   metric_threshold = NULL,
   max_errors = 5L,
   k = 3L,
-  vectorizer = function() NULL,
+  vectorizer = NULL,
   input_text = NULL,
   cache_embeddings = TRUE,
   merge_demos = FALSE
@@ -41,8 +41,12 @@ KNNFewShot(
 
 - vectorizer:
 
-  Required. A function that takes a character vector and returns a
-  numeric matrix of embeddings, one row per string.
+  Required. Either an
+  [`Embedder()`](https://jameshwade.github.io/dsprrr/reference/embedder.md)
+  created with
+  [embedder()](https://jameshwade.github.io/dsprrr/reference/embedder.md)
+  or a function that takes a character vector and returns a numeric
+  matrix of embeddings, one row per string.
 
 - input_text:
 
@@ -93,8 +97,10 @@ Other teleprompters:
 [`BetterTogether()`](https://jameshwade.github.io/dsprrr/reference/BetterTogether.md),
 [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md),
 [`BootstrapFewShotWithRandomSearch()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShotWithRandomSearch.md),
+[`BootstrapFinetune()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFinetune.md),
 [`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md),
 [`GEPA()`](https://jameshwade.github.io/dsprrr/reference/GEPA.md),
+[`GRPO()`](https://jameshwade.github.io/dsprrr/reference/GRPO.md),
 [`GridSearchTeleprompter()`](https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.md),
 [`LabeledFewShot()`](https://jameshwade.github.io/dsprrr/reference/LabeledFewShot.md),
 [`MIPROv2()`](https://jameshwade.github.io/dsprrr/reference/MIPROv2.md),
@@ -103,7 +109,9 @@ Other teleprompters:
 [`ReAnchor()`](https://jameshwade.github.io/dsprrr/reference/ReAnchor.md),
 [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md),
 [`Teleprompter()`](https://jameshwade.github.io/dsprrr/reference/Teleprompter.md),
-[`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md)
+[`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md),
+[`finetune_backend()`](https://jameshwade.github.io/dsprrr/reference/finetune_backend.md),
+[`rl_training_backend()`](https://jameshwade.github.io/dsprrr/reference/rl_training_backend.md)
 
 ## Examples
 
