@@ -1490,3 +1490,245 @@ test_that("ChatAdapter distinguishes a completed output field from the end marke
     class = "dsprrr_adapter_parse_error"
   )
 })
+
+test_that("text-tool ReAct temporarily clears and restores native Chat tools", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  lookup <- ellmer::tool(
+    function(q) paste0("found:", q),
+    name = "lookup",
+    description = "Look up a term",
+    arguments = list(q = ellmer::type_string("Query"))
+  )
+
+  # 1. Sync text-tool ReAct clears pre-registered native tools during requests and restores on exit
+  native_registry <- list(lookup = lookup)
+  observed_sync_tool_counts <- integer()
+  sync_idx <- 0L
+  sync_chat <- structure(new.env(parent = emptyenv()), class = c("Chat", "R6"))
+  sync_chat$get_model <- function() "test-model"
+  sync_chat$get_turns <- function(...) list()
+  sync_chat$set_turns <- function(x) invisible(sync_chat)
+  sync_chat$last_turn <- function(role = "assistant") NULL
+  sync_chat$get_tools <- function() native_registry
+  sync_chat$set_tools <- function(tools) {
+    native_registry <<- tools
+    invisible(sync_chat)
+  }
+  sync_chat$chat <- function(..., echo = "none") {
+    sync_idx <<- sync_idx + 1L
+    observed_sync_tool_counts <<- c(
+      observed_sync_tool_counts,
+      length(native_registry)
+    )
+    if (sync_idx == 1L) {
+      'Thought: look it up\nAction: lookup\nAction Input: {"q":"r"}'
+    } else if (sync_idx == 2L) {
+      "Thought: done\nAction: finish\nAction Input: {}"
+    } else {
+      "[[ ## answer ## ]]\nfound:r\n[[ ## completed ## ]]"
+    }
+  }
+
+  mod <- react(
+    "q -> answer: string",
+    tools = list(lookup),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+  out_sync <- run(mod, q = "r", .llm = sync_chat)
+  expect_identical(out_sync, list(answer = "found:r"))
+  expect_identical(observed_sync_tool_counts, c(0L, 0L, 0L))
+  expect_identical(names(native_registry), "lookup")
+
+  # Also restores native tools if sync execution errors
+  sync_chat$chat <- function(..., echo = "none") {
+    expect_length(native_registry, 0L)
+    stop("provider boom")
+  }
+  expect_error(run(mod, q = "r", .llm = sync_chat), "provider boom")
+  expect_identical(names(native_registry), "lookup")
+
+  # 2. Async text-tool ReAct clears native tools and restores on both success and failure
+  async_registry <- list(lookup = lookup)
+  observed_async_tool_counts <- integer()
+  async_idx <- 0L
+  async_chat <- structure(new.env(parent = emptyenv()), class = c("Chat", "R6"))
+  async_chat$get_model <- function() "test-model"
+  async_chat$get_turns <- function(...) list()
+  async_chat$set_turns <- function(x) invisible(async_chat)
+  async_chat$last_turn <- function(role = "assistant") NULL
+  async_chat$get_tools <- function() async_registry
+  async_chat$set_tools <- function(tools) {
+    async_registry <<- tools
+    invisible(async_chat)
+  }
+  async_chat$chat_async <- function(...) {
+    async_idx <<- async_idx + 1L
+    observed_async_tool_counts <<- c(
+      observed_async_tool_counts,
+      length(async_registry)
+    )
+    if (async_idx == 1L) {
+      promises::promise_resolve(
+        'Thought: look it up\nAction: lookup\nAction Input: {"q":"async"}'
+      )
+    } else if (async_idx == 2L) {
+      promises::promise_resolve(
+        "Thought: done\nAction: finish\nAction Input: {}"
+      )
+    } else {
+      promises::promise_resolve(
+        "[[ ## answer ## ]]\nfound:async\n[[ ## completed ## ]]"
+      )
+    }
+  }
+
+  async_out <- NULL
+  promises::then(
+    run_async(mod, q = "async", .llm = async_chat),
+    function(v) {
+      async_out <<- v
+    }
+  )
+  while (!later::loop_empty()) {
+    later::run_now()
+  }
+  expect_identical(async_out, list(answer = "found:async"))
+  expect_identical(observed_async_tool_counts, c(0L, 0L, 0L))
+  expect_identical(names(async_registry), "lookup")
+})
+
+test_that("async text-tool ReAct records partial failure traces with trajectory and turns", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  lookup <- ellmer::tool(
+    function(q) paste0("obs:", q),
+    name = "lookup",
+    description = "Look up a term",
+    arguments = list(q = ellmer::type_string("Query"))
+  )
+
+  # 1. Provider error after a completed text-tool iteration
+  with_prompt_history({
+    turns <- list()
+    call_n <- 0L
+    chat <- structure(new.env(parent = emptyenv()), class = c("Chat", "R6"))
+    chat$get_model <- function() "test-model"
+    chat$get_turns <- function(...) turns
+    chat$set_turns <- function(x) {
+      turns <<- x
+      invisible(chat)
+    }
+    chat$last_turn <- function(role = "assistant") NULL
+    chat$chat_async <- function(...) {
+      call_n <<- call_n + 1L
+      if (call_n == 1L) {
+        turns <<- c(
+          turns,
+          list(
+            ellmer::UserTurn(contents = list(ellmer::ContentText("step 1"))),
+            ellmer::AssistantTurn(
+              contents = list(ellmer::ContentText(
+                'Thought: search\nAction: lookup\nAction Input: {"q":"x"}'
+              )),
+              tokens = c(12, 6, 0),
+              cost = 0.01
+            )
+          )
+        )
+        return(promises::promise_resolve(
+          'Thought: search\nAction: lookup\nAction Input: {"q":"x"}'
+        ))
+      }
+      promises::promise_reject(simpleError("step 2 provider failed"))
+    }
+
+    mod <- react(
+      "q -> answer: string",
+      tools = list(lookup),
+      config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+    )
+    caught <- NULL
+    promises::catch(
+      run_async(
+        mod,
+        q = "x",
+        .llm = chat,
+        .trace_context = list(run_id = "fail-1")
+      ),
+      function(e) {
+        caught <<- e
+      }
+    )
+    while (!later::loop_empty()) {
+      later::run_now()
+    }
+    expect_s3_class(caught, "error")
+    expect_length(mod$state$traces, 1L)
+    tr <- mod$state$traces[[1L]]
+    expect_length(tr$trajectory, 1L)
+    expect_identical(tr$trajectory[[1L]]$observation, "obs:x")
+    expect_length(tr$turns, 2L)
+    expect_equal(tr$tokens$input_tokens, 12)
+    expect_identical(tr$metadata$error_stage, "provider")
+    expect_identical(tr$trace_context$run_id, "fail-1")
+    expect_identical(nrow(suppressMessages(inspect_history())), 1L)
+  })
+
+  # 2. Iteration limit failure records error_stage = "tool_loop" and partial trajectory
+  with_prompt_history({
+    turns_lim <- list()
+    chat_lim <- structure(new.env(parent = emptyenv()), class = c("Chat", "R6"))
+    chat_lim$get_model <- function() "test-model"
+    chat_lim$get_turns <- function(...) turns_lim
+    chat_lim$set_turns <- function(x) {
+      turns_lim <<- x
+      invisible(chat_lim)
+    }
+    chat_lim$last_turn <- function(role = "assistant") NULL
+    chat_lim$chat_async <- function(...) {
+      turns_lim <<- c(
+        turns_lim,
+        list(
+          ellmer::UserTurn(contents = list(ellmer::ContentText("loop"))),
+          ellmer::AssistantTurn(
+            contents = list(ellmer::ContentText(
+              'Thought: keep going\nAction: lookup\nAction Input: {"q":"y"}'
+            )),
+            tokens = c(5, 3, 0)
+          )
+        )
+      )
+      promises::promise_resolve(
+        'Thought: keep going\nAction: lookup\nAction Input: {"q":"y"}'
+      )
+    }
+
+    mod_lim <- react(
+      "q -> answer: string",
+      tools = list(lookup),
+      max_iterations = 1L,
+      config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+    )
+    caught_lim <- NULL
+    promises::catch(
+      run_async(mod_lim, q = "y", .llm = chat_lim),
+      function(e) {
+        caught_lim <<- e
+      }
+    )
+    while (!later::loop_empty()) {
+      later::run_now()
+    }
+    expect_s3_class(caught_lim, "dsprrr_react_iteration_limit")
+    expect_length(mod_lim$state$traces, 1L)
+    expect_identical(
+      mod_lim$state$traces[[1L]]$metadata$error_stage,
+      "tool_loop"
+    )
+    expect_length(mod_lim$state$traces[[1L]]$trajectory, 1L)
+    expect_length(mod_lim$state$traces[[1L]]$turns, 4L)
+  })
+})

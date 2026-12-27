@@ -1482,6 +1482,29 @@ assert_react_text_tools_finalization <- function(module) {
 
 #' Execute ReactModule using text-based tool calling (no native tool API)
 #' @noRd
+#' Temporarily clear native tools registered on a Chat during text-tool ReAct
+#' @noRd
+adapter_suspend_native_tools <- function(llm) {
+  get_tools <- tryCatch(llm[["get_tools"]], error = function(e) NULL)
+  set_tools <- tryCatch(llm[["set_tools"]], error = function(e) NULL)
+  if (!is.function(get_tools) || !is.function(set_tools)) {
+    return(function() invisible(NULL))
+  }
+  original_tools <- tryCatch(get_tools(), error = function(e) NULL)
+  if (is.null(original_tools) || length(original_tools) == 0L) {
+    return(function() invisible(NULL))
+  }
+  set_tools(list())
+  restored <- FALSE
+  function() {
+    if (!restored) {
+      restored <<- TRUE
+      tryCatch(set_tools(original_tools), error = function(e) NULL)
+    }
+    invisible(NULL)
+  }
+}
+
 react_forward_text_tools <- function(
   module,
   inputs,
@@ -1492,6 +1515,8 @@ react_forward_text_tools <- function(
   .history = NULL
 ) {
   assert_react_text_tools_finalization(module)
+  restore_tools <- adapter_suspend_native_tools(llm)
+  on.exit(restore_tools(), add = TRUE)
   start_time <- Sys.time()
   turns_before <- batch_chat_turns(llm)
   tool_map <- stats::setNames(
@@ -1680,11 +1705,13 @@ react_run_async_text_tools <- function(
   )
   cleaned <- new.env(parent = emptyenv())
   cleaned$done <- FALSE
+  restore_tools <- function() invisible(NULL)
   cleanup <- function() {
     if (isTRUE(cleaned$done)) {
       return(invisible(NULL))
     }
     cleaned$done <- TRUE
+    tryCatch(restore_tools(), error = function(e) NULL)
     tryCatch(
       release_async_chat(reserved_llm, reservation),
       error = function(e) NULL
@@ -1701,7 +1728,9 @@ react_run_async_text_tools <- function(
       if (!is.null(history)) {
         prepared_llm <- react_history_prepare(prepared_llm, history)
       }
-      prepare_chat_for_request(prepared_llm, request)
+      prepared_llm <- prepare_chat_for_request(prepared_llm, request)
+      restore_tools <- adapter_suspend_native_tools(prepared_llm)
+      prepared_llm
     },
     error = function(error) {
       cleanup()
@@ -1735,12 +1764,90 @@ react_run_async_text_tools <- function(
   state$trajectory <- list()
   state$iterations <- 0L
   state$request_index <- 0L
+  state$phase <- "provider"
+  trace_recorded <- new.env(parent = emptyenv())
+  trace_recorded$done <- FALSE
   invocation_context <- capture_async_execution_context(
     trace_fields,
     module = module
   )
   with_context <- function(code) {
     with_dsprrr_context_sync(invocation_context, code())
+  }
+
+  record_failure <- function(error, stage) {
+    if (isTRUE(trace_recorded$done)) {
+      return(invisible(NULL))
+    }
+    trace_recorded$done <- TRUE
+    with_context(function() {
+      end_time <- Sys.time()
+      latency_ms <- as.numeric(difftime(
+        end_time,
+        start_time,
+        units = "secs"
+      )) *
+        1000
+      usage <- tryCatch(
+        chat_usage_metadata(llm, turns_before = turns_before),
+        error = function(e) {
+          list(
+            input_tokens = NA_integer_,
+            output_tokens = NA_integer_,
+            cached_input_tokens = NA_integer_,
+            total_tokens = NA_integer_,
+            cost = NA_real_
+          )
+        }
+      )
+      turns <- tryCatch(
+        verified_chat_turn_delta(llm, turns_before) %||% list(),
+        error = function(e) list()
+      )
+      model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
+      trace_entry <- trace_context_annotate_event(
+        list(
+          timestamp = end_time,
+          inputs = inputs,
+          output = NA,
+          prompt = request$full_prompt,
+          instructions = module$signature@instructions,
+          iterations = state$iterations,
+          trajectory = state$trajectory,
+          turns = turns,
+          adapter = class(adapter)[1L],
+          latency_ms = latency_ms,
+          tokens = usage,
+          cost = usage$cost,
+          model = model,
+          error = conditionMessage(error),
+          metadata = list(
+            error = conditionMessage(error),
+            error_stage = stage,
+            error_message = conditionMessage(error),
+            termination_reason = NA_character_,
+            native_function_calling = FALSE,
+            iterations = state$iterations,
+            trajectory = state$trajectory,
+            history = turns
+          )
+        ),
+        fields = trace_fields
+      )
+      module$state$traces <- append(module$state$traces, list(trace_entry))
+      add_to_global_history(trace_entry, source = "ReactModule")
+    })
+    invisible(NULL)
+  }
+
+  error_stage <- function(error) {
+    if (inherits(error, "dsprrr_react_async_cancelled")) {
+      "cancelled"
+    } else if (inherits(error, "dsprrr_react_iteration_limit")) {
+      "tool_loop"
+    } else {
+      state$phase %||% "provider"
+    }
   }
 
   emit <- function(type, fields = list(), cancel_stage = NULL) {
@@ -1775,6 +1882,7 @@ react_run_async_text_tools <- function(
   }
 
   finalize_async <- function() {
+    state$phase <- "finalization"
     if (!is.null(control)) {
       react_async_check_cancelled(control, "finalization", trace_fields)
     }
@@ -1804,6 +1912,7 @@ react_run_async_text_tools <- function(
       ),
       function(final_res) {
         with_context(function() {
+          state$phase <- "completion"
           emit(
             "provider_request_end",
             list(
@@ -1821,6 +1930,10 @@ react_run_async_text_tools <- function(
           )) *
             1000
           usage <- chat_usage_metadata(llm, turns_before = turns_before)
+          turns <- tryCatch(
+            verified_chat_turn_delta(llm, turns_before) %||% list(),
+            error = function(e) list()
+          )
           model <- tryCatch(llm$get_model(), error = function(e) NA_character_)
           conversation_history <- if (!is.null(history)) {
             react_history_finish(llm, history)
@@ -1835,6 +1948,7 @@ react_run_async_text_tools <- function(
             instructions = module$signature@instructions,
             iterations = state$iterations,
             trajectory = state$trajectory,
+            history = turns,
             native_function_calling = FALSE,
             adapter = final_res$adapter,
             adapter_fallback = isTRUE(final_res$fallback),
@@ -1862,6 +1976,7 @@ react_run_async_text_tools <- function(
               instructions = module$signature@instructions,
               iterations = state$iterations,
               trajectory = state$trajectory,
+              turns = turns,
               adapter = final_res$adapter,
               latency_ms = latency_ms,
               tokens = usage,
@@ -1870,6 +1985,7 @@ react_run_async_text_tools <- function(
             ),
             fields = trace_fields
           )
+          trace_recorded$done <- TRUE
           module$state$traces <- append(module$state$traces, list(trace_entry))
           add_to_global_history(trace_entry, source = "ReactModule")
 
@@ -1889,6 +2005,7 @@ react_run_async_text_tools <- function(
   }
 
   run_step <- function(step, current_prompt) {
+    state$phase <- "provider"
     if (!is.null(control)) {
       react_async_check_cancelled(control, "provider request", trace_fields)
     }
@@ -1939,6 +2056,7 @@ react_run_async_text_tools <- function(
             )
           }
 
+          state$phase <- "tool"
           if (!is.null(control)) {
             react_async_check_cancelled(control, "tool execution", trace_fields)
           }
@@ -2007,6 +2125,10 @@ react_run_async_text_tools <- function(
     },
     onRejected = function(error) {
       with_context(function() {
+        tryCatch(
+          record_failure(error, error_stage(error)),
+          error = function(e) NULL
+        )
         cleanup()
         rlang::cnd_signal(error)
       })
