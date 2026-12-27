@@ -845,3 +845,86 @@ test_that("ChatAdapter fallback hitting JSONAdapter cache still counts the initi
   expect_false(identical(res2$metadata[[1L]]$cache, "hit"))
   expect_false(identical(res2$metadata[[1L]]$provider_calls, 0L))
 })
+
+test_that("text-based ReAct rejects submit finalization and preserves async trace correlation", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  # 1. Submit finalization is rejected before any provider calls in sync and async
+  calls <- 0L
+  submit_chat <- new_test_chat(
+    chat = function(...) {
+      calls <<- calls + 1L
+      "should not run"
+    }
+  )
+  submit_chat$chat_async <- function(...) {
+    calls <<- calls + 1L
+    promises::promise_resolve("should not run")
+  }
+  submit_mod <- react(
+    "q -> answer: string",
+    finalization = "submit",
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+
+  expect_error(
+    run(submit_mod, q = "hi", .llm = submit_chat),
+    class = "dsprrr_react_finalization_error"
+  )
+  expect_error(
+    run_async(submit_mod, q = "hi", .llm = submit_chat),
+    class = "dsprrr_react_finalization_error"
+  )
+  expect_identical(calls, 0L)
+  expect_no_error(assert_async_chat_available(submit_chat))
+
+  # 2. Async text-based ReAct preserves .trace_context and program_artifact_id
+  mod <- react(
+    "q -> answer: string",
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+  idx <- 0L
+  trace_chat <- new_test_chat()
+  trace_chat$chat_async <- function(...) {
+    idx <<- idx + 1L
+    if (idx == 1L) {
+      promises::promise_resolve(
+        "Thought: ready\nAction: finish\nAction Input: {}"
+      )
+    } else {
+      promises::promise_resolve("[[ ## answer ## ]]\nok\n[[ ## completed ## ]]")
+    }
+  }
+  res <- NULL
+  promises::then(
+    run_async(
+      mod,
+      q = "trace me",
+      .llm = trace_chat,
+      .return_format = "structured",
+      .trace_context = list(request_id = "req-text-42", experiment = "exp-1")
+    ),
+    function(val) {
+      res <<- val
+    }
+  )
+  while (!later::loop_empty()) {
+    later::run_now()
+  }
+
+  expect_s3_class(res, "dsprrr_result")
+  expect_identical(res$metadata$trace_context$request_id, "req-text-42")
+  expect_identical(res$metadata$trace_context$experiment, "exp-1")
+  expect_true(is.character(res$metadata$program_artifact_id))
+  expect_true(nzchar(res$metadata$program_artifact_id))
+  expect_length(mod$state$traces, 1L)
+  expect_identical(
+    mod$state$traces[[1L]]$trace_context$request_id,
+    "req-text-42"
+  )
+  expect_identical(
+    mod$state$traces[[1L]]$program_artifact_id,
+    res$metadata$program_artifact_id
+  )
+})

@@ -1429,6 +1429,25 @@ adapter_execute_react_text_tool <- function(
   )
 }
 
+#' Reject submit finalization when native function calling is disabled
+#' @noRd
+assert_react_text_tools_finalization <- function(module) {
+  finalization <- validate_react_finalization(
+    module$config$.react_finalization %||% "structured"
+  )
+  if (identical(finalization, "submit")) {
+    cli::cli_abort(
+      c(
+        "ReAct {.code finalization = \"submit\"} requires native function calling",
+        "x" = "The active adapter sets {.code use_native_function_calling = FALSE}.",
+        "i" = "Use {.code finalization = \"structured\"} or enable native function calling on the adapter."
+      ),
+      class = "dsprrr_react_finalization_error"
+    )
+  }
+  invisible(finalization)
+}
+
 #' Execute ReactModule using text-based tool calling (no native tool API)
 #' @noRd
 react_forward_text_tools <- function(
@@ -1440,6 +1459,7 @@ react_forward_text_tools <- function(
   trace = TRUE,
   .history = NULL
 ) {
+  assert_react_text_tools_finalization(module)
   start_time <- Sys.time()
   turns_before <- batch_chat_turns(llm)
   tool_map <- stats::setNames(
@@ -1567,9 +1587,10 @@ react_forward_text_tools <- function(
   if (!is.null(.history)) {
     metadata$conversation_history <- conversation_history
   }
+  metadata <- trace_context_annotate_metadata(metadata)
 
   if (trace) {
-    trace_entry <- list(
+    trace_entry <- trace_context_annotate_event(list(
       timestamp = end_time,
       inputs = inputs,
       output = final_res$output,
@@ -1582,7 +1603,7 @@ react_forward_text_tools <- function(
       tokens = usage,
       cost = usage$cost,
       model = model
-    )
+    ))
     module$state$traces <- append(module$state$traces, list(trace_entry))
     add_to_global_history(trace_entry, source = "ReactModule")
   }
@@ -1607,6 +1628,7 @@ react_run_async_text_tools <- function(
   history = NULL
 ) {
   return_format <- match.arg(return_format)
+  assert_react_text_tools_finalization(module)
   validate_react_tools(module$tools)
   request <- build_module_request(module, inputs)
   reserved_llm <- resolve_module_llm(module, .llm = llm)
@@ -1786,20 +1808,27 @@ react_run_async_text_tools <- function(
         if (!is.null(history)) {
           metadata$conversation_history <- conversation_history
         }
+        metadata <- trace_context_annotate_metadata(
+          metadata,
+          fields = trace_fields
+        )
 
-        trace_entry <- list(
-          timestamp = end_time,
-          inputs = inputs,
-          output = final_res$output,
-          prompt = request$full_prompt,
-          instructions = module$signature@instructions,
-          iterations = state$iterations,
-          trajectory = state$trajectory,
-          adapter = final_res$adapter,
-          latency_ms = latency_ms,
-          tokens = usage,
-          cost = usage$cost,
-          model = model
+        trace_entry <- trace_context_annotate_event(
+          list(
+            timestamp = end_time,
+            inputs = inputs,
+            output = final_res$output,
+            prompt = request$full_prompt,
+            instructions = module$signature@instructions,
+            iterations = state$iterations,
+            trajectory = state$trajectory,
+            adapter = final_res$adapter,
+            latency_ms = latency_ms,
+            tokens = usage,
+            cost = usage$cost,
+            model = model
+          ),
+          fields = trace_fields
         )
         module$state$traces <- append(module$state$traces, list(trace_entry))
         add_to_global_history(trace_entry, source = "ReactModule")
