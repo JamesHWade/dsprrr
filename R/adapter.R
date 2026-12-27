@@ -1139,6 +1139,8 @@ adapter_call_llm <- function(
     if (is.function(.observer)) {
       .observer("bypass")
     }
+    turns_before_fallback <- batch_chat_turns(llm)
+    fallback_hit <- FALSE
     fb_res <- adapter_call_llm(
       adapter = fb,
       module = module,
@@ -1148,9 +1150,14 @@ adapter_call_llm <- function(
       output_type = output_type,
       .cache = .cache,
       rollout_id = rollout_id,
-      .observer = NULL,
+      .observer = function(status, ...) {
+        fallback_hit <<- identical(status, "hit")
+      },
       use_template = use_template
     )
+    if (fallback_hit) {
+      fb_res$turns_before_replay <- turns_before_fallback
+    }
     fb_res$adapter <- paste0("ChatAdapter->", fb_res$adapter)
     fb_res$fallback <- TRUE
     return(fb_res)
@@ -1287,6 +1294,7 @@ adapter_call_llm_async <- function(
           rlang::cnd_signal(parsed)
         }
         fb <- adapter@fallback_adapter %||% JSONAdapter()
+        turns_before_fallback <- batch_chat_turns(llm)
         promises::then(
           adapter_call_llm_async(
             adapter = fb,
@@ -1299,6 +1307,9 @@ adapter_call_llm_async <- function(
             use_template = use_template
           ),
           function(fb_res) {
+            if (identical(fb_res$lookup$status, "hit")) {
+              fb_res$turns_before_replay <- turns_before_fallback
+            }
             if (
               is.list(fb_res$lookup) &&
                 identical(fb_res$lookup$status, "miss") &&

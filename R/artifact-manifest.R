@@ -628,7 +628,8 @@ artifact_validate_envelope <- function(
     ) &&
     identical(envelope$version, 1L) &&
     artifact_is_character_scalar(envelope$kind, nonempty = TRUE) &&
-    envelope$kind %in% c("runtime", "content", "prompt_cache_control", "plain")
+    envelope$kind %in%
+      c("runtime", "content", "adapter", "prompt_cache_control", "plain")
   if (!isTRUE(valid)) {
     cli::cli_abort(
       "Malformed dsprrr value envelope at {.field {path}}",
@@ -647,6 +648,7 @@ artifact_validate_envelope <- function(
       artifact_validate_runtime_ref(envelope$payload, path)
     },
     content = artifact_validate_content_ref(envelope$payload, path),
+    adapter = artifact_validate_adapter_ref(envelope$payload, path),
     prompt_cache_control = artifact_validate_prompt_cache_control_ref(
       envelope$payload,
       path

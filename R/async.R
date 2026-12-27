@@ -315,7 +315,7 @@ run_async <- function(
     ) {
       list(provider_calls = 0L)
     } else {
-      chat_usage_metadata(llm, turns_before = turns_before)
+      chat_usage_metadata(llm, turns_before, adapter_meta$turns_before_replay)
     }
     metadata <- canonical_run_metadata(
       request = request,
@@ -413,6 +413,7 @@ run_async <- function(
           function(adapter_res) {
             adapter_meta$adapter <- adapter_res$adapter
             adapter_meta$adapter_fallback <- isTRUE(adapter_res$fallback)
+            adapter_meta$turns_before_replay <- adapter_res$turns_before_replay
             if (!is.null(adapter_res$lookup)) {
               lookup <<- adapter_res$lookup
             }

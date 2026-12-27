@@ -276,6 +276,60 @@ test_that("async Chat receives normalized multimodal prompt parts", {
 })
 
 
+test_that("cached adapter fallbacks replay history without charging its usage", {
+  local_reset_cache()
+  backend <- local_async_media_backend()
+  solver <- module(
+    signature("q -> description"),
+    config = list(adapter = ChatAdapter())
+  )
+  forward <- function() {
+    solver$forward(list(q = "same"), .llm = backend$chat(), .cache = TRUE)
+  }
+
+  # The text response has no markers. The first call also pays for JSON.
+  miss <- forward()
+  expect_identical(miss$metadata[[1L]]$provider_calls, 2L)
+  expect_identical(miss$metadata[[1L]]$total_tokens, 14L)
+  expect_length(backend$requests, 2L)
+  hit <- forward()
+  sync <- run(
+    solver,
+    q = "same",
+    .llm = backend$chat(),
+    .cache = TRUE,
+    .return_format = "structured"
+  )
+  async <- async_contract_settle(run_async(
+    solver,
+    q = "same",
+    .llm = backend$chat(),
+    .cache = TRUE,
+    .return_format = "structured"
+  ))
+  expect_null(async$error)
+  expect_length(backend$requests, 5L)
+  for (meta in list(hit$metadata[[1L]], sync$metadata, async$value$metadata)) {
+    expect_identical(meta$cache, "bypass")
+    expect_true(meta$adapter_fallback)
+    expect_identical(meta$provider_calls, 1L)
+    expect_identical(meta$input_tokens, 5L)
+    expect_identical(meta$output_tokens, 2L)
+    expect_identical(meta$total_tokens, 7L)
+  }
+  for (result in list(sync, async$value)) {
+    expect_identical(result$output, list(description = "an image"))
+    expect_identical(result$metadata$usage$provider_calls, 1L)
+    turns <- result$chat$get_turns()
+    expect_length(turns, 4L)
+    expect_true(all(is.na(turns[[4L]]@tokens)))
+  }
+  for (trace in tail(solver$state$traces, 3L)) {
+    expect_length(trace$turns, 4L)
+    expect_identical(trace$tokens$total_tokens, 7L)
+  }
+})
+
 test_that("async predictions share the response cache and replay Chat turns", {
   local_reset_cache()
   backend <- local_async_media_backend()

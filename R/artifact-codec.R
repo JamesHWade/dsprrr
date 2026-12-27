@@ -58,6 +58,14 @@ artifact_sanitize_value <- function(
     }
     return(encode_runtime())
   }
+  if (inherits(value, "dsprrr::Adapter")) {
+    encoded <- artifact_encode_adapter(value)
+    if (!is.null(encoded)) {
+      artifact_validate_adapter_ref(encoded, path)
+      return(artifact_envelope("adapter", encoded))
+    }
+    return(encode_runtime())
+  }
   if (inherits(value, "dsprrr_prompt_cache_control")) {
     encoded <- artifact_encode_prompt_cache_control(value, path)
     if (!is.null(encoded)) {
@@ -373,6 +381,83 @@ artifact_restore_content <- function(record) {
     image_remote = ellmer::ContentImageRemote(record$url, record$detail),
     pdf = ellmer::ContentPDF(record$type, record$data, record$filename)
   )
+}
+
+# Keep constructors local to the package. Never resolve a name from a manifest.
+artifact_adapter_class <- function(kind) {
+  switch(
+    kind,
+    "dsprrr::Adapter" = Adapter,
+    "dsprrr::ChatAdapter" = ChatAdapter,
+    "dsprrr::JSONAdapter" = JSONAdapter,
+    NULL
+  )
+}
+
+artifact_encode_adapter <- function(value) {
+  kind <- class(value)[[1L]]
+  constructor <- artifact_adapter_class(kind)
+  # A custom fallback makes the entire adapter a runtime dependency.
+  if (is.null(constructor) || !identical(class(value), class(constructor()))) {
+    return(NULL)
+  }
+  settings <- S7::props(value)
+  if (!is.null(settings$fallback_adapter)) {
+    fallback <- artifact_encode_adapter(settings$fallback_adapter)
+    if (is.null(fallback)) {
+      return(NULL)
+    }
+    settings$fallback_adapter <- fallback
+  }
+  c(list(kind = kind), settings)
+}
+
+artifact_validate_adapter_ref <- function(record, path) {
+  malformed <- function() {
+    cli::cli_abort(
+      "Malformed adapter at {.field {path}}",
+      class = "dsprrr_artifact_malformed"
+    )
+  }
+  if (
+    !artifact_is_plain_list(record) ||
+      !artifact_is_character_scalar(record[["kind"]]) ||
+      !is.null(attributes(record$kind))
+  ) {
+    malformed()
+  }
+  constructor <- artifact_adapter_class(record$kind)
+  if (is.null(constructor)) {
+    malformed()
+  }
+  fields <- names(constructor@properties)
+  if (!artifact_names_match(names(record), c("kind", fields))) {
+    malformed()
+  }
+  for (field in setdiff(fields, "fallback_adapter")) {
+    flag <- record[[field]]
+    if (!identical(flag, TRUE) && !identical(flag, FALSE)) {
+      malformed()
+    }
+  }
+  if (!is.null(record$fallback_adapter)) {
+    artifact_validate_adapter_ref(
+      record$fallback_adapter,
+      paste0(path, ".fallback_adapter")
+    )
+  }
+  invisible(record)
+}
+
+artifact_restore_adapter <- function(record) {
+  constructor <- artifact_adapter_class(record$kind)
+  settings <- record[names(constructor@properties)]
+  if (!is.null(settings$fallback_adapter)) {
+    settings$fallback_adapter <- artifact_restore_adapter(
+      settings$fallback_adapter
+    )
+  }
+  do.call(constructor, settings)
 }
 
 artifact_encode_prompt_cache_control <- function(value, path) {

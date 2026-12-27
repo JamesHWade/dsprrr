@@ -639,7 +639,8 @@ run.PredictModule <- function(
 extract_call_usage_metadata <- function(
   llm,
   turns_before = NULL,
-  cache_status = "unknown"
+  cache_status = "unknown",
+  turns_before_replay = NULL
 ) {
   assistant_turn <- tryCatch(
     llm$last_turn(role = "assistant"),
@@ -652,7 +653,7 @@ extract_call_usage_metadata <- function(
   turn_delta <- verified_chat_turn_delta(llm, turns_before)
   turns <- turn_delta %||% list(user_turn, assistant_turn)
 
-  verified_usage <- chat_usage_metadata(llm, turns_before)
+  verified_usage <- chat_usage_metadata(llm, turns_before, turns_before_replay)
   token_info <- if (!is.na(verified_usage$provider_calls)) {
     verified_usage[c(
       "input_tokens",
@@ -742,11 +743,11 @@ call_llm_request <- function(
 
 #' Return only the verified turn delta created by the current invocation
 #' @noRd
-verified_chat_turn_delta <- function(chat, turns_before) {
+verified_chat_turn_delta <- function(chat, turns_before, turns_after = NULL) {
   if (is.null(turns_before)) {
     return(NULL)
   }
-  turns_after <- batch_chat_turns(chat)
+  turns_after <- turns_after %||% batch_chat_turns(chat)
   if (is.null(turns_after) || length(turns_after) < length(turns_before)) {
     return(NULL)
   }
@@ -767,10 +768,20 @@ verified_chat_turn_delta <- function(chat, turns_before) {
 #'
 #' @param chat An ellmer Chat object
 #' @param turns_before Verified Chat history captured immediately before the call
+#' @param turns_before_replay History after paid requests but before a cached
+#'   fallback appended its turns. The full history remains available to traces.
 #' @return Named list of token and cost fields; unknown values remain `NA`
 #' @noRd
-chat_usage_metadata <- function(chat, turns_before = NULL) {
-  turn_delta <- verified_chat_turn_delta(chat, turns_before)
+chat_usage_metadata <- function(
+  chat,
+  turns_before = NULL,
+  turns_before_replay = NULL
+) {
+  turn_delta <- verified_chat_turn_delta(
+    chat,
+    turns_before,
+    turns_before_replay
+  )
   assistant_turns <- if (is.null(turn_delta)) {
     list()
   } else {
@@ -1215,7 +1226,8 @@ process_batch_item <- function(
         )
         adapter_meta <<- list(
           adapter = adapter_res$adapter,
-          adapter_fallback = isTRUE(adapter_res$fallback)
+          adapter_fallback = isTRUE(adapter_res$fallback),
+          turns_before_replay = adapter_res$turns_before_replay
         )
         adapter_res$output
       } else {
@@ -1234,7 +1246,7 @@ process_batch_item <- function(
   error <- if (inherits(decoded, "condition")) decoded else NULL
   response <- if (is.null(error)) decoded$output else decoded
   usage <- if (is.null(error)) {
-    chat_usage_metadata(llm, turns_before = turns_before)
+    chat_usage_metadata(llm, turns_before, adapter_meta$turns_before_replay)
   } else {
     canonical_usage_metadata()
   }
@@ -1256,6 +1268,12 @@ process_batch_item <- function(
   if (is.null(error) && !is.null(adapter_meta)) {
     metadata$adapter <- adapter_meta$adapter
     metadata$adapter_fallback <- adapter_meta$adapter_fallback
+    metadata$provider_calls <- if (identical(cache_state$status, "hit")) {
+      0L
+    } else {
+      usage$provider_calls
+    }
+    metadata$usage$provider_calls <- metadata$provider_calls
   }
   if (
     is.null(error) &&

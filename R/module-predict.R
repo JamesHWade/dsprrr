@@ -110,7 +110,8 @@ PredictModule <- R6::R6Class(
             )
             adapter_meta <- list(
               adapter = adapter_res$adapter,
-              adapter_fallback = isTRUE(adapter_res$fallback)
+              adapter_fallback = isTRUE(adapter_res$fallback),
+              turns_before_replay = adapter_res$turns_before_replay
             )
             adapter_res$output
           } else {
@@ -145,7 +146,8 @@ PredictModule <- R6::R6Class(
       usage <- extract_call_usage_metadata(
         llm = llm,
         turns_before = turns_before,
-        cache_status = cache_state$status
+        cache_status = cache_state$status,
+        turns_before_replay = adapter_meta$turns_before_replay
       )
       assistant_turn <- usage$assistant_turn
       user_turn <- usage$user_turn
