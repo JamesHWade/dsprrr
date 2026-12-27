@@ -73,6 +73,12 @@ gepa_checkpoint_leaf_modules <- function(
   default_chat = get_default_chat(create = FALSE)
 ) {
   graph <- module_graph(program, cycles = "error")
+  # RLM passes its own resolved Chat explicitly to generate_action and extract.
+  # Their attached Chats are not independent task runtimes.
+  is_rlm <- vapply(graph$module, inherits, logical(1), "RLMModule")
+  for (path in graph$path[is_rlm]) {
+    graph <- graph[!startsWith(graph$path, paste0(path, "/")), , drop = FALSE]
+  }
   parents <- match(graph$parent_path, graph$path)
   leaves <- which(!seq_len(nrow(graph)) %in% parents)
   nodes <- graph[leaves, , drop = FALSE]
@@ -128,6 +134,32 @@ gepa_checkpoint_task_runtime_identity <- function(
   .llm,
   registry = list()
 ) {
+  graph <- gepa_checkpoint_leaf_modules(
+    program,
+    default_chat = .llm %||% get_default_chat(create = FALSE)
+  )
+  identity <- gepa_checkpoint_primary_runtime_identity(graph, .llm, registry)
+  # A compile-time override replaces the action Chat but not a separate
+  # Chat supplied for recursive RLM queries.
+  for (i in seq_len(nrow(graph))) {
+    module <- graph$module[[i]]
+    if (
+      inherits(module, "RLMModule") &&
+        module$max_llm_calls > 0L &&
+        !is.null(module$sub_lm)
+    ) {
+      path <- graph$path[[i]]
+      identity$sub_lm[[path]] <- gepa_checkpoint_chat_identity(
+        module$sub_lm,
+        paste0("task_runtime.", path, ".sub_lm"),
+        registry = registry
+      )
+    }
+  }
+  identity
+}
+
+gepa_checkpoint_primary_runtime_identity <- function(graph, .llm, registry) {
   if (!is.null(.llm)) {
     return(list(
       kind = "override",
@@ -139,7 +171,6 @@ gepa_checkpoint_task_runtime_identity <- function(
     ))
   }
 
-  graph <- gepa_checkpoint_leaf_modules(program)
   identities <- lapply(seq_len(nrow(graph)), function(index) {
     module <- graph$module[[index]]
     chat <- graph$chat[[index]]

@@ -536,6 +536,30 @@ test_that("GEPA fingerprints the effective Chat of a function module", {
   expect_identical(step_identity(), changed)
 })
 
+test_that("GEPA fingerprints a separate recursive Chat even with a task override", {
+  task <- gepa_resume_test_chat("outer")
+  inner <- rlm_module(
+    "question -> draft",
+    interpreter_factory = function() stop("not used"),
+    chat = task,
+    sub_lm = gepa_resume_test_chat("recursive", system_prompt = "Original")
+  )
+  predictor <- module(signature("draft -> answer"), chat = task)
+  program <- pipeline(inner, predictor)
+  fingerprint <- function(override) {
+    gepa_checkpoint_task_runtime_identity(program, override)
+  }
+  attached <- fingerprint(NULL)
+  overridden <- fingerprint(task)
+  inner$sub_lm <- gepa_resume_test_chat("recursive", system_prompt = "Changed")
+  expect_false(identical(fingerprint(NULL), attached))
+  expect_false(identical(fingerprint(task), overridden))
+  inner$max_llm_calls <- 0L
+  disabled <- fingerprint(task)
+  inner$sub_lm <- NULL
+  expect_identical(fingerprint(task), disabled)
+})
+
 test_that("checkpointed GEPA uses a parallel parent's Chat for unbound branches", {
   skip_on_cran()
   gepa_resume_test_disable_cache()
