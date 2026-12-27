@@ -8,6 +8,8 @@
   each score reflects the current policy. Backends that update weights in
   place can use `snapshot_chat` to preserve the winning policy for inference.
   Compiled pipelines retain the fallback Chat used by frozen predictors.
+  ReAct training records include full tool observations. GRPO checks that
+  mutable predictors share one model and endpoint before starting a session.
   Exporting batches alone keeps the active model in the trial history.
   GRPO stops if a backend changes models without supplying a Chat for
   the new policy.

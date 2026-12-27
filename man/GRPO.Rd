@@ -39,7 +39,7 @@ evaluations when \code{\link[=compile]{compile()}} gets no \code{control} (defau
 \code{rl_jsonl_backend()}.}
 
 \item{target_model}{Optional base model name for the RL session. When
-\code{NULL}, inferred from \code{.llm} or \code{program$chat} if available.}
+\code{NULL}, inferred from the initial policy Chat if available.}
 
 \item{num_train_steps}{Positive integer number of GRPO optimization steps
 (default \code{10L}).}
@@ -113,6 +113,11 @@ for the selected program and records its model in the trial and
 \code{best_params}. Training continues on the live policy. If a later update
 reuses the selected model and endpoint, GRPO fails unless a newer
 validation result replaces that selection.
+
+GRPO trains one policy per backend session. All mutable predictors
+must use the same model and endpoint. Pass \code{.llm} to \code{\link[=compile]{compile()}} to
+override their local Chats with one policy. ReAct training records
+retain full tool observations, including text beyond the display limit.
 
 The compiled program keeps the initial fallback Chat on predictors
 without their own Chat, including frozen predictors. Backend updates

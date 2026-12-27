@@ -735,11 +735,21 @@ ReactModule <- R6::R6Class(
         NULL
       }
 
-      trajectory <- react_extract_trajectory(
+      collector <- dsprrr_context_get("bootstrap_trace_collector")
+      full_trajectory <- is.environment(collector) &&
+        isTRUE(collector$full_trajectory)
+      sampled_steps <- react_extract_trajectory(
         turns,
         tool_calls,
-        exclude_submit = identical(finalization, "submit")
+        exclude_submit = identical(finalization, "submit"),
+        truncate = !full_trajectory
       )
+      # Keep the public summary compact even when training needs full results.
+      trajectory <- if (full_trajectory) {
+        react_normalize_trajectory(sampled_steps)
+      } else {
+        sampled_steps
+      }
 
       # Create metadata
       metadata <- list(
@@ -816,14 +826,13 @@ ReactModule <- R6::R6Class(
         add_to_global_history(trace_entry, source = "ReactModule")
       }
 
-      collector <- dsprrr_context_get("bootstrap_trace_collector")
       if (is.environment(collector)) {
         graph_record_predictor_trace(
           collector,
           self,
           inputs,
           result,
-          trajectory = trajectory
+          trajectory = sampled_steps
         )
       }
 
@@ -958,7 +967,8 @@ ReactModule <- R6::R6Class(
 react_extract_trajectory <- function(
   turns = list(),
   tool_calls = list(),
-  exclude_submit = FALSE
+  exclude_submit = FALSE,
+  truncate = TRUE
 ) {
   if (!is.list(turns) || length(turns) == 0L) {
     return(list())
@@ -977,7 +987,7 @@ react_extract_trajectory <- function(
           obs_text <- if (!is.null(err)) {
             paste0("Error: ", paste(as.character(err), collapse = " "))
           } else {
-            react_trajectory_plain_text(val)
+            react_trajectory_plain_text(val, truncate = truncate)
           }
           results_by_id[[req_id]] <- obs_text
         }
@@ -1041,7 +1051,11 @@ react_extract_trajectory <- function(
   steps
 }
 
-react_trajectory_plain_text <- function(value, max_chars = 400L) {
+react_trajectory_plain_text <- function(
+  value,
+  max_chars = 400L,
+  truncate = TRUE
+) {
   if (is.null(value)) {
     return("")
   }
@@ -1053,14 +1067,14 @@ react_trajectory_plain_text <- function(value, max_chars = 400L) {
       error = function(e) paste(as.character(value), collapse = " ")
     )
   }
-  if (nchar(txt) > max_chars) {
+  if (truncate && nchar(txt) > max_chars) {
     paste0(substr(txt, 1L, max_chars - 3L), "...")
   } else {
     txt
   }
 }
 
-react_normalize_trajectory_step <- function(step, index = 1L) {
+react_normalize_trajectory_step <- function(step, index = 1L, truncate = TRUE) {
   if (!is.list(step)) {
     return(NULL)
   }
@@ -1105,7 +1119,7 @@ react_normalize_trajectory_step <- function(step, index = 1L) {
   observation <- if (is.null(step$observation)) {
     ""
   } else {
-    react_trajectory_plain_text(step$observation)
+    react_trajectory_plain_text(step$observation, truncate = truncate)
   }
   list(
     step = step_num,
@@ -1116,13 +1130,17 @@ react_normalize_trajectory_step <- function(step, index = 1L) {
   )
 }
 
-react_normalize_trajectory <- function(trajectory) {
+react_normalize_trajectory <- function(trajectory, truncate = TRUE) {
   if (!is.list(trajectory) || length(trajectory) == 0L) {
     return(list())
   }
   steps <- list()
   for (i in seq_along(trajectory)) {
-    norm <- react_normalize_trajectory_step(trajectory[[i]], index = i)
+    norm <- react_normalize_trajectory_step(
+      trajectory[[i]],
+      index = i,
+      truncate = truncate
+    )
     if (!is.null(norm)) {
       steps[[length(steps) + 1L]] <- norm
     }

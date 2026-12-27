@@ -1802,7 +1802,11 @@ react_forward_text_tools <- function(
       module,
       inputs,
       final_res$output,
-      trajectory = react_normalize_trajectory(trajectory)
+      trajectory = if (isTRUE(collector$full_trajectory)) {
+        trajectory
+      } else {
+        react_normalize_trajectory(trajectory)
+      }
     )
   }
 

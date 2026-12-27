@@ -651,14 +651,72 @@ test_that("GRPO returns updated policy when valset has eval_every = NULL, charge
   expect_identical(pipe_budget$metric_calls, 1L)
 })
 
+test_that("GRPO exports full native tool results while ReAct keeps short summaries", {
+  observation <- paste0(strrep("x", 420L), " final evidence")
+  request <- ellmer::ContentToolRequest(
+    id = "call_1",
+    name = "lookup",
+    arguments = list(query = "q")
+  )
+  make_chat <- function() {
+    turns <- list()
+    new_test_chat(
+      chat = function(prompt, ...) {
+        turns <<- list(
+          ellmer::UserTurn(list(ellmer::ContentText(prompt))),
+          ellmer::AssistantTurn(list(request)),
+          ellmer::UserTurn(list(ellmer::ContentToolResult(
+            value = observation,
+            request = request
+          ))),
+          ellmer::AssistantTurn(list(ellmer::ContentText("done")))
+        )
+        "done"
+      },
+      chat_structured = function(...) list(answer = "yes"),
+      get_turns = function(...) turns,
+      clone = function(deep = TRUE) make_chat()
+    )
+  }
+  mod <- react(signature("question -> answer"))
+  result <- mod$forward(
+    list(question = "q"),
+    .llm = make_chat(),
+    .cache = FALSE
+  )
+  summary <- result$metadata[[1L]]$trajectory[[1L]]$observation
+  expect_identical(summary, paste0(strrep("x", 397L), "..."))
+
+  out_dir <- withr::local_tempdir()
+  compile(
+    mod,
+    GRPO(
+      metric = metric_exact_match(field = "answer"),
+      backend = rl_jsonl_backend(dir = out_dir),
+      num_train_steps = 1L,
+      num_dspy_examples_per_grpo_step = 1L,
+      num_rollouts_per_input = 2L,
+      skip_zero_variance = FALSE
+    ),
+    trainset = data.frame(question = "q", answer = "yes"),
+    .llm = make_chat()
+  )
+  lines <- readLines(file.path(out_dir, "grpo_step_0001.jsonl"))
+  record <- jsonlite::fromJSON(lines[[1L]], simplifyVector = FALSE)
+  tool <- Filter(\(msg) identical(msg$role, "tool"), record$messages)
+  expect_identical(tool[[1L]]$content, observation)
+  expect_identical(record$trajectory[[1L]]$observation, observation)
+})
+
 test_that("GRPO preserves sampled ReAct trajectories, resolves default Chat temperature, and fails closed on rollout error", {
   local_reset_cache()
   configure_cache(enable = FALSE)
   withr::defer(configure_cache(enable = TRUE))
 
   # 1. ReAct predictor rollout records preserve sampled tool interactions & observations
+  suffix <- paste0(strrep(" ", 420L), "end of observation")
   add_tool <- ellmer::tool(
-    function(a, b) as.character(as.numeric(a) + as.numeric(b)),
+    function(a, b) paste0(as.numeric(a) + as.numeric(b), suffix),
     name = "add",
     description = "Add two numbers",
     arguments = list(
@@ -730,9 +788,9 @@ test_that("GRPO preserves sampled ReAct trajectories, resolves default Chat temp
   expect_true("tool" %in% roles1)
   tool_msg <- rec1$messages[[which(roles1 == "tool")[[1L]]]]
   expect_identical(tool_msg$name, "add")
-  expect_identical(tool_msg$content, "5")
+  expect_identical(tool_msg$content, paste0("5", suffix))
   expect_identical(rec1$trajectory[[1L]]$tool_name, "add")
-  expect_identical(rec1$trajectory[[1L]]$observation, "5")
+  expect_identical(rec1$trajectory[[1L]]$observation, paste0("5", suffix))
 
   # 2. Default Chat set via with_lm() receives rollout_temperature before rollouts run
   seen_temps <- numeric()
@@ -910,6 +968,70 @@ test_that("GRPO rejects unsupported standalone RAGModule targets and overrides m
     expect_equal(orig_temp, 0)
     expect_equal(comp_temp, 0)
   }
+})
+
+test_that("GRPO requires one initial policy before starting the backend", {
+  make_chat <- function(model, endpoint = "https://example.test/v1") {
+    new_test_chat(
+      model = model,
+      provider = ellmer::Provider(name = "test", base_url = endpoint),
+      chat_structured = function(prompt, type, ...) {
+        if ("draft" %in% names(type@properties)) {
+          return(list(draft = "text"))
+        }
+        list(answer = "yes")
+      }
+    )
+  }
+  starts <- character()
+  backend <- rl_training_backend(
+    name = "one_policy",
+    start = function(model, config) {
+      starts <<- c(starts, model)
+      list()
+    },
+    step = function(session, batch_records, step_index) {
+      list(policy_updated = FALSE)
+    }
+  )
+  train <- function(second, .llm = NULL) {
+    compile(
+      pipeline(
+        module(signature("question -> draft"), chat = make_chat("first")),
+        module(signature("draft -> answer"), chat = second)
+      ),
+      GRPO(
+        metric = metric_exact_match(field = "answer"),
+        backend = backend,
+        num_train_steps = 1L,
+        num_dspy_examples_per_grpo_step = 1L,
+        num_rollouts_per_input = 2L,
+        skip_zero_variance = FALSE
+      ),
+      trainset = data.frame(question = "q", answer = "yes"),
+      .llm = .llm
+    )
+  }
+  expect_error(
+    train(make_chat("second")),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+  expect_error(
+    train(make_chat("first", "https://other.test/v1")),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+  expect_error(
+    with_lm(make_chat("second"), train(NULL)),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+  expect_length(starts, 0L)
+  compiled <- train(make_chat("second"), .llm = make_chat("shared"))
+  expect_identical(starts, "shared")
+  leaves <- dsprrr:::module_leaf_nodes(compiled)$module
+  expect_identical(
+    vapply(leaves, \(x) x$chat$get_model(), character(1)),
+    rep("shared", 2L)
+  )
 })
 
 test_that("GRPO preserves predictor-local Chats over default LM and reports error teardown reason on abort", {

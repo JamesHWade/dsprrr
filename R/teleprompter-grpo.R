@@ -41,6 +41,11 @@
 #' reuses the selected model and endpoint, GRPO fails unless a newer
 #' validation result replaces that selection.
 #'
+#' GRPO trains one policy per backend session. All mutable predictors
+#' must use the same model and endpoint. Pass `.llm` to [compile()] to
+#' override their local Chats with one policy. ReAct training records
+#' retain full tool observations, including text beyond the display limit.
+#'
 #' The compiled program keeps the initial fallback Chat on predictors
 #' without their own Chat, including frozen predictors. Backend updates
 #' affect only the mutable targets.
@@ -55,7 +60,7 @@
 #'   [rl_jsonl_backend()] or a custom server backend). `NULL` defaults to
 #'   `rl_jsonl_backend()`.
 #' @param target_model Optional base model name for the RL session. When
-#'   `NULL`, inferred from `.llm` or `program$chat` if available.
+#'   `NULL`, inferred from the initial policy Chat if available.
 #' @param num_train_steps Positive integer number of GRPO optimization steps
 #'   (default `10L`).
 #' @param num_dspy_examples_per_grpo_step Positive integer minibatch size per
@@ -254,7 +259,7 @@ grpo_format_rollout_record <- function(
     path = path,
     raw_output = trace$raw_output %||% NULL
   )
-  traj <- react_normalize_trajectory(trace$trajectory)
+  traj <- react_normalize_trajectory(trace$trajectory, truncate = FALSE)
   if (length(traj) == 0L) {
     return(base_rec)
   }
@@ -320,11 +325,14 @@ grpo_backend_chat_model <- function(chat, source) {
 
 # A Chat clone still reads the same remote weights. Compare the actual
 # destinations, since a backend's step labels need not be serving model IDs.
-grpo_same_policy_endpoint <- function(selected, current) {
+grpo_same_policy_endpoint <- function(selected, current, unknown = TRUE) {
+  if (identical(selected, current)) {
+    return(TRUE)
+  }
   selected_model <- ellmer_chat_model_name(selected)
   current_model <- ellmer_chat_model_name(current)
   if (is.null(selected_model) || is.null(current_model)) {
-    return(TRUE)
+    return(unknown)
   }
   if (!identical(selected_model, current_model)) {
     return(FALSE)
@@ -335,7 +343,10 @@ grpo_same_policy_endpoint <- function(selected, current) {
   }
   left <- endpoint(selected)
   right <- endpoint(current)
-  is.null(left) || is.null(right) || identical(left, right)
+  if (is.null(left) || is.null(right)) {
+    return(unknown)
+  }
+  identical(left, right)
 }
 
 #' Prepare an isolated rollout Chat with optional sampling temperature
@@ -430,14 +441,10 @@ compile_grpo <- function(
     withr::local_seed(as.integer(teleprompter@seed))
   }
 
-  has_target_chats <- any(vapply(
-    targets,
-    function(mod) !is.null(mod$chat),
-    logical(1)
-  ))
+  needs_fallback <- any(vapply(targets, \(mod) is.null(mod$chat), logical(1)))
   policy_chat <- .llm %||%
     program$chat %||%
-    if (!has_target_chats) {
+    if (needs_fallback) {
       tryCatch(
         get_default_chat(create = TRUE),
         error = function(e) NULL
@@ -445,12 +452,26 @@ compile_grpo <- function(
     } else {
       NULL
     }
-  first_target_chat <- if (has_target_chats) {
-    Find(function(mod) !is.null(mod$chat), targets)$chat
-  } else {
-    NULL
+  # Match the Chats used by the first rollout. A program-level fallback
+  # doesn't override a predictor's own Chat, but an explicit .llm does.
+  target_chats <- lapply(targets, \(mod) .llm %||% mod$chat %||% policy_chat)
+  template_chat <- target_chats[[1L]]
+  same_policy <- vapply(
+    target_chats,
+    grpo_same_policy_endpoint,
+    logical(1),
+    current = template_chat,
+    unknown = FALSE
+  )
+  if (!all(same_policy)) {
+    cli::cli_abort(
+      c(
+        "GRPO requires all mutable predictors to use the same model and endpoint.",
+        "i" = "Pass {.arg .llm} to {.fn compile} to select one policy."
+      ),
+      class = "dsprrr_optimizer_ineligible_error"
+    )
   }
-  template_chat <- policy_chat %||% first_target_chat
   # A backend can use a different training identifier for the serving Chat.
   initial_model <- ellmer_chat_model_name(template_chat)
   backend_model <- teleprompter@target_model %||% initial_model
@@ -608,7 +629,10 @@ compile_grpo <- function(
             )
           }
         }
-        collector <- new_predictor_trace_collector(rollout_targets)
+        collector <- new_predictor_trace_collector(
+          rollout_targets,
+          full_trajectory = TRUE
+        )
 
         run_out <- tryCatch(
           {

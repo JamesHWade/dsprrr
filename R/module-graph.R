@@ -1836,8 +1836,12 @@ graph_apply_optimization_params <- function(
 
 #' Create a task-local predictor trace collector for graph compilation
 #' @noRd
-new_predictor_trace_collector <- function(target_modules) {
+new_predictor_trace_collector <- function(
+  target_modules,
+  full_trajectory = FALSE
+) {
   collector <- new.env(parent = emptyenv())
+  collector$full_trajectory <- full_trajectory
   collector$targets <- new.env(parent = emptyenv(), hash = TRUE)
   collector$records <- new.env(parent = emptyenv(), hash = TRUE)
   collector$modules <- target_modules
@@ -1863,6 +1867,7 @@ new_predictor_trace_collector <- function(target_modules) {
 #' @noRd
 new_staged_predictor_trace_collector <- function(parent) {
   staged <- new.env(parent = emptyenv())
+  staged$full_trajectory <- parent$full_trajectory
   staged$targets <- parent$targets
   staged$token <- parent$token
   staged$records <- new.env(parent = emptyenv(), hash = TRUE)
