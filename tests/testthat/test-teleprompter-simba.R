@@ -524,6 +524,7 @@ test_that("SIMBA preserves and reports a complete baseline over a biased partial
   optimizer <- simba_test_metadata(result)
 
   expect_equal(eval_calls, 5L)
+  expect_identical(optimization_result(result)$best_trial, 1L)
   expect_identical(result$signature@instructions, "Baseline")
   expect_equal(optimizer$best_score, 0.5)
   expect_true(optimizer$best_complete)
@@ -551,6 +552,7 @@ test_that("SIMBA checkpoint resumes across baseline, variability, rule, and cand
     task_chat <- new_test_chat(
       chat_structured = function(prompt, type, ...) {
         task_calls$n <- task_calls$n + 1L
+        task_calls$prompts <- c(task_calls$prompts, prompt)
         if (grepl("Always reply yes", prompt, fixed = TRUE)) {
           list(answer = "yes")
         } else {
@@ -561,6 +563,7 @@ test_that("SIMBA checkpoint resumes across baseline, variability, rule, and cand
     prompt_chat <- new_test_chat(
       chat = function(prompt, ...) {
         rule_calls$n <- rule_calls$n + 1L
+        rule_calls$prompts <- c(rule_calls$prompts, prompt)
         "Always reply yes"
       }
     )
@@ -586,18 +589,20 @@ test_that("SIMBA checkpoint resumes across baseline, variability, rule, and cand
     task_chat = full_chats$task_chat,
     prompt_chat = full_chats$prompt_chat
   )
-  tp_full <- SIMBA(
-    metric = metric_exact_match(field = "answer"),
-    bsize = 2L,
-    num_candidates = 2L,
-    max_steps = 1L,
-    max_demos = 1L,
-    prompt_model = full_chats$prompt_chat,
-    seed = 17L
-  )
+  make_optimizer <- function(chats) {
+    SIMBA(
+      metric = metric_exact_match(field = "answer"),
+      bsize = 2L,
+      num_candidates = 2L,
+      max_steps = 1L,
+      max_demos = 1L,
+      prompt_model = chats$prompt_chat,
+      seed = 17L
+    )
+  }
   full_compiled <- compile(
     program,
-    tp_full,
+    make_optimizer(full_chats),
     dataset,
     .llm = full_chats$task_chat,
     control = optimizer_control(
@@ -615,6 +620,33 @@ test_that("SIMBA checkpoint resumes across baseline, variability, rule, and cand
   ))
   expect_length(full_compiled$demos, 1L)
 
+  plain_chats <- make_chats()
+  plain <- compile(
+    program,
+    make_optimizer(plain_chats),
+    dataset,
+    .llm = plain_chats$task_chat
+  )
+  plain_res <- optimization_result(plain)
+  expect_identical(
+    plain$signature@instructions,
+    full_compiled$signature@instructions
+  )
+  expect_identical(
+    plain_chats$task_calls$prompts,
+    full_chats$task_calls$prompts
+  )
+  expect_identical(
+    plain_chats$rule_calls$prompts,
+    full_chats$rule_calls$prompts
+  )
+  expect_identical(plain_res$trials, full_res$trials)
+  expect_identical(plain_res$best_trial, full_res$best_trial)
+  expect_identical(plain_res$best_params, full_res$best_params)
+  expect_identical(plain_res$lineage, full_res$lineage)
+  counts <- c("metric_calls", "provider_calls", "total_cost")
+  expect_identical(plain_res$budget[counts], full_res$budget[counts])
+
   # Multi-stage interrupted & resumed run
   res_path <- withr::local_tempfile(fileext = ".rds")
   unlink(res_path)
@@ -623,15 +655,7 @@ test_that("SIMBA checkpoint resumes across baseline, variability, rule, and cand
     task_chat = res_chats$task_chat,
     prompt_chat = res_chats$prompt_chat
   )
-  tp_res <- SIMBA(
-    metric = metric_exact_match(field = "answer"),
-    bsize = 2L,
-    num_candidates = 2L,
-    max_steps = 1L,
-    max_demos = 1L,
-    prompt_model = res_chats$prompt_chat,
-    seed = 17L
-  )
+  tp_res <- make_optimizer(res_chats)
 
   # Stage 1: stop mid-baseline (1 of 3 rows)
   p1 <- compile(
@@ -705,12 +729,12 @@ test_that("SIMBA checkpoint resumes across baseline, variability, rule, and cand
   expect_identical(resumed$demos, full_compiled$demos)
   expect_identical(resumed_res$best_score, full_res$best_score)
   expect_identical(resumed_res$trials, full_res$trials)
+  expect_identical(resumed_res$lineage, full_res$lineage)
+  expect_identical(resumed_res$budget[counts], full_res$budget[counts])
   expect_identical(res_chats$task_calls$n, full_chats$task_calls$n)
   expect_identical(res_chats$rule_calls$n, full_chats$rule_calls$n)
-  expect_identical(
-    resumed_res$budget$metric_calls,
-    full_res$budget$metric_calls
-  )
+  expect_identical(res_chats$task_calls$prompts, full_chats$task_calls$prompts)
+  expect_identical(res_chats$rule_calls$prompts, full_chats$rule_calls$prompts)
 
   # Completed checkpoint returns immediately without repeating calls
   before_task <- res_chats$task_calls$n

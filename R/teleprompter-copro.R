@@ -413,18 +413,22 @@ compile_copro <- function(
         )
 
         # Track in history
-        if (teleprompter@track_stats) {
-          instruction_history[[length(instruction_history) + 1L]] <- list(
-            iteration = iteration,
-            candidate = i,
-            module_path = path,
-            instructions = candidate_instructions,
-            score = score,
-            complete = candidate_complete,
-            is_best = FALSE
-          )
-        }
-
+        improved <- candidate_complete &&
+          !is.na(score) &&
+          (!path_best_complete ||
+            is.na(path_best_score) ||
+            score > path_best_score)
+        instruction_history <- copro_record_candidate(
+          instruction_history,
+          teleprompter@track_stats,
+          improved,
+          iteration,
+          i,
+          path,
+          candidate_instructions,
+          score,
+          candidate_complete
+        )
         # Log trial if logging enabled
         if (!is.null(trial_log) && candidate_complete) {
           trial <- create_trial(
@@ -441,13 +445,7 @@ compile_copro <- function(
         }
 
         # Check if this is the best for this coordinate step
-        if (
-          candidate_complete &&
-            !is.na(score) &&
-            (!path_best_complete ||
-              is.na(path_best_score) ||
-              score > path_best_score)
-        ) {
+        if (improved) {
           path_best_score <- score
           path_best_instructions <- candidate_instructions
           path_best_program <- candidate_program
@@ -473,23 +471,6 @@ compile_copro <- function(
         best_instructions_by_path[[path]] <- path_best_instructions
         best_program <- path_best_program %||% best_program
         iteration_improved <- TRUE
-
-        # Mark as best in history
-        if (teleprompter@track_stats) {
-          for (j in seq_along(instruction_history)) {
-            if (
-              identical(
-                instruction_history[[j]]$instructions,
-                path_best_instructions
-              ) &&
-                identical(instruction_history[[j]]$module_path, path) &&
-                instruction_history[[j]]$iteration == iteration
-            ) {
-              instruction_history[[j]]$is_best <- TRUE
-              break
-            }
-          }
-        }
 
         from_score <- if (is.na(prev_best_score)) {
           best_eval@mean_score
@@ -541,66 +522,18 @@ compile_copro <- function(
     module_graph_refresh_all(best_program)
   }
 
-  budget_summary <- optimizer_budget_summary(budget)
-  history <- instruction_history
-  history_trials <- tibble::tibble(
-    trial_id = seq_along(history),
-    iteration = vapply(history, `[[`, integer(1), "iteration"),
-    candidate = vapply(
-      history,
-      function(x) x$candidate %||% NA_integer_,
-      integer(1)
-    ),
-    module_path = vapply(
-      history,
-      function(x) x$module_path %||% NA_character_,
-      character(1)
-    ),
-    instructions = vapply(history, `[[`, character(1), "instructions"),
-    score = vapply(history, `[[`, numeric(1), "score"),
-    complete = vapply(history, `[[`, logical(1), "complete"),
-    is_best = vapply(history, `[[`, logical(1), "is_best")
-  )
-  best_trial <- if (nrow(history_trials) > 0L) {
-    which.max(replace(history_trials$score, is.na(history_trials$score), -Inf))
-  } else {
-    NULL
-  }
-  best_params <- if (is.null(best_trial)) {
-    list()
-  } else {
-    list(
-      iteration = history_trials$iteration[[best_trial]],
-      candidate = history_trials$candidate[[best_trial]]
-    )
-  }
-  record_optimization_result(
+  copro_finalize_result(
     best_program,
-    optimizer = "COPRO",
-    status = if (optimizer_budget_stopped(budget)) "partial" else "completed",
-    baseline_score = best_eval@mean_score,
-    best_score = best_score,
-    best_trial = best_trial,
-    best_params = best_params,
-    trials = history_trials,
-    lineage = list(iterations_completed = iterations_completed),
-    budget = budget_summary,
-    stop_reason = optimization_stop_reason(budget_summary),
-    extensions = list(
-      breadth = teleprompter@breadth,
-      depth = teleprompter@depth,
-      init_temperature = teleprompter@init_temperature,
-      target_paths = target_paths,
-      best_complete = best_complete,
-      baseline_complete = optimizer_budget_unit_completed(
-        budget,
-        "copro:baseline"
-      ),
-      history = if (teleprompter@track_stats) instruction_history else NULL
-    )
+    teleprompter,
+    target_paths,
+    best_eval@mean_score,
+    best_score,
+    best_complete,
+    iterations_completed,
+    instruction_history,
+    budget,
+    checkpointed = FALSE
   )
-
-  best_program
 }
 
 #' Generate COPRO instruction candidates
@@ -622,63 +555,13 @@ generate_copro_candidates <- function(
 ) {
   candidates <- list()
 
-  # Build context about the task from failed examples
-  failed_context <- format_copro_failed_examples(
+  generation_prompt <- copro_build_generation_prompt(
+    current_instructions,
     failed_examples,
     input_names,
     output_col,
-    max_examples = 3L
-  )
-
-  component_context <- if (!is.null(module_path)) {
-    sig_info <- if (S7::S7_inherits(module_signature, Signature)) {
-      paste0(
-        "Inputs: ",
-        paste(get_input_names(module_signature), collapse = ", "),
-        " -> Outputs: ",
-        paste(output_field_names(module_signature@output_type), collapse = ", ")
-      )
-    } else {
-      ""
-    }
-    paste(
-      paste0("Target component path: ", module_path),
-      if (nzchar(sig_info)) paste0("Component signature: ", sig_info) else NULL,
-      "",
-      sep = "\n"
-    )
-  } else {
-    ""
-  }
-
-  # Build the instruction generation prompt
-  generation_prompt <- paste(
-    "You are optimizing instructions for an LLM program.",
-    "",
-    component_context,
-    "Current instructions:",
-    "---",
-    current_instructions,
-    "---",
-    "",
-    if (nzchar(failed_context)) {
-      paste(
-        "The program failed on these examples:",
-        failed_context,
-        "",
-        sep = "\n"
-      )
-    } else {
-      ""
-    },
-    "Generate a NEW, IMPROVED version of the instructions.",
-    "The new instructions should:",
-    "- Address any failures shown above",
-    "- Be clear and specific",
-    "- Guide the model to produce correct outputs",
-    "",
-    "Return ONLY the new instruction text, nothing else.",
-    sep = "\n"
+    module_path,
+    module_signature
   )
 
   # Generate candidates
@@ -1174,6 +1057,36 @@ copro_validate_checkpoint_state <- function(state, target_paths) {
   invisible(state)
 }
 
+# A completed candidate becomes the effective winner immediately, including
+# when a checkpoint stops in the middle of a coordinate. Without statistics
+# keep only the baseline and the current winner.
+copro_record_candidate <- function(
+  history,
+  track,
+  improved,
+  iteration,
+  candidate,
+  path,
+  instructions,
+  score,
+  complete
+) {
+  if (!track && !improved) {
+    return(history)
+  }
+  index <- if (track) length(history) + 1L else 2L
+  history[[index]] <- list(
+    iteration = iteration,
+    candidate = candidate,
+    module_path = path,
+    instructions = instructions,
+    score = score,
+    complete = complete,
+    is_best = improved
+  )
+  history
+}
+
 copro_finalize_result <- function(
   best_program,
   teleprompter,
@@ -1185,7 +1098,8 @@ copro_finalize_result <- function(
   instruction_history,
   budget,
   trial_log = NULL,
-  is_complete = !optimizer_budget_stopped(budget)
+  is_complete = !optimizer_budget_stopped(budget),
+  checkpointed = TRUE
 ) {
   budget_summary <- optimizer_budget_summary(budget)
   history <- instruction_history
@@ -1228,10 +1142,15 @@ copro_finalize_result <- function(
       is_best = vapply(history, function(x) isTRUE(x$is_best), logical(1))
     )
   }
-  best_trial <- if (nrow(history_trials) > 0L) {
-    which.max(replace(history_trials$score, is.na(history_trials$score), -Inf))
-  } else {
-    NULL
+  accepted <- which(
+    history_trials$is_best &
+      history_trials$complete &
+      history_trials$score == best_score
+  )
+  best_trial <- if (length(accepted)) {
+    accepted[[length(accepted)]]
+  } else if (!best_complete && nrow(history_trials)) {
+    1L
   }
   best_params <- if (is.null(best_trial)) {
     list()
@@ -1263,7 +1182,7 @@ copro_finalize_result <- function(
         budget,
         "copro:baseline"
       ),
-      resume_supported = TRUE,
+      resume_supported = checkpointed,
       history = if (teleprompter@track_stats) instruction_history else NULL
     )
   )
@@ -1801,19 +1720,22 @@ compile_copro_checkpointed <- function(
         }
 
         score <- eval_result@mean_score
-        if (isTRUE(teleprompter@track_stats)) {
-          state$instruction_history[[
-            length(state$instruction_history) + 1L
-          ]] <- list(
-            iteration = iteration,
-            candidate = i,
-            module_path = path,
-            instructions = candidate_instructions,
-            score = score,
-            complete = candidate_complete,
-            is_best = FALSE
-          )
-        }
+        improved <- candidate_complete &&
+          !is.na(score) &&
+          (!isTRUE(state$path_best_complete) ||
+            is.na(state$path_best_score) ||
+            score > state$path_best_score)
+        state$instruction_history <- copro_record_candidate(
+          state$instruction_history,
+          teleprompter@track_stats,
+          improved,
+          iteration,
+          i,
+          path,
+          candidate_instructions,
+          score,
+          candidate_complete
+        )
         if (!is.null(trial_log) && candidate_complete) {
           trial <- create_trial(
             optimizer_name = "COPRO",
@@ -1827,13 +1749,7 @@ compile_copro_checkpointed <- function(
           trial <- complete_trial(trial, eval_result)
           trial_log$add_trial(trial)
         }
-        if (
-          candidate_complete &&
-            !is.na(score) &&
-            (!isTRUE(state$path_best_complete) ||
-              is.na(state$path_best_score) ||
-              score > state$path_best_score)
-        ) {
+        if (improved) {
           state$path_best_score <- score
           state$path_best_instructions <- candidate_instructions
           state$path_best_complete <- TRUE
@@ -1861,21 +1777,6 @@ compile_copro_checkpointed <- function(
         state$best_complete <- TRUE
         state$best_instructions_by_path[[path]] <- state$path_best_instructions
         state$iteration_improved <- TRUE
-        if (isTRUE(teleprompter@track_stats)) {
-          for (j in seq_along(state$instruction_history)) {
-            if (
-              identical(
-                state$instruction_history[[j]]$instructions,
-                state$path_best_instructions
-              ) &&
-                identical(state$instruction_history[[j]]$module_path, path) &&
-                identical(state$instruction_history[[j]]$iteration, iteration)
-            ) {
-              state$instruction_history[[j]]$is_best <- TRUE
-              break
-            }
-          }
-        }
         from_score <- if (is.na(prev_best_score)) {
           state$baseline$score
         } else {
