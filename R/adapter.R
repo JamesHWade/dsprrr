@@ -2072,12 +2072,6 @@ react_run_async_text_tools <- function(
             parsed$action_input
           )
 
-          emit(
-            "tool_end",
-            list(iteration = state$iterations, tool_name = action_name),
-            "tool result"
-          )
-
           state$trajectory <- append(
             state$trajectory,
             list(list(
@@ -2087,6 +2081,12 @@ react_run_async_text_tools <- function(
               action_input = parsed$action_input,
               observation = observation
             ))
+          )
+
+          emit(
+            "tool_end",
+            list(iteration = state$iterations, tool_name = action_name),
+            "tool result"
           )
 
           if (step >= module$max_iterations + 1L) {

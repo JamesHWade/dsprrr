@@ -1731,4 +1731,76 @@ test_that("async text-tool ReAct records partial failure traces with trajectory 
     expect_length(mod_lim$state$traces[[1L]]$trajectory, 1L)
     expect_length(mod_lim$state$traces[[1L]]$turns, 4L)
   })
+
+  # 3. Cancellation inside tool_end callback still preserves the completed tool observation
+  with_prompt_history({
+    chat_cancel <- structure(
+      new.env(parent = emptyenv()),
+      class = c("Chat", "R6")
+    )
+    chat_cancel$get_model <- function() "test-model"
+    chat_cancel$get_turns <- function(...) list()
+    chat_cancel$set_turns <- function(x) invisible(chat_cancel)
+    chat_cancel$last_turn <- function(role = "assistant") NULL
+    chat_cancel$chat_async <- function(...) {
+      promises::promise_resolve(
+        'Thought: search\nAction: lookup\nAction Input: {"q":"z"}'
+      )
+    }
+
+    mod_cancel <- react(
+      "q -> answer: string",
+      tools = list(lookup),
+      config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+    )
+    ctrl <- NULL
+    ctrl <- react_async_control(on_progress = function(ev) {
+      if (identical(ev$type, "tool_end")) {
+        ctrl$cancel("stop after tool")
+      }
+    })
+    caught_cancel <- NULL
+    promises::catch(
+      run_async(mod_cancel, q = "z", .llm = chat_cancel, .control = ctrl),
+      function(e) {
+        caught_cancel <<- e
+      }
+    )
+    while (!later::loop_empty()) {
+      later::run_now()
+    }
+    expect_s3_class(caught_cancel, "dsprrr_react_async_cancelled")
+    expect_length(mod_cancel$state$traces, 1L)
+    tr_cancel <- mod_cancel$state$traces[[1L]]
+    expect_identical(tr_cancel$metadata$error_stage, "cancelled")
+    expect_length(tr_cancel$trajectory, 1L)
+    expect_identical(tr_cancel$trajectory[[1L]]$action, "lookup")
+    expect_identical(tr_cancel$trajectory[[1L]]$observation, "obs:z")
+  })
+})
+
+test_that("adapter_batch_runtime rejects finite timeouts before falling back to sequential", {
+  mod <- module(
+    signature("q -> answer: string"),
+    config = list(adapter = ChatAdapter())
+  )
+  fake_mirai_runtime <- list(
+    requested_backend = "auto",
+    effective_backend = "mirai",
+    effective_workers = 2L,
+    task_timeout = 5,
+    total_timeout = Inf
+  )
+  expect_error(
+    dsprrr:::adapter_batch_runtime(mod, fake_mirai_runtime),
+    class = "dsprrr_adapter_batch_unsupported"
+  )
+  fake_total_timeout <- utils::modifyList(
+    fake_mirai_runtime,
+    list(task_timeout = Inf, total_timeout = 10)
+  )
+  expect_error(
+    dsprrr:::adapter_batch_runtime(mod, fake_total_timeout),
+    class = "dsprrr_concurrency_unsupported_error"
+  )
 })
