@@ -536,7 +536,7 @@ test_that("cosine_similarity computes correctly", {
   expect_equal(similarities[3], -1, tolerance = 1e-10)
 })
 
-test_that("find_knn returns correct indices", {
+test_that("find_knn_with_scores returns indices in decreasing similarity order", {
   query <- c(1, 0, 0)
   train_embeddings <- matrix(
     c(
@@ -558,7 +558,7 @@ test_that("find_knn returns correct indices", {
   )
 
   # Find top 2
-  indices <- find_knn(query, train_embeddings, 2)
+  indices <- find_knn_with_scores(query, train_embeddings, 2)$indices
   expect_equal(indices[1], 1) # Most similar
   expect_equal(indices[2], 4) # Second most similar
 })

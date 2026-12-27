@@ -317,12 +317,6 @@ cosine_similarity <- function(x, y) {
   as.vector(y_normalized %*% t(x_normalized))
 }
 
-#' Find k nearest neighbors by cosine similarity
-#' @noRd
-find_knn <- function(query_embedding, train_embeddings, k) {
-  find_knn_with_scores(query_embedding, train_embeddings, k)$indices
-}
-
 #' Find k nearest neighbors and expose cosine similarity scores
 #' @noRd
 find_knn_with_scores <- function(query_embedding, train_embeddings, k) {

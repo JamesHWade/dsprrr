@@ -128,22 +128,15 @@ test_that("cache keys include exact recursive output schemas", {
     text = '{"type":"object","properties":{"password":{"type":"integer"}}}'
   )
 
-  expect_false(identical(
-    dsprrr:::serialize_output_type(string),
-    dsprrr:::serialize_output_type(integer)
+  chat <- suppressWarnings(ellmer::chat_openai(
+    api_key = "test",
+    model = "test"
   ))
-  expect_false(identical(
-    dsprrr:::serialize_output_type(nested_a),
-    dsprrr:::serialize_output_type(nested_b)
-  ))
-  expect_false(identical(
-    dsprrr:::serialize_output_type(json_a),
-    dsprrr:::serialize_output_type(json_b)
-  ))
-  expect_identical(
-    dsprrr:::serialize_output_type(nested_a),
-    dsprrr:::serialize_output_type(nested_a)
-  )
+  key <- function(type) cache_test_key(chat, "prompt", type)
+  expect_false(identical(key(string), key(integer)))
+  expect_false(identical(key(nested_a), key(nested_b)))
+  expect_false(identical(key(json_a), key(json_b)))
+  expect_identical(key(nested_a), key(nested_a))
 })
 
 test_that("request fingerprints partition all output-affecting Chat state", {

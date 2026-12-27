@@ -309,12 +309,6 @@ cache_output_schema <- function(output_type) {
   )
 }
 
-#' Serialize an output type to deterministic JSON
-#' @noRd
-serialize_output_type <- function(output_type) {
-  cache_fingerprint_json(cache_output_schema(output_type))
-}
-
 #' Determine whether a value is an ellmer content object
 #' @noRd
 is_ellmer_content <- function(x) {

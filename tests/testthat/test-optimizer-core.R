@@ -115,33 +115,15 @@ test_that("split_dataset validates prop", {
   expect_error(split_dataset(df, prop = -0.5), "between 0 and 1")
 })
 
-test_that("check_budget detects max_trials", {
-  ctrl <- optimizer_control(max_trials = 10L)
-
-  result <- check_budget(5, 0, ctrl)
-  expect_false(result$should_stop)
-
-  result <- check_budget(10, 0, ctrl)
-  expect_true(result$should_stop)
-  expect_match(result$reason, "max_trials")
-})
-
-test_that("check_budget detects max_errors", {
-  ctrl <- optimizer_control(max_errors = 3L)
-
-  result <- check_budget(0, 2, ctrl)
-  expect_false(result$should_stop)
-
-  result <- check_budget(0, 3, ctrl)
-  expect_true(result$should_stop)
-  expect_match(result$reason, "max_errors")
-})
-
-test_that("check_budget lets a zero error budget attempt work", {
-  ctrl <- optimizer_control(max_errors = 0L)
-
-  expect_false(check_budget(0L, 0L, ctrl)$should_stop)
-  expect_true(check_budget(1L, 1L, ctrl)$should_stop)
+test_that("optimizer budget stops at the trial limit", {
+  budget <- new_optimizer_budget(optimizer_control(max_trials = 2L))
+  optimizer_budget_count_trial(budget, "evaluation", "first")
+  expect_false(optimizer_budget_stopped(budget))
+  optimizer_budget_count_trial(budget, "evaluation", "second")
+  expect_identical(
+    optimizer_budget_summary(budget)$stop_reason$code,
+    "max_trials"
+  )
 })
 
 test_that("optimizer budget resets only the consecutive error streak", {
@@ -326,33 +308,37 @@ test_that("EvalResult creates correctly", {
   expect_equal(result@total_tokens, 1000L)
 })
 
-test_that("CostSummary accumulates correctly", {
-  summary <- CostSummary()
-  expect_equal(summary@total_tokens, 0L)
+test_that("optimizer usage preserves known totals when subsequent costs are unknown", {
+  for (missing in list(NA_real_, NULL)) {
+    budget <- new_optimizer_budget()
+    for (amount in c(1L, 2L)) {
+      record_optimizer_usage(
+        budget,
+        list(
+          provider_calls = 1L,
+          total_tokens = 150L * amount,
+          known_cost = 0.01 * amount
+        ),
+        "evaluation"
+      )
+    }
+    summary <- optimizer_budget_summary(budget)
+    expect_equal(summary$total_tokens, 450L)
+    expect_equal(summary$total_cost, 0.03)
+    expect_identical(summary$provider_calls, 2L)
 
-  cost1 <- list(
-    tokens_in = 100L,
-    tokens_out = 50L,
-    total_tokens = 150L,
-    total_cost = 0.01
-  )
-  summary <- update_cost_summary(summary, cost1)
-
-  expect_equal(summary@total_tokens, 150L)
-  expect_equal(summary@tokens_in, 100L)
-  expect_equal(summary@n_calls, 1L)
-
-  cost2 <- list(
-    tokens_in = 200L,
-    tokens_out = 100L,
-    total_tokens = 300L,
-    total_cost = 0.02
-  )
-  summary <- update_cost_summary(summary, cost2)
-
-  expect_equal(summary@total_tokens, 450L)
-  expect_equal(summary@total_cost, 0.03)
-  expect_equal(summary@n_calls, 2L)
+    record_optimizer_usage(
+      budget,
+      list(provider_calls = 1L, total_tokens = missing, known_cost = missing),
+      "evaluation"
+    )
+    summary <- optimizer_budget_summary(budget)
+    expect_equal(summary$known_total_tokens, 450L)
+    expect_equal(summary$known_cost, 0.03)
+    expect_true(is.na(summary$total_cost))
+    expect_true(is.na(summary$total_tokens))
+    expect_identical(summary$provider_calls, 3L)
+  }
 })
 
 # Tests for Trial and TrialLog
@@ -786,44 +772,6 @@ test_that("split_dataset restores RNG state", {
   after <- runif(1)
 
   expect_equal(before, after)
-})
-
-# Tests for NA handling in cost accumulation
-test_that("update_cost_summary handles NA in total_cost", {
-  summary <- CostSummary()
-
-  # Cost with NA total_cost
-  cost_with_na <- list(
-    tokens_in = 100L,
-    tokens_out = 50L,
-    total_tokens = 150L,
-    total_cost = NA_real_
-  )
-
-  updated <- update_cost_summary(summary, cost_with_na)
-
-  expect_equal(updated@total_tokens, 150L)
-  expect_true(is.na(updated@total_cost)) # Unknown is not treated as free
-  expect_equal(updated@n_calls, 1L)
-})
-
-test_that("update_cost_summary handles NULL values in cost list", {
-  summary <- CostSummary(total_tokens = 100L, total_cost = 0.01)
-
-  # Cost with NULL values
-  cost_with_nulls <- list(
-    tokens_in = NULL,
-    tokens_out = NULL,
-    total_tokens = NULL,
-    total_cost = NULL
-  )
-
-  updated <- update_cost_summary(summary, cost_with_nulls)
-
-  # Token counters remain additive, but a missing price makes cost unknown.
-  expect_equal(updated@total_tokens, 100L)
-  expect_true(is.na(updated@total_cost))
-  expect_equal(updated@n_calls, 1L)
 })
 
 # Tests for JSONL parse error handling

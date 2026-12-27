@@ -489,7 +489,7 @@ test_that("mock returns different values", {
 - Streaming listeners: `run_stream()` + `stream_listener()` (per-field
   callbacks, pipeline status events)
 - vitals bridges (`as_vitals_solver`, `as_dsprrr_metric`)
-- Optimizer infrastructure: `OptimizerControl`, `EvalResult`, `CostSummary`, `Trial`, `TrialLog`
+- Optimizer infrastructure: `OptimizerControl`, `EvalResult`, `new_optimizer_budget`, `Trial`, `TrialLog`
 - Module persistence: `pin_module_config()`, `restore_module_config()`
 - ragnar integration for RAG; tidymodels integration via parsnip/dials
 

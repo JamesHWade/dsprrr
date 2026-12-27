@@ -2321,10 +2321,6 @@ Code:
     #' Process an rlm_query request (single or batch)
     #'
     #' @return List with success, formatted_output, error fields
-    build_rlm_query_prompt = function(query, context_slice) {
-      rlm_build_query_prompt(query, context_slice)
-    },
-
     process_rlm_query = function(request, call_counter, sub_lm) {
       rlm_process_query(
         request = request,
@@ -2333,47 +2329,6 @@ Code:
         max_llm_calls = self$max_llm_calls,
         max_output_chars = self$max_output_chars
       )
-    },
-
-    #' Process batch rlm_query requests
-    #'
-    #' @return List with success, formatted_output, error fields
-    process_rlm_query_batch = function(request, call_counter, sub_lm) {
-      rlm_process_query_batch(
-        request = request,
-        call_counter = call_counter,
-        sub_lm = sub_lm,
-        max_llm_calls = self$max_llm_calls,
-        max_output_chars = self$max_output_chars
-      )
-    },
-
-    #' Run a batch of sub-LM prompts with bounded parallelism
-    run_batched_sub_lm_queries = function(prompts, sub_lm) {
-      rlm_run_batched_sub_lm_queries(prompts, sub_lm)
-    },
-
-    #' Sequential fallback for batched sub-LM queries
-    run_batched_sub_lm_queries_sequential = function(prompts, sub_lm) {
-      rlm_run_batched_sub_lm_queries_sequential(prompts, sub_lm)
-    },
-
-    #' Extract a text result from ellmer::parallel_chat() output
-    extract_parallel_query_result = function(
-      turn_or_error,
-      index,
-      turns_before = NULL
-    ) {
-      rlm_extract_parallel_query_result(
-        turn_or_error = turn_or_error,
-        index = index,
-        turns_before = turns_before
-      )
-    },
-
-    #' Determine bounded parallelism for RLM batch calls
-    get_rlm_batch_max_active = function(n_queries) {
-      rlm_batch_max_active(n_queries)
     },
 
     #' Build prompt for fallback extraction
@@ -2637,20 +2592,6 @@ answer possible with what was discovered.
         required_fields = private$get_required_output_field_names(),
         source = source
       )
-    },
-
-    #' Coerce a value to an ellmer type when practical
-    coerce_value_to_type = function(value, type_spec, path = "value") {
-      rlm_coerce_value_to_type(
-        value = value,
-        type_spec = type_spec,
-        path = path
-      )
-    },
-
-    #' Raise one consistent recoverable output-contract error
-    abort_output_type = function(path, expected, value) {
-      rlm_abort_output_type(path = path, expected = expected, value = value)
     },
 
     #' Build output matching signature

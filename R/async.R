@@ -1515,37 +1515,3 @@ assert_run_stream_token_supported <- function(module, listeners) {
 
   invisible(module)
 }
-
-#' Build a simple prompt from inputs
-#'
-#' @description
-#' Helper function to build a prompt from inputs without accessing
-#' private module methods. Used by async functions.
-#'
-#' @param inputs Named list of input values
-#' @param input_specs List of input specifications from signature
-#'
-#' @return Character string prompt
-#'
-#' @keywords internal
-#' @noRd
-build_simple_prompt <- function(inputs, input_specs) {
-  if (length(input_specs) == 0) {
-    return("")
-  }
-
-  input_lines <- character()
-  for (spec in input_specs) {
-    name <- spec$name
-    if (name %in% names(inputs)) {
-      value <- inputs[[name]]
-      input_lines <- c(input_lines, paste0(name, ": ", value))
-    }
-  }
-
-  if (length(input_lines) > 0) {
-    paste(c("Input:", input_lines), collapse = "\n")
-  } else {
-    ""
-  }
-}
