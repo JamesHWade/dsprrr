@@ -39,13 +39,16 @@
 <url><loc>https://jameshwade.github.io/dsprrr/authors.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/index.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/news/index.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/Adapter.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/AutoResearch.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/BetterTogether.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/BootstrapFewShotWithRandomSearch.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/COPRO.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/ChatAdapter.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/GEPA.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/GridSearchTeleprompter.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/JSONAdapter.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/KNNFewShot.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/LabeledFewShot.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/MIPROv2.html</loc></url>
@@ -56,6 +59,8 @@
 <url><loc>https://jameshwade.github.io/dsprrr/reference/Teleprompter.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/TrialLog.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/accessors.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/adapter_format.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/adapter_parse.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/apply_best_config.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/as_dsprrr_metric.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/as_dsprrr_traces.html</loc></url>
@@ -186,6 +191,7 @@
 <url><loc>https://jameshwade.github.io/dsprrr/reference/use_dsprrr_template.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/validate_workflow.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/vitals_metrics.html</loc></url>
+<url><loc>https://jameshwade.github.io/dsprrr/reference/with_adapter.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/with_assertions.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/with_decisions.html</loc></url>
 <url><loc>https://jameshwade.github.io/dsprrr/reference/with_instructions.html</loc></url>

@@ -103,7 +103,7 @@ temporary folder that R deletes when the session ends:
 board <- pins::board_temp()
 
 pin_module_config(board, "sentiment-classifier", classifier)
-#> Creating new version '20261227T020811Z-34fc4'
+#> Creating new version '20261227T132127Z-33174'
 #> Writing to pin 'sentiment-classifier'
 #> ✔ Pinned program artifact: "sentiment-classifier"
 #> ℹ Root module: <PredictModule>
@@ -179,7 +179,7 @@ run(classifier, review = "Does the job.", .llm = chat)
 if (has_pins) {
   pin_trace(board, "sentiment-traces", classifier)
 }
-#> Creating new version '20261227T020814Z-c1aae'
+#> Creating new version '20261227T132128Z-6680d'
 #> Writing to pin 'sentiment-traces'
 #> ✔ Pinned 4 traces: "sentiment-traces"
 #> ℹ Total tokens: 941
@@ -195,10 +195,10 @@ export_traces(classifier)
 #> # A tibble: 4 × 11
 #>     timestamp latency_ms input_tokens cached_input_tokens output_tokens
 #>         <dbl>      <dbl>        <int>               <int>         <int>
-#> 1 1798337291.      1020.          101                   0             7
-#> 2 1798337293.       482.          200                   0             7
-#> 3 1798337293.       429.          271                   0             7
-#> 4 1798337294.       448.          341                   0             7
+#> 1 1798377687.       781.          101                   0             7
+#> 2 1798377688.       264.          200                   0             7
+#> 3 1798377688.       241.          271                   0             7
+#> 4 1798377688.       255.          341                   0             7
 #> # ℹ 6 more variables: total_tokens <int>, cost <dbl>, model <chr>,
 #> #   prompt_length <int>, program_artifact_id <chr>, trace_context <list>
 ```
@@ -224,8 +224,8 @@ summarize_traces(classifier)
 #> • Total cost: $0.0001053
 #> 
 #> ── Performance
-#> • Average measured row latency: 595ms
-#> • Total row latency: 2.38s
+#> • Average measured row latency: 385.3ms
+#> • Total row latency: 1.54s
 #> • Tokens/request: 235.2
 #> 
 #> ── Models Used

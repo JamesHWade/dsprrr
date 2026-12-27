@@ -49,9 +49,9 @@ tryCatch({
   read_trials_jsonl(path)[[1]]
 }, dsprrr_trial_log_trust_error = function(e) message(conditionMessage(e)))
 #> 
-#> ── Trial: trial_20261227_020502_mowrpy 
+#> ── Trial: trial_20261227_131914_mowrpy 
 #> • Status: pending
 #> Optimizer: my-search
 #> Params: k
-#> Started: 2026-12-27 02:05:02
+#> Started: 2026-12-27 13:19:14
 ```

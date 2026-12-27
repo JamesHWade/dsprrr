@@ -2,6 +2,20 @@
 
 ## dsprrr (development version)
 
+- Added a DSPy-aligned Adapter abstraction
+  ([`Adapter()`](https://jameshwade.github.io/dsprrr/reference/Adapter.md),
+  [`ChatAdapter()`](https://jameshwade.github.io/dsprrr/reference/ChatAdapter.md),
+  [`JSONAdapter()`](https://jameshwade.github.io/dsprrr/reference/JSONAdapter.md),
+  [`adapter_format()`](https://jameshwade.github.io/dsprrr/reference/adapter_format.md),
+  [`adapter_parse()`](https://jameshwade.github.io/dsprrr/reference/adapter_parse.md),
+  [`with_adapter()`](https://jameshwade.github.io/dsprrr/reference/with_adapter.md),
+  [`local_adapter()`](https://jameshwade.github.io/dsprrr/reference/with_adapter.md),
+  [`get_adapter()`](https://jameshwade.github.io/dsprrr/reference/with_adapter.md))
+  with `[[ ## field ## ]]` marker formatting/parsing, automatic
+  parse-failure fallback (`ChatAdapter` -\> `JSONAdapter`, `JSONAdapter`
+  native structured -\> JSON text with repair), and a
+  `use_native_function_calling` toggle for text-based ReAct tool loops
+  ([\#209](https://github.com/JamesHWade/dsprrr/issues/209)).
 - Added provider-side prompt caching controls
   ([`prompt_cache_control()`](https://jameshwade.github.io/dsprrr/reference/prompt_cache_control.md),
   [`with_prompt_caching()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_caching.md),

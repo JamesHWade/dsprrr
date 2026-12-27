@@ -700,26 +700,57 @@ Choose the chat a call uses and control the response cache.
 
 - [`dsp_configure()`](https://jameshwade.github.io/dsprrr/reference/dsp_configure.md)
   : Configure the default chat from a provider name
+
 - [`get_default_chat()`](https://jameshwade.github.io/dsprrr/reference/get_default_chat.md)
   [`set_default_chat()`](https://jameshwade.github.io/dsprrr/reference/get_default_chat.md)
   [`clear_default_chat()`](https://jameshwade.github.io/dsprrr/reference/get_default_chat.md)
   : Get, set or clear the default chat
+
 - [`with_lm()`](https://jameshwade.github.io/dsprrr/reference/with_lm.md)
   [`local_lm()`](https://jameshwade.github.io/dsprrr/reference/with_lm.md)
   : Use a chat for a block of code
+
 - [`is_reasoning_model()`](https://jameshwade.github.io/dsprrr/reference/is_reasoning_model.md)
   : Test whether a model name is a reasoning model
+
 - [`configure_cache()`](https://jameshwade.github.io/dsprrr/reference/configure_cache.md)
   : Configure the response cache
+
 - [`prompt_cache_control()`](https://jameshwade.github.io/dsprrr/reference/prompt_cache_control.md)
   : Configure provider-side prompt caching
+
 - [`with_prompt_caching()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_caching.md)
   [`local_prompt_caching()`](https://jameshwade.github.io/dsprrr/reference/with_prompt_caching.md)
   : Scope provider-side prompt caching to a block or function
+
+- [`Adapter()`](https://jameshwade.github.io/dsprrr/reference/Adapter.md)
+  : Base Adapter class for prompt formatting and output parsing
+
+- [`ChatAdapter()`](https://jameshwade.github.io/dsprrr/reference/ChatAdapter.md)
+  :
+
+  Chat adapter with DSPy `[[ ## field ## ]]` markers and JSON fallback
+
+- [`JSONAdapter()`](https://jameshwade.github.io/dsprrr/reference/JSONAdapter.md)
+  : JSON adapter with native structured outputs and JSON-repair fallback
+
+- [`adapter_format()`](https://jameshwade.github.io/dsprrr/reference/adapter_format.md)
+  : Format a prompt using an Adapter
+
+- [`adapter_parse()`](https://jameshwade.github.io/dsprrr/reference/adapter_parse.md)
+  : Parse model output using an Adapter
+
+- [`with_adapter()`](https://jameshwade.github.io/dsprrr/reference/with_adapter.md)
+  [`local_adapter()`](https://jameshwade.github.io/dsprrr/reference/with_adapter.md)
+  [`get_adapter()`](https://jameshwade.github.io/dsprrr/reference/with_adapter.md)
+  : Scope an Adapter to a block of code or function
+
 - [`cache_stats()`](https://jameshwade.github.io/dsprrr/reference/cache_stats.md)
   : Report response-cache statistics
+
 - [`clear_cache()`](https://jameshwade.github.io/dsprrr/reference/clear_cache.md)
   : Clear the response cache
+
 - [`dsprrr_sitrep()`](https://jameshwade.github.io/dsprrr/reference/dsprrr_sitrep.md)
   : Report dsprrr's configuration
 
