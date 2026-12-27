@@ -1909,7 +1909,13 @@ clear_predictor_trace_collector <- function(collector) {
 
 #' Record a predictor invocation into an active task-local trace collector
 #' @noRd
-graph_record_predictor_trace <- function(collector, module, inputs, output) {
+graph_record_predictor_trace <- function(
+  collector,
+  module,
+  inputs,
+  output,
+  trajectory = NULL
+) {
   addr <- rlang::obj_address(module)
   path <- if (exists(addr, envir = collector$targets, inherits = FALSE)) {
     get(addr, envir = collector$targets, inherits = FALSE)
@@ -1930,8 +1936,12 @@ graph_record_predictor_trace <- function(collector, module, inputs, output) {
   if (is.null(path)) {
     return(invisible(NULL))
   }
+  entry <- list(inputs = inputs, output = output)
+  if (is.list(trajectory) && length(trajectory) > 0L) {
+    entry$trajectory <- trajectory
+  }
   existing <- get(path, envir = collector$records, inherits = FALSE)
-  existing[[length(existing) + 1L]] <- list(inputs = inputs, output = output)
+  existing[[length(existing) + 1L]] <- entry
   assign(path, existing, envir = collector$records)
   invisible(NULL)
 }

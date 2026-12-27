@@ -683,6 +683,19 @@ gepa_format_failures <- function(failed_examples) {
       if (length(feedback) == 1 && !is.na(feedback) && nzchar(feedback)) {
         line <- paste0(line, " | Feedback: ", feedback)
       }
+      traj <- ex$program_trace$metadata$trajectory %||% NULL
+      if (is.null(traj) && is.list(ex$program_trace$events)) {
+        n_ev <- length(ex$program_trace$events)
+        if (n_ev > 0L) {
+          traj <- ex$program_trace$events[[n_ev]]$trajectory %||% NULL
+        }
+      }
+      if (is.list(traj) && length(traj) > 0L) {
+        traj_text <- react_format_trajectory_inline(traj)
+        if (nzchar(traj_text)) {
+          line <- paste0(line, " | Trajectory: ", traj_text)
+        }
+      }
       line
     },
     character(1)

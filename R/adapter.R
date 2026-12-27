@@ -1236,8 +1236,22 @@ adapter_call_llm_async <- function(
   request,
   output_type,
   .cache = NULL,
-  use_template = TRUE
+  use_template = TRUE,
+  is_cancelled = NULL
 ) {
+  cancelled <- function() {
+    is.function(is_cancelled) && isTRUE(is_cancelled())
+  }
+  cancelled_cnd <- function() {
+    rlang::error_cnd(
+      class = c("dsprrr_react_async_aborted", "dsprrr_react_async_cancelled"),
+      message = "Async adapter execution cancelled"
+    )
+  }
+  if (cancelled()) {
+    return(promises::promise_reject(cancelled_cnd()))
+  }
+
   demos <- if (inherits(module, "PredictModule")) {
     module$demos %||% list()
   } else {
@@ -1251,6 +1265,9 @@ adapter_call_llm_async <- function(
   )
 
   call_chat_async <- function(payload) {
+    if (cancelled()) {
+      return(promises::promise_reject(cancelled_cnd()))
+    }
     chat_async <- tryCatch(llm[["chat_async"]], error = function(e) NULL)
     if (!is.function(chat_async)) {
       cli::cli_abort(
@@ -1278,6 +1295,9 @@ adapter_call_llm_async <- function(
     return(promises::then(
       call_chat_async(payload),
       onFulfilled = function(text_response) {
+        if (cancelled()) {
+          rlang::cnd_signal(cancelled_cnd())
+        }
         parsed <- tryCatch(
           adapter_parse(adapter, text_response, output_type),
           dsprrr_adapter_parse_error = function(e) e
@@ -1293,6 +1313,9 @@ adapter_call_llm_async <- function(
         if (!isTRUE(adapter@fallback)) {
           rlang::cnd_signal(parsed)
         }
+        if (cancelled()) {
+          rlang::cnd_signal(cancelled_cnd())
+        }
         fb <- adapter@fallback_adapter %||% JSONAdapter()
         turns_before_fallback <- batch_chat_turns(llm)
         promises::then(
@@ -1304,7 +1327,8 @@ adapter_call_llm_async <- function(
             request = request,
             output_type = output_type,
             .cache = .cache,
-            use_template = use_template
+            use_template = use_template,
+            is_cancelled = is_cancelled
           ),
           function(fb_res) {
             if (identical(fb_res$lookup$status, "hit")) {
@@ -1313,13 +1337,17 @@ adapter_call_llm_async <- function(
             if (
               is.list(fb_res$lookup) &&
                 identical(fb_res$lookup$status, "miss") &&
-                !is.null(fb_res$lookup$key)
+                !is.null(fb_res$lookup$key) &&
+                !cancelled()
             ) {
               cache_structured_store(
                 lookup = fb_res$lookup,
                 llm = llm,
                 result = fb_res$output
               )
+            }
+            if (cancelled()) {
+              rlang::cnd_signal(cancelled_cnd())
             }
             fb_res$adapter <- paste0("ChatAdapter->", fb_res$adapter)
             fb_res$fallback <- TRUE
@@ -1334,6 +1362,9 @@ adapter_call_llm_async <- function(
 
   if (S7::S7_inherits(adapter, JSONAdapter)) {
     json_text_fallback <- function(was_fallback) {
+      if (cancelled()) {
+        return(promises::promise_reject(cancelled_cnd()))
+      }
       formatted <- adapter_format_module_prompt(
         adapter,
         sig,
@@ -1345,6 +1376,9 @@ adapter_call_llm_async <- function(
       promises::then(
         call_chat_async(payload),
         function(text_response) {
+          if (cancelled()) {
+            rlang::cnd_signal(cancelled_cnd())
+          }
           list(
             output = adapter_parse(adapter, text_response, output_type),
             adapter = "JSONAdapter",
@@ -1401,6 +1435,9 @@ adapter_call_llm_async <- function(
       return(promises::then(
         native_promise,
         onFulfilled = function(val) {
+          if (cancelled()) {
+            rlang::cnd_signal(cancelled_cnd())
+          }
           list(
             output = val,
             adapter = "JSONAdapter",
@@ -1409,6 +1446,9 @@ adapter_call_llm_async <- function(
           )
         },
         onRejected = function(err) {
+          if (cancelled()) {
+            rlang::cnd_signal(cancelled_cnd())
+          }
           if (!isTRUE(adapter@fallback)) {
             rlang::cnd_signal(err)
           }
@@ -1431,6 +1471,9 @@ adapter_call_llm_async <- function(
   promises::then(
     call_chat_async(payload),
     function(text_response) {
+      if (cancelled()) {
+        rlang::cnd_signal(cancelled_cnd())
+      }
       list(
         output = adapter_parse(adapter, text_response, output_type),
         adapter = class(adapter)[1L],
@@ -1752,6 +1795,17 @@ react_forward_text_tools <- function(
     add_to_global_history(trace_entry, source = "ReactModule")
   }
 
+  collector <- dsprrr_context_get("bootstrap_trace_collector")
+  if (is.environment(collector)) {
+    graph_record_predictor_trace(
+      collector,
+      module,
+      inputs,
+      final_res$output,
+      trajectory = react_normalize_trajectory(trajectory)
+    )
+  }
+
   tibble::tibble(
     output = list(final_res$output),
     chat = list(llm),
@@ -1852,6 +1906,8 @@ react_run_async_text_tools <- function(
   state$iterations <- 0L
   state$request_index <- 0L
   state$phase <- "provider"
+  settled <- new.env(parent = emptyenv())
+  settled$done <- FALSE
   trace_recorded <- new.env(parent = emptyenv())
   trace_recorded$done <- FALSE
   lifecycle <- react_async_start_lifecycle(
@@ -1984,6 +2040,9 @@ react_run_async_text_tools <- function(
   }
 
   finalize_async <- function() {
+    if (isTRUE(settled$done)) {
+      return(promises::promise_resolve(NULL))
+    }
     state$phase <- "finalization"
     if (!is.null(control)) {
       react_async_check_cancelled(control, "finalization", trace_fields)
@@ -2010,9 +2069,16 @@ react_run_async_text_tools <- function(
         request = final_request,
         output_type = module$signature@output_type,
         .cache = FALSE,
-        use_template = FALSE
+        use_template = FALSE,
+        is_cancelled = function() {
+          isTRUE(settled$done) ||
+            (!is.null(control) && isTRUE(control$is_cancelled()))
+        }
       ),
       function(final_res) {
+        if (isTRUE(settled$done)) {
+          return(invisible(NULL))
+        }
         with_context(function() {
           state$phase <- "completion"
           emit(
@@ -2112,6 +2178,9 @@ react_run_async_text_tools <- function(
   }
 
   run_step <- function(step, current_prompt) {
+    if (isTRUE(settled$done)) {
+      return(promises::promise_resolve(NULL))
+    }
     state$phase <- "provider"
     if (!is.null(control)) {
       react_async_check_cancelled(control, "provider request", trace_fields)
@@ -2126,6 +2195,9 @@ react_run_async_text_tools <- function(
     promises::then(
       call_chat_async(current_prompt),
       function(reply) {
+        if (isTRUE(settled$done)) {
+          return(invisible(NULL))
+        }
         with_context(function() {
           parsed <- adapter_parse_react_action(reply)
           action_name <- trimws(parsed$action %||% "finish")
@@ -2224,25 +2296,96 @@ react_run_async_text_tools <- function(
     }),
     error = function(e) promises::promise_reject(e)
   )
-  result <- promises::then(
-    flow,
-    onFulfilled = function(value) {
-      with_context(function() {
-        cleanup()
-        value
+  result <- promises::promise(function(resolve, reject) {
+    settle_resolve <- function(value) {
+      if (isTRUE(settled$done)) {
+        return(invisible(NULL))
+      }
+      settled$done <- TRUE
+      resolve(value)
+    }
+    settle_reject <- function(error) {
+      if (isTRUE(settled$done)) {
+        return(invisible(NULL))
+      }
+      settled$done <- TRUE
+      reject(error)
+    }
+
+    if (!is.null(control) && is.function(control$.set_hard_abort_trigger)) {
+      control$.set_hard_abort_trigger(function(reason) {
+        if (isTRUE(settled$done)) {
+          return(invisible(NULL))
+        }
+        abort_stage <- state$phase %||% "provider"
+        tryCatch(
+          control$.emit(list(
+            type = "cancelled",
+            stage = abort_stage,
+            reason = reason,
+            hard = TRUE,
+            trace_context = trace_fields$trace_context,
+            program_artifact_id = trace_fields$program_artifact_id
+          )),
+          error = function(e) NULL
+        )
+        cancel_fn <- tryCatch(llm$cancel, error = function(e) NULL)
+        cancel_confirmed <- FALSE
+        if (is.function(cancel_fn)) {
+          cancel_res <- tryCatch(cancel_fn(reason), error = function(e) e)
+          if (!inherits(cancel_res, "condition") && !isFALSE(cancel_res)) {
+            cancel_confirmed <- TRUE
+          }
+        }
+        abort_err <- rlang::error_cnd(
+          class = c(
+            "dsprrr_react_async_aborted",
+            "dsprrr_react_async_cancelled"
+          ),
+          message = sprintf(
+            "Async ReAct execution aborted during %s: %s",
+            abort_stage,
+            reason
+          ),
+          cancellation_reason = reason,
+          stage = abort_stage,
+          hard = TRUE
+        )
+        tryCatch(
+          record_failure(abort_err, "cancelled"),
+          error = function(e) NULL
+        )
+        if (isTRUE(cancel_confirmed)) {
+          tryCatch(cleanup(), error = function(e) NULL)
+        }
+        settle_reject(abort_err)
       })
-    },
-    onRejected = function(error) {
-      with_context(function() {
+    }
+
+    promises::then(
+      flow,
+      onFulfilled = function(value) {
+        if (isTRUE(settled$done)) {
+          tryCatch(cleanup(), error = function(e) NULL)
+          return(invisible(NULL))
+        }
+        cleanup()
+        settle_resolve(value)
+      },
+      onRejected = function(error) {
+        if (isTRUE(settled$done)) {
+          tryCatch(cleanup(), error = function(e) NULL)
+          return(invisible(NULL))
+        }
         tryCatch(
           record_failure(error, error_stage(error)),
           error = function(e) NULL
         )
         cleanup()
-        rlang::cnd_signal(error)
-      })
-    }
-  )
+        settle_reject(error)
+      }
+    )
+  })
   attr(result, "dsprrr_trace_context") <- trace_fields
   result
 }

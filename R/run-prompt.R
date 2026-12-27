@@ -211,6 +211,14 @@ format_demos <- function(demos, signature) {
       }
     }
 
+    # Format multi-turn tool trajectory when present (e.g. ReAct demos)
+    if (is.list(demo$trajectory) && length(demo$trajectory) > 0L) {
+      demo_lines <- c(
+        demo_lines,
+        react_format_trajectory_lines(demo$trajectory)
+      )
+    }
+
     # Format output
     if (!is.null(demo$output)) {
       demo_lines <- c(

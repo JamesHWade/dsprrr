@@ -606,12 +606,13 @@ test_that("explicit history is structured, scalar, and root ReAct only", {
     ),
     class = "dsprrr_history_unsupported_entrypoint"
   )
+  predict_module <- module(signature("question -> answer"))
   expect_error(
-    run_async(react_module, question = "async", .history = history),
+    run_async(predict_module, question = "async", .history = history),
     class = "dsprrr_history_unsupported_entrypoint"
   )
   expect_error(
-    react_module$run_async(question = "async", .history = history),
+    predict_module$run_async(question = "async", .history = history),
     class = "dsprrr_history_unsupported_entrypoint"
   )
   expect_error(

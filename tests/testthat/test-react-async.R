@@ -1297,3 +1297,701 @@ test_that("cleanup failures reject once and never commit a success trace", {
   expect_length(chat$get_tools(), 0L)
   expect_no_error(assert_async_chat_available(chat))
 })
+
+test_that("run_async supports explicit .history continuation for scalar ReAct modules", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  state <- new.env(parent = emptyenv())
+  local_react_async_backend(
+    list(
+      list(react_async_test_message(
+        "Using the earlier history, the answer is 42."
+      )),
+      list(react_async_test_message('{"answer":"42"}'))
+    ),
+    state
+  )
+
+  prior_history <- conversation_history(list(
+    ellmer::UserTurn(list(ellmer::ContentText("Remember the number 42."))),
+    ellmer::AssistantTurn(list(ellmer::ContentText("Stored 42.")))
+  ))
+
+  chat <- react_async_test_chat()
+  chat$set_turns(list(ellmer::UserTurn(list(
+    ellmer::ContentText("caller-owned unrelated turn")
+  ))))
+  mod <- react("question -> answer")
+
+  outcome <- react_async_test_settle(
+    run_async(
+      mod,
+      question = "What number did I ask you to remember?",
+      .llm = chat,
+      .history = prior_history,
+      .return_format = "structured"
+    )
+  )
+
+  expect_null(outcome$error)
+  expect_identical(outcome$value$output, list(answer = "42"))
+  # Caller Chat turns remain untouched (history ran on an isolated clone)
+  expect_length(chat$get_turns(), 1L)
+  expect_identical(chat$get_turns()[[1L]]@text, "caller-owned unrelated turn")
+  # Updated portable conversation history returned and strictly longer
+  updated_history <- outcome$value$metadata$conversation_history
+  expect_s3_class(updated_history, "dsprrr_history")
+  expect_gt(length(history_turns(updated_history)), 2L)
+
+  # Also works via module$run_async(..., .history = ...)
+  local_react_async_backend(
+    list(
+      list(react_async_test_message("Still 42.")),
+      list(react_async_test_message('{"answer":"42"}'))
+    ),
+    state
+  )
+  outcome2 <- react_async_test_settle(
+    mod$run_async(
+      question = "Confirm again?",
+      .llm = chat,
+      .history = updated_history,
+      .return_format = "structured"
+    )
+  )
+  expect_null(outcome2$error)
+  expect_identical(outcome2$value$output, list(answer = "42"))
+  expect_gt(
+    length(history_turns(outcome2$value$metadata$conversation_history)),
+    length(history_turns(updated_history))
+  )
+
+  # Default "simple" return format with explicit .history is rejected before provider work
+  expect_error(
+    run_async(
+      mod,
+      question = "Should reject simple format",
+      .llm = chat,
+      .history = prior_history
+    ),
+    class = "dsprrr_history_result_format_error"
+  )
+})
+
+test_that("react_async_control(tool_mode = 'concurrent') runs async tools in parallel", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+  state <- new.env(parent = emptyenv())
+  local_react_async_backend(
+    list(
+      list(
+        react_async_test_function_call("slow_a", list(x = "1"), "1"),
+        react_async_test_function_call("slow_b", list(x = "2"), "2")
+      ),
+      list(react_async_test_message("Combined A and B.")),
+      list(react_async_test_message('{"answer":"A1+B2"}'))
+    ),
+    state
+  )
+
+  overlap <- new.env(parent = emptyenv())
+  overlap$active <- 0L
+  overlap$max_active <- 0L
+
+  make_async_tool <- function(name, prefix) {
+    ellmer::tool(
+      function(x) {
+        overlap$active <- overlap$active + 1L
+        overlap$max_active <- max(overlap$max_active, overlap$active)
+        promises::promise(function(resolve, reject) {
+          later::later(
+            function() {
+              overlap$active <- overlap$active - 1L
+              resolve(paste0(prefix, x))
+            },
+            delay = 0.05
+          )
+        })
+      },
+      name = name,
+      description = paste("Async tool", name),
+      arguments = list(x = ellmer::type_string())
+    )
+  }
+
+  chat <- react_async_test_chat()
+  mod <- react(
+    "question -> answer",
+    tools = list(make_async_tool("slow_a", "A"), make_async_tool("slow_b", "B"))
+  )
+  events <- list()
+  control <- react_async_control(
+    on_progress = function(ev) {
+      events[[length(events) + 1L]] <<- ev
+    },
+    tool_mode = "concurrent"
+  )
+  expect_identical(control$tool_mode(), "concurrent")
+
+  outcome <- react_async_test_settle(
+    run_async(
+      mod,
+      question = "Run both tools",
+      .llm = chat,
+      .control = control,
+      .return_format = "structured"
+    )
+  )
+
+  expect_null(outcome$error)
+  expect_identical(outcome$value$output, list(answer = "A1+B2"))
+  expect_identical(outcome$value$metadata$tool_mode, "concurrent")
+  expect_setequal(outcome$value$metadata$tools_used, c("slow_a", "slow_b"))
+  expect_gte(overlap$max_active, 2L)
+  expect_length(outcome$value$metadata$trajectory, 2L)
+  expect_identical(outcome$value$metadata$trajectory[[1L]]$tool_name, "slow_a")
+  expect_identical(outcome$value$metadata$trajectory[[2L]]$tool_name, "slow_b")
+})
+
+test_that("hard abort immediately rejects pending async ReAct and runs on_abort hooks", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  # Create a Chat whose chat_async returns a never-fast pending promise
+  chat <- react_async_test_chat()
+  late_settled <- new.env(parent = emptyenv())
+  late_settled$done <- FALSE
+
+  override_test_chat_method(
+    chat,
+    "chat_async",
+    function(..., tool_mode = "sequential") {
+      promises::promise(function(resolve, reject) {
+        later::later(
+          function() {
+            late_settled$done <- TRUE
+            resolve("late provider reply")
+          },
+          delay = 0.25
+        )
+      })
+    }
+  )
+
+  mod <- react("question -> answer")
+  events <- list()
+  teardown_reasons <- character()
+  control <- react_async_control(
+    on_progress = function(ev) {
+      events[[length(events) + 1L]] <<- ev
+    },
+    abort_mode = "hard"
+  )
+  control$on_abort(function(reason) {
+    teardown_reasons <<- c(teardown_reasons, reason)
+  })
+
+  p <- run_async(
+    mod,
+    question = "Slow provider call",
+    .llm = chat,
+    .control = control,
+    .return_format = "structured"
+  )
+
+  # Trigger hard abort BEFORE the 0.25s underlying promise settles
+  later::later(
+    function() {
+      control$cancel("user clicked stop")
+    },
+    delay = 0.02
+  )
+
+  outcome <- react_async_test_settle(p)
+
+  expect_s3_class(outcome$error, "dsprrr_react_async_aborted")
+  expect_s3_class(outcome$error, "dsprrr_react_async_cancelled")
+  expect_false(late_settled$done)
+  expect_true(control$is_aborted())
+  expect_identical(teardown_reasons, "user clicked stop")
+  # Chat remains reserved until underlying uncancelled provider work actually settles
+  expect_error(assert_async_chat_available(chat), class = "dsprrr_chat_busy")
+  expect_length(mod$state$traces, 1L)
+  expect_identical(mod$state$traces[[1L]]$metadata$error_stage, "cancelled")
+
+  # Let the detached late promise settle: Chat is released cleanly with no duplicate traces
+  deadline <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline) {
+    later::run_now(0.05)
+  }
+  expect_true(late_settled$done)
+  expect_no_error(assert_async_chat_available(chat))
+  expect_length(mod$state$traces, 1L)
+
+  # When the Chat implements a confirming $cancel(), reservation is released immediately
+  cancelled_with <- NULL
+  chat_cancel <- new_test_chat()
+  tools_box <- list()
+  chat_cancel$get_tools <- function() tools_box
+  chat_cancel$set_tools <- function(tools) {
+    tools_box <<- tools
+    invisible(chat_cancel)
+  }
+  chat_cancel$register_tool <- function(tool) {
+    tools_box <<- c(tools_box, list(tool))
+    invisible(chat_cancel)
+  }
+  chat_cancel$on_request_start <- function(cb) function() invisible(NULL)
+  chat_cancel$on_request_end <- function(cb) function() invisible(NULL)
+  chat_cancel$on_tool_request <- function(cb) function() invisible(NULL)
+  chat_cancel$on_tool_result <- function(cb) function() invisible(NULL)
+  chat_cancel$chat_structured_async <- function(...) {
+    promises::promise_resolve(list(answer = "unused"))
+  }
+  chat_cancel$cancel <- function(reason = NULL) {
+    cancelled_with <<- reason
+    TRUE
+  }
+  chat_cancel$chat_async <- function(..., tool_mode = "sequential") {
+    promises::promise(function(resolve, reject) {
+      later::later(function() resolve("ignored"), delay = 0.25)
+    })
+  }
+  control2 <- react_async_control(abort_mode = "hard")
+  p2 <- run_async(
+    mod,
+    question = "Cancellable provider call",
+    .llm = chat_cancel,
+    .control = control2,
+    .return_format = "structured"
+  )
+  later::later(function() control2$cancel("confirmed stop"), delay = 0.02)
+  outcome2 <- react_async_test_settle(p2)
+  expect_s3_class(outcome2$error, "dsprrr_react_async_aborted")
+  expect_identical(cancelled_with, "confirmed stop")
+  expect_no_error(assert_async_chat_available(chat_cancel))
+  deadline2 <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline2) {
+    later::run_now(0.05)
+  }
+})
+
+test_that("ReAct trajectory-level optimization preserves tool traces in BootstrapFewShot and GEPA", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  calc_tool <- ellmer::tool(
+    function(a, b) as.character(a * b),
+    name = "multiply",
+    description = "Multiply two integers",
+    arguments = list(a = ellmer::type_integer(), b = ellmer::type_integer())
+  )
+  mod <- react(
+    signature(
+      "question -> answer",
+      instructions = "Use multiply tool to solve."
+    ),
+    tools = list(calc_tool)
+  )
+
+  # Mock real ReAct turn sequence via httr2_mock
+  state <- new.env(parent = emptyenv())
+  local_react_async_backend(
+    list(
+      list(
+        react_async_test_message("I should multiply 6 and 7."),
+        react_async_test_function_call("multiply", list(a = 6L, b = 7L), "m1")
+      ),
+      list(react_async_test_message("The product is 42.")),
+      list(react_async_test_message('{"answer":"42"}'))
+    ),
+    state
+  )
+  chat <- react_async_test_chat()
+  trainset <- data.frame(
+    question = "What is 6 * 7?",
+    answer = "42"
+  )
+
+  compiled <- compile(
+    mod,
+    BootstrapFewShot(
+      metric = metric_exact_match(field = "answer"),
+      max_bootstrapped_demos = 1L,
+      max_labeled_demos = 0L
+    ),
+    trainset,
+    .llm = chat
+  )
+
+  expect_length(compiled$demos, 1L)
+  traj <- compiled$demos[[1L]]$trajectory
+  expect_type(traj, "list")
+  expect_length(traj, 1L)
+  expect_identical(traj[[1L]]$tool_name, "multiply")
+  expect_identical(traj[[1L]]$observation, "42")
+
+  rendered <- dsprrr:::build_prompt(compiled, list(question = "What is 8 * 9?"))
+  expect_match(rendered, "Trajectory:", fixed = TRUE)
+  expect_match(rendered, "Action: multiply(", fixed = TRUE)
+  expect_match(rendered, "Observation: 42", fixed = TRUE)
+
+  # Artifact round-trip preserves plain-data trajectory demos cleanly
+  reg <- list(multiply = calc_tool)
+  art <- program_artifact(compiled, registry = reg)
+  restored <- restore_program_artifact(art, registry = reg)
+  expect_identical(restored$demos[[1L]]$trajectory, traj)
+
+  # GEPA reflection surfaces ReAct trajectory in failure descriptions
+  ex <- list(list(
+    inputs = list(question = "What is 6 * 7?"),
+    expected = "42",
+    predicted = "41",
+    feedback = "Wrong product",
+    program_trace = list(metadata = list(trajectory = traj))
+  ))
+  formatted <- dsprrr:::gepa_format_failures(ex)
+  expect_match(formatted, "Trajectory: multiply(", fixed = TRUE)
+  expect_match(formatted, "-> 42", fixed = TRUE)
+})
+
+test_that("text-adapter ReAct trajectories are normalized in BootstrapFewShot and GEPA", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  withr::defer(configure_cache(enable = TRUE))
+
+  calc_tool <- ellmer::tool(
+    function(a, b) as.character(a * b),
+    name = "multiply",
+    description = "Multiply two integers",
+    arguments = list(a = ellmer::type_integer(), b = ellmer::type_integer())
+  )
+  mod <- react(
+    signature(
+      "question -> answer",
+      instructions = "Use multiply tool to solve."
+    ),
+    tools = list(calc_tool),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+
+  turn_idx <- 0L
+  make_text_chat <- function() {
+    ch <- new_test_chat()
+    override_test_chat_method(ch, "chat", function(prompt, ...) {
+      turn_idx <<- turn_idx + 1L
+      if (turn_idx == 1L) {
+        'Thought: Compute 6 * 7.\nAction: multiply\nAction Input: {"a": 6, "b": 7}'
+      } else if (turn_idx == 2L) {
+        "Thought: Got 42.\nAction: finish\nAction Input: {}"
+      } else {
+        "[[ ## answer ## ]]\n42\n[[ ## completed ## ]]"
+      }
+    })
+    override_test_chat_method(ch, "clone", function(deep = TRUE) {
+      make_text_chat()
+    })
+    ch
+  }
+
+  trainset <- data.frame(question = "What is 6 * 7?", answer = "42")
+  compiled <- compile(
+    mod,
+    BootstrapFewShot(
+      metric = metric_exact_match(field = "answer"),
+      max_bootstrapped_demos = 1L,
+      max_labeled_demos = 0L
+    ),
+    trainset,
+    .llm = make_text_chat()
+  )
+
+  expect_length(compiled$demos, 1L)
+  traj <- compiled$demos[[1L]]$trajectory
+  expect_identical(traj[[1L]]$tool_name, "multiply")
+  expect_identical(traj[[1L]]$arguments, '{"a": 6, "b": 7}')
+  expect_identical(traj[[1L]]$observation, "42")
+
+  rendered <- dsprrr:::build_prompt(compiled, list(question = "What is 8 * 9?"))
+  expect_match(rendered, 'Action: multiply({"a": 6, "b": 7})', fixed = TRUE)
+  expect_match(rendered, "Observation: 42", fixed = TRUE)
+
+  # Raw text-adapter trajectory (action / action_input) renders properly in GEPA too
+  raw_text_traj <- list(
+    list(
+      iteration = 1L,
+      thought = "Compute 6 * 7.",
+      action = "multiply",
+      action_input = '{"a": 6, "b": 7}',
+      observation = "42"
+    ),
+    list(
+      iteration = 2L,
+      thought = "Done.",
+      action = "finish",
+      observation = NULL
+    )
+  )
+  inline <- dsprrr:::react_format_trajectory_inline(raw_text_traj)
+  expect_identical(inline, 'multiply({"a": 6, "b": 7}) -> 42')
+})
+
+test_that("hard abort immediately rejects pending text-adapter async ReAct", {
+  skip_if_not_installed("promises")
+  skip_if_not_installed("later")
+
+  late_settled <- new.env(parent = emptyenv())
+  late_settled$done <- FALSE
+  tool_called <- FALSE
+  calc_tool <- ellmer::tool(
+    function(x) {
+      tool_called <<- TRUE
+      as.character(x)
+    },
+    name = "echo_tool",
+    description = "Echo value",
+    arguments = list(x = ellmer::type_string())
+  )
+
+  chat <- new_test_chat()
+  chat$chat_async <- function(...) {
+    promises::promise(function(resolve, reject) {
+      later::later(
+        function() {
+          late_settled$done <- TRUE
+          resolve(
+            'Thought: use tool\nAction: echo_tool\nAction Input: {"x": "late"}'
+          )
+        },
+        delay = 0.25
+      )
+    })
+  }
+
+  mod <- react(
+    "question -> answer",
+    tools = list(calc_tool),
+    config = list(adapter = ChatAdapter(use_native_function_calling = FALSE))
+  )
+
+  teardown_reasons <- character()
+  events <- list()
+  control <- react_async_control(
+    on_progress = function(ev) {
+      events[[length(events) + 1L]] <<- ev
+    },
+    abort_mode = "hard"
+  )
+  control$on_abort(function(reason) {
+    teardown_reasons <<- c(teardown_reasons, reason)
+  })
+
+  p <- run_async(
+    mod,
+    question = "Stalled text-adapter provider",
+    .llm = chat,
+    .control = control,
+    .return_format = "structured"
+  )
+
+  later::later(function() control$cancel("stop text react"), delay = 0.02)
+  outcome <- react_async_test_settle(p)
+
+  expect_s3_class(outcome$error, "dsprrr_react_async_aborted")
+  expect_s3_class(outcome$error, "dsprrr_react_async_cancelled")
+  expect_false(late_settled$done)
+  expect_true(control$is_aborted())
+  expect_identical(teardown_reasons, "stop text react")
+  expect_error(assert_async_chat_available(chat), class = "dsprrr_chat_busy")
+  expect_length(mod$state$traces, 1L)
+  expect_identical(mod$state$traces[[1L]]$metadata$error_stage, "cancelled")
+
+  deadline <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline) {
+    later::run_now(0.05)
+  }
+  expect_true(late_settled$done)
+  expect_false(tool_called)
+  expect_no_error(assert_async_chat_available(chat))
+  expect_length(mod$state$traces, 1L)
+
+  # Confirming Chat$cancel() releases reservation immediately
+  cancelled_with <- NULL
+  chat_cancel <- new_test_chat()
+  chat_cancel$cancel <- function(reason = NULL) {
+    cancelled_with <<- reason
+    TRUE
+  }
+  chat_cancel$chat_async <- function(...) {
+    promises::promise(function(resolve, reject) {
+      later::later(
+        function() resolve("Thought: done\nAction: finish"),
+        delay = 0.25
+      )
+    })
+  }
+  control2 <- react_async_control()
+  p2 <- run_async(
+    mod,
+    question = "Abort via $abort()",
+    .llm = chat_cancel,
+    .control = control2
+  )
+  later::later(function() control2$abort("explicit hard abort"), delay = 0.02)
+  outcome2 <- react_async_test_settle(p2)
+  expect_s3_class(outcome2$error, "dsprrr_react_async_aborted")
+  expect_identical(cancelled_with, "explicit hard abort")
+  expect_no_error(assert_async_chat_available(chat_cancel))
+  deadline2 <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline2) {
+    later::run_now(0.05)
+  }
+
+  # Aborting during finalization stops ChatAdapter -> JSONAdapter fallback chain
+  fallback_calls <- 0L
+  fin_idx <- 0L
+  chat_fin <- new_test_chat()
+  chat_fin$chat_async <- function(...) {
+    fin_idx <<- fin_idx + 1L
+    if (fin_idx == 1L) {
+      promises::promise_resolve(
+        "Thought: ready\nAction: finish\nAction Input: {}"
+      )
+    } else {
+      promises::promise(function(resolve, reject) {
+        later::later(
+          function() resolve("unparseable late reply without markers"),
+          delay = 0.12
+        )
+      })
+    }
+  }
+  chat_fin$chat_structured_async <- function(...) {
+    fallback_calls <<- fallback_calls + 1L
+    promises::promise_resolve(list(answer = "should-not-run"))
+  }
+
+  control3 <- react_async_control(abort_mode = "hard")
+  p3 <- run_async(
+    mod,
+    question = "Abort during finalization",
+    .llm = chat_fin,
+    .control = control3
+  )
+  later::later(function() control3$abort("stop finalization"), delay = 0.03)
+  outcome3 <- react_async_test_settle(p3)
+  expect_s3_class(outcome3$error, "dsprrr_react_async_aborted")
+
+  deadline3 <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline3) {
+    later::run_now(0.05)
+  }
+  expect_identical(fallback_calls, 0L)
+  expect_no_error(assert_async_chat_available(chat_fin))
+
+  # 4. Native-tool ReAct with JSONAdapter(fallback = TRUE) must not invoke
+  # JSONAdapter text fallback after a hard abort rejects chat_structured_async()
+  native_chat_calls <- 0L
+  struct_reject_fn <- NULL
+  tools_box <- list()
+  chat_json <- new_test_chat()
+  chat_json$get_tools <- function() tools_box
+  chat_json$set_tools <- function(tools) {
+    tools_box <<- tools
+    invisible(chat_json)
+  }
+  chat_json$register_tool <- function(tool) {
+    tools_box <<- c(tools_box, list(tool))
+    invisible(chat_json)
+  }
+  chat_json$on_request_start <- function(cb) function() invisible(NULL)
+  chat_json$on_request_end <- function(cb) function() invisible(NULL)
+  chat_json$on_tool_request <- function(cb) function() invisible(NULL)
+  chat_json$on_tool_result <- function(cb) function() invisible(NULL)
+  chat_json$cancel <- function(reason = NULL) {
+    if (is.function(struct_reject_fn)) {
+      struct_reject_fn(simpleError("aborted structured request"))
+    }
+    TRUE
+  }
+  chat_json$chat_async <- function(...) {
+    native_chat_calls <<- native_chat_calls + 1L
+    promises::promise_resolve("initial loop complete")
+  }
+  chat_json$chat_structured_async <- function(...) {
+    promises::promise(function(resolve, reject) {
+      struct_reject_fn <<- reject
+    })
+  }
+
+  mod_json <- react(
+    "question -> answer: string",
+    config = list(
+      adapter = JSONAdapter(
+        use_native_structured_output = TRUE,
+        fallback = TRUE
+      )
+    )
+  )
+  control4 <- react_async_control(abort_mode = "hard")
+  p4 <- run_async(
+    mod_json,
+    question = "Abort during native JSONAdapter finalization",
+    .llm = chat_json,
+    .control = control4
+  )
+  later::later(function() control4$abort("stop native adapter"), delay = 0.03)
+  outcome4 <- react_async_test_settle(p4)
+  expect_s3_class(outcome4$error, "dsprrr_react_async_aborted")
+
+  deadline4 <- Sys.time() + 2
+  while (!later::loop_empty() && Sys.time() < deadline4) {
+    later::run_now(0.05)
+  }
+  expect_identical(native_chat_calls, 1L)
+  expect_no_error(assert_async_chat_available(chat_json))
+})
+
+test_that("react_extract_trajectory preserves user-defined submit tools in structured mode", {
+  turns <- list(
+    ellmer::AssistantTurn(
+      contents = list(
+        ellmer::ContentText("Submitting the form"),
+        ellmer::ContentToolRequest(
+          id = "call_sub",
+          name = "submit",
+          arguments = list(payload = "ticket-1")
+        )
+      )
+    ),
+    ellmer::UserTurn(
+      contents = list(
+        ellmer::ContentToolResult(
+          value = "submitted:ticket-1",
+          request = ellmer::ContentToolRequest(
+            id = "call_sub",
+            name = "submit",
+            arguments = list(payload = "ticket-1")
+          )
+        )
+      )
+    )
+  )
+
+  # Structured mode keeps user-defined submit tool calls in trajectory
+  steps_structured <- dsprrr:::react_extract_trajectory(
+    turns,
+    exclude_submit = FALSE
+  )
+  expect_length(steps_structured, 1L)
+  expect_identical(steps_structured[[1L]]$tool_name, "submit")
+  expect_identical(steps_structured[[1L]]$observation, "submitted:ticket-1")
+
+  # Submit finalization excludes the reserved finalization submit tool
+  steps_submit <- dsprrr:::react_extract_trajectory(
+    turns,
+    exclude_submit = TRUE
+  )
+  expect_length(steps_submit, 0L)
+})

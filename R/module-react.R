@@ -735,6 +735,12 @@ ReactModule <- R6::R6Class(
         NULL
       }
 
+      trajectory <- react_extract_trajectory(
+        turns,
+        tool_calls,
+        exclude_submit = identical(finalization, "submit")
+      )
+
       # Create metadata
       metadata <- list(
         timestamp = end_time,
@@ -750,6 +756,7 @@ ReactModule <- R6::R6Class(
         latency_ms = latency_ms,
         iterations = iterations,
         tool_calls = tool_calls,
+        trajectory = trajectory,
         history = turns,
         finalization = if (!is.null(submit_completion)) {
           "submit"
@@ -784,6 +791,7 @@ ReactModule <- R6::R6Class(
           turns = turns,
           all_turns = all_turns,
           tool_calls = tool_calls,
+          trajectory = trajectory,
           iterations = iterations,
           finalization = metadata$finalization,
           termination_reason = metadata$termination_reason,
@@ -810,7 +818,13 @@ ReactModule <- R6::R6Class(
 
       collector <- dsprrr_context_get("bootstrap_trace_collector")
       if (is.environment(collector)) {
-        graph_record_predictor_trace(collector, self, inputs, result)
+        graph_record_predictor_trace(
+          collector,
+          self,
+          inputs,
+          result,
+          trajectory = trajectory
+        )
       }
 
       # Return tibble format for consistency
@@ -938,6 +952,239 @@ ReactModule <- R6::R6Class(
   )
 )
 
+
+#' Extract a plain-data ReAct trajectory from native turns and tool calls
+#' @noRd
+react_extract_trajectory <- function(
+  turns = list(),
+  tool_calls = list(),
+  exclude_submit = FALSE
+) {
+  if (!is.list(turns) || length(turns) == 0L) {
+    return(list())
+  }
+
+  # Index tool results by request ID across UserTurns
+  results_by_id <- list()
+  for (turn in turns) {
+    contents <- tryCatch(turn@contents, error = function(e) list())
+    for (content in contents) {
+      if (inherits(content, "ellmer::ContentToolResult")) {
+        req_id <- tryCatch(content@request@id, error = function(e) NULL)
+        if (is.character(req_id) && length(req_id) == 1L && nzchar(req_id)) {
+          err <- tryCatch(content@error, error = function(e) NULL)
+          val <- tryCatch(content@value, error = function(e) NULL)
+          obs_text <- if (!is.null(err)) {
+            paste0("Error: ", paste(as.character(err), collapse = " "))
+          } else {
+            react_trajectory_plain_text(val)
+          }
+          results_by_id[[req_id]] <- obs_text
+        }
+      }
+    }
+  }
+
+  steps <- list()
+  for (turn in turns) {
+    if (!inherits(turn, "ellmer::AssistantTurn")) {
+      next
+    }
+    contents <- tryCatch(turn@contents, error = function(e) list())
+    text_parts <- character()
+    requests <- list()
+    for (content in contents) {
+      if (inherits(content, "ellmer::ContentText")) {
+        txt <- trimws(as.character(content@text %||% ""))
+        if (nzchar(txt)) {
+          text_parts <- c(text_parts, txt)
+        }
+      } else if (inherits(content, "ellmer::ContentToolRequest")) {
+        requests[[length(requests) + 1L]] <- content
+      }
+    }
+    if (length(requests) == 0L) {
+      next
+    }
+    thought_text <- paste(text_parts, collapse = " ")
+    for (req in requests) {
+      tool_name <- tryCatch(as.character(req@name), error = function(e) "")
+      if (isTRUE(exclude_submit) && identical(tool_name, "submit")) {
+        next
+      }
+      req_id <- tryCatch(as.character(req@id), error = function(e) "")
+      args_val <- tryCatch(req@arguments, error = function(e) list())
+      args_json <- tryCatch(
+        as.character(jsonlite::toJSON(
+          args_val,
+          auto_unbox = TRUE,
+          null = "null"
+        )),
+        error = function(e) "{}"
+      )
+      obs <- if (nzchar(req_id) && req_id %in% names(results_by_id)) {
+        results_by_id[[req_id]]
+      } else {
+        ""
+      }
+      steps[[length(steps) + 1L]] <- list(
+        step = as.integer(length(steps) + 1L),
+        thought = thought_text,
+        tool_name = tool_name,
+        arguments = args_json,
+        observation = obs
+      )
+      thought_text <- ""
+    }
+  }
+
+  steps
+}
+
+react_trajectory_plain_text <- function(value, max_chars = 400L) {
+  if (is.null(value)) {
+    return("")
+  }
+  txt <- if (is.atomic(value)) {
+    paste(as.character(value), collapse = ", ")
+  } else {
+    tryCatch(
+      as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null")),
+      error = function(e) paste(as.character(value), collapse = " ")
+    )
+  }
+  if (nchar(txt) > max_chars) {
+    paste0(substr(txt, 1L, max_chars - 3L), "...")
+  } else {
+    txt
+  }
+}
+
+react_normalize_trajectory_step <- function(step, index = 1L) {
+  if (!is.list(step)) {
+    return(NULL)
+  }
+  step_num <- as.integer(step$step %||% step$iteration %||% index)
+  thought <- if (
+    is.character(step$thought) &&
+      length(step$thought) == 1L &&
+      !is.na(step$thought)
+  ) {
+    step$thought
+  } else {
+    ""
+  }
+  tool_raw <- step$tool_name %||% step$action %||% ""
+  tool_name <- if (
+    is.character(tool_raw) && length(tool_raw) >= 1L && !is.na(tool_raw[[1L]])
+  ) {
+    tool_raw[[1L]]
+  } else {
+    ""
+  }
+  raw_args <- if (!is.null(step$arguments)) {
+    step$arguments
+  } else {
+    step$action_input
+  }
+  arguments <- if (is.null(raw_args)) {
+    "{}"
+  } else if (is.list(raw_args)) {
+    tryCatch(
+      as.character(jsonlite::toJSON(
+        raw_args,
+        auto_unbox = TRUE,
+        null = "null"
+      )),
+      error = function(e) "{}"
+    )
+  } else {
+    val <- as.character(raw_args)[[1L]]
+    if (is.na(val) || !nzchar(trimws(val))) "{}" else val
+  }
+  observation <- if (is.null(step$observation)) {
+    ""
+  } else {
+    react_trajectory_plain_text(step$observation)
+  }
+  list(
+    step = step_num,
+    thought = thought,
+    tool_name = tool_name,
+    arguments = arguments,
+    observation = observation
+  )
+}
+
+react_normalize_trajectory <- function(trajectory) {
+  if (!is.list(trajectory) || length(trajectory) == 0L) {
+    return(list())
+  }
+  steps <- list()
+  for (i in seq_along(trajectory)) {
+    norm <- react_normalize_trajectory_step(trajectory[[i]], index = i)
+    if (!is.null(norm)) {
+      steps[[length(steps) + 1L]] <- norm
+    }
+  }
+  steps
+}
+
+react_format_trajectory_lines <- function(trajectory) {
+  steps <- react_normalize_trajectory(trajectory)
+  if (length(steps) == 0L) {
+    return(character())
+  }
+  lines <- "Trajectory:"
+  for (i in seq_along(steps)) {
+    step <- steps[[i]]
+    lines <- c(lines, paste0("  Step ", step$step %||% i, ":"))
+    if (nzchar(step$thought)) {
+      lines <- c(lines, paste0("    Thought: ", step$thought))
+    }
+    if (nzchar(step$tool_name)) {
+      action_str <- if (
+        identical(tolower(step$tool_name), "finish") &&
+          identical(step$arguments, "{}") &&
+          !nzchar(step$observation)
+      ) {
+        "finish"
+      } else {
+        paste0(step$tool_name, "(", step$arguments, ")")
+      }
+      lines <- c(lines, paste0("    Action: ", action_str))
+    }
+    if (nzchar(step$observation)) {
+      lines <- c(lines, paste0("    Observation: ", step$observation))
+    }
+  }
+  lines
+}
+
+react_format_trajectory_inline <- function(trajectory) {
+  steps <- react_normalize_trajectory(trajectory)
+  if (length(steps) == 0L) {
+    return("")
+  }
+  parts <- vapply(
+    steps,
+    function(step) {
+      tool <- step$tool_name %||% ""
+      args <- step$arguments %||% "{}"
+      obs <- step$observation %||% ""
+      if (!nzchar(tool)) {
+        return("")
+      }
+      if (identical(tolower(tool), "finish") && !nzchar(obs)) {
+        return("")
+      }
+      paste0(tool, "(", args, ") -> ", obs)
+    },
+    character(1)
+  )
+  parts <- parts[nzchar(parts)]
+  paste(parts, collapse = "; ")
+}
 
 #' Check a ReAct tool list
 #'

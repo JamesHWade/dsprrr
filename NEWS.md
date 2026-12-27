@@ -1,5 +1,11 @@
 # dsprrr (development version)
 
+* Enhanced `react()` async execution and trajectory optimization: `run_async()`
+  now supports explicit `.history` continuation for scalar `ReactModule` calls,
+  `react_async_control()` adds `tool_mode = c("sequential", "concurrent")` and
+  hard abort (`$abort()`, `abort_mode = "hard"`, and `$on_abort()` teardown
+  hooks), and ReAct traces record plain-data `trajectory` steps preserved by
+  `BootstrapFewShot()`, `format_demos()`, and `GEPA()` reflection (#194).
 * Added fine-grained deterministic checkpoint resume to `SIMBA()`, persisting
   baseline rows, step/minibatch/variability candidate cursors, partial row
   evaluations, hard examples, generated rules and demos, patience state, best

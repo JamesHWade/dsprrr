@@ -35,11 +35,13 @@ output value, or \code{"structured"}, which resolves to a \code{dsprrr_result} w
 promise carries it in its \code{dsprrr_trace_context} attribute. Direct Predict
 calls also record it in the module's traces.}
 
-\item{.history}{Explicit conversation history is not supported by async
-execution; use synchronous \code{\link[=run]{run()}} for scalar root ReAct or RLM continuation.}
+\item{.history}{Optional portable \code{\link[=conversation_history]{conversation_history()}} for explicit
+scalar root \code{\link[=react]{react()}} continuation. Other modules reject explicit
+\code{.history} in async execution.}
 
-\item{.control}{An optional \code{\link[=react_async_control]{react_async_control()}} for cooperative
-cancellation and progress reporting. Supported only for \code{\link[=react]{react()}} modules.}
+\item{.control}{An optional \code{\link[=react_async_control]{react_async_control()}} for progress reporting,
+tool execution concurrency (\code{"sequential"} or \code{"concurrent"}), and
+cooperative or hard cancellation. Supported only for \code{\link[=react]{react()}} modules.}
 
 \item{.cache}{For prediction modules, \code{NULL} follows \code{\link[=configure_cache]{configure_cache()}},
 \code{FALSE} skips caching and \code{TRUE} uses the cache when globally enabled.
@@ -80,10 +82,12 @@ Each direct provider call reserves its resolved Chat until the promise
 settles. A concurrent call using that same Chat is rejected before provider
 work; use separate Chats for overlapping calls.
 
-ReAct modules use ellmer's sequential async tool loop and await their
-structured follow-up when configured. Their optional \code{.control} reports
-progress and supports cooperative cancellation between requests and tools;
-it does not interrupt a request or tool already in progress.
+ReAct modules use ellmer's async tool loop (\code{tool_mode = "sequential"} by
+default, or \code{"concurrent"} via \code{\link[=react_async_control]{react_async_control()}}) and await their
+structured follow-up when configured. They support explicit \code{.history}
+continuation (returning updated \code{metadata$conversation_history}), progress
+reporting, cooperative cancellation via \verb{$cancel()}, and immediate hard
+abort via \verb{$abort()} or \code{abort_mode = "hard"}.
 }
 \examples{
 summarize <- module(signature("text -> summary"))

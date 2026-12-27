@@ -2,30 +2,54 @@
 % Please edit documentation in R/react-async.R
 \name{react_async_control}
 \alias{react_async_control}
-\title{Create cooperative control for asynchronous ReAct execution}
+\title{Create control for asynchronous ReAct execution}
 \usage{
-react_async_control(on_progress = NULL)
+react_async_control(
+  on_progress = NULL,
+  tool_mode = c("sequential", "concurrent"),
+  abort_mode = c("cooperative", "hard")
+)
 }
 \arguments{
 \item{on_progress}{Optional function called with progress event lists.
 Events include a sequence number and trace correlation fields, but never
 include prompts, tool arguments, or reasoning content.}
+
+\item{tool_mode}{How ellmer executes multiple tool calls requested in a
+single assistant turn: \code{"sequential"} (the default) or \code{"concurrent"}.}
+
+\item{abort_mode}{Default cancellation semantics for \verb{$cancel()}:
+\code{"cooperative"} (the default, checks between requests/tools) or \code{"hard"}
+(immediately rejects pending async promises and invokes \verb{$on_abort()}
+teardown handlers). Calling \verb{$abort()} always performs a hard abort.}
 }
 \value{
-A one-invocation control object. Call \verb{$cancel(reason)} to request
-cancellation while a \code{run_async()} promise is pending. Repeated cancel
-requests after the first are ignored.
+A one-invocation control object with methods \verb{$cancel(reason)},
+\verb{$abort(reason)}, \verb{$on_abort(handler)}, \verb{$is_cancelled()},
+\verb{$is_aborted()}, \verb{$cancel_reason()}, \verb{$tool_mode()}, and \verb{$abort_mode()}.
 }
 \description{
-The control can report ordered progress events and request cooperative
-cancellation. Cancellation is checked between provider requests and tool
-calls; it does not interrupt a request or tool that is already running.
+Controls progress reporting, tool execution concurrency (\code{"sequential"} or
+\code{"concurrent"}), and cancellation (\code{"cooperative"} or \code{"hard"}) for
+asynchronous \code{\link[=react]{react()}} execution via \code{\link[=run_async]{run_async()}}.
+
+In \code{"cooperative"} mode (the default), \verb{$cancel()} is checked between
+provider requests and tool calls; it waits for any in-flight request or tool
+to finish before settling. Calling \verb{$abort()} (or \verb{$cancel()} when
+\code{abort_mode = "hard"}) performs an immediate hard abort: it invokes
+registered \verb{$on_abort()} teardown handlers, cleans up Chat hooks and tools,
+records the partial trace, and immediately rejects the pending \code{\link[=run_async]{run_async()}}
+promise without waiting for a stalled async provider or tool promise to
+settle. Note that R cannot preempt a blocking synchronous C/R computation on
+the main thread; register teardown callbacks via \verb{$on_abort()} to terminate
+background processes or async handles.
+
 Progress callback errors reject the async call after cleanup. A failed or
 cancelled call can leave partial native history; requested tool calls and
 actual tool results are recorded separately, without replaying tools.
 }
 \examples{
-control <- react_async_control()
+control <- react_async_control(tool_mode = "concurrent")
 control$is_cancelled()
 control$cancel("User requested a stop")
 control$is_cancelled()
