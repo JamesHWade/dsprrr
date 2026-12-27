@@ -1,5 +1,24 @@
 # dsprrr (development version)
 
+* Added `GRPO()` (Group Relative Policy Optimization) teleprompter and a
+  provider-neutral RL training boundary (`rl_training_backend()`,
+  `rl_jsonl_backend()`) with group-relative advantage normalization, zero-variance
+  group filtering, `OptimizerBudget` accounting, guaranteed backend teardown,
+  and artifact-safe provenance. Validation bypasses the response cache so
+  each score reflects the current policy. Backends that update weights in
+  place can use `snapshot_chat` to preserve the winning policy for inference.
+  Compiled pipelines retain the fallback Chat used by frozen predictors.
+  Training records preserve each call's system prompt, adapter replies
+  and retries, and the full text of ReAct tool observations.
+  Before starting a session, GRPO checks
+  that mutable predictors share one model and endpoint.
+  Policy updates and selected checkpoints now reach the Chats that
+  multi-chain comparison and RLM use to run their predictors.
+  Exporting batches alone keeps the active model in the trial history.
+  GRPO stops if a backend changes models without supplying a Chat for
+  the new policy.
+  When validation is disabled, the recorded trial and score describe the
+  final policy returned by `compile()` (#231).
 * Added `BootstrapFinetune()` teleprompter and a provider-neutral fine-tuning
   backend contract (`finetune_backend()`, `finetune_jsonl_backend()`,
   `finetune_openai_backend()`) for distilling teacher traces into fine-tuned

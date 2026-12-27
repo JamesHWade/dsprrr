@@ -74,6 +74,8 @@ PredictModule <- R6::R6Class(
       prompt <- request$prompt
       llm <- resolve_module_llm(self, .llm = .llm)
       llm <- prepare_chat_for_request(llm, request)
+      collector <- dsprrr_context_get("bootstrap_trace_collector")
+      system_prompt <- graph_rollout_system_prompt(collector, llm)
       turns_before <- batch_chat_turns(llm)
       cache_state <- new.env(parent = emptyenv())
       cache_state$status <- "unknown"
@@ -90,6 +92,7 @@ PredictModule <- R6::R6Class(
       decisions <- module_decisions(self)
       active_adapter <- resolve_module_adapter(self)
       adapter_meta <- NULL
+      adapter_res <- NULL
       result <- tryCatch(
         {
           req_output_type <- decision_request_type(
@@ -235,14 +238,15 @@ PredictModule <- R6::R6Class(
         add_to_global_history(trace_entry, source = "PredictModule")
       }
 
-      collector <- dsprrr_context_get("bootstrap_trace_collector")
       if (is.environment(collector)) {
         graph_record_predictor_trace(
           collector,
           self,
           inputs,
           result,
-          raw_output = if (length(decisions) > 0L) raw_result else NULL
+          raw_output = if (length(decisions) > 0L) raw_result else NULL,
+          system_prompt = system_prompt,
+          adapter_exchanges = adapter_res$exchanges
         )
       }
 

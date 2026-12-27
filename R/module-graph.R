@@ -1836,8 +1836,12 @@ graph_apply_optimization_params <- function(
 
 #' Create a task-local predictor trace collector for graph compilation
 #' @noRd
-new_predictor_trace_collector <- function(target_modules) {
+new_predictor_trace_collector <- function(
+  target_modules,
+  full_trajectory = FALSE
+) {
   collector <- new.env(parent = emptyenv())
+  collector$full_trajectory <- full_trajectory
   collector$targets <- new.env(parent = emptyenv(), hash = TRUE)
   collector$records <- new.env(parent = emptyenv(), hash = TRUE)
   collector$modules <- target_modules
@@ -1863,6 +1867,7 @@ new_predictor_trace_collector <- function(target_modules) {
 #' @noRd
 new_staged_predictor_trace_collector <- function(parent) {
   staged <- new.env(parent = emptyenv())
+  staged$full_trajectory <- parent$full_trajectory
   staged$targets <- parent$targets
   staged$token <- parent$token
   staged$records <- new.env(parent = emptyenv(), hash = TRUE)
@@ -1907,6 +1912,16 @@ clear_predictor_trace_collector <- function(collector) {
   invisible(NULL)
 }
 
+# Only full rollout records need the Chat's own instructions. Snapshot the
+# prepared prompt before the provider or a tool can change the Chat.
+graph_rollout_system_prompt <- function(collector, llm) {
+  if (!is.environment(collector) || !isTRUE(collector$full_trajectory)) {
+    return(NULL)
+  }
+  prompt <- tryCatch(llm$get_system_prompt(), error = function(e) NULL)
+  compose_system_prompt(prompt, prefix = NULL)
+}
+
 #' Record a predictor invocation into an active task-local trace collector
 #' @noRd
 graph_record_predictor_trace <- function(
@@ -1915,7 +1930,10 @@ graph_record_predictor_trace <- function(
   inputs,
   output,
   trajectory = NULL,
-  raw_output = NULL
+  raw_output = NULL,
+  system_prompt = NULL,
+  adapter_exchanges = NULL,
+  react_prompt = NULL
 ) {
   addr <- rlang::obj_address(module)
   path <- if (exists(addr, envir = collector$targets, inherits = FALSE)) {
@@ -1938,6 +1956,13 @@ graph_record_predictor_trace <- function(
     return(invisible(NULL))
   }
   entry <- list(inputs = inputs, output = output)
+  if (!is.null(system_prompt)) {
+    entry$system_prompt <- system_prompt
+  }
+  if (length(adapter_exchanges)) {
+    entry$adapter_exchanges <- adapter_exchanges
+    entry$react_prompt <- react_prompt
+  }
   if (is.list(trajectory) && length(trajectory) > 0L) {
     entry$trajectory <- trajectory
   }
