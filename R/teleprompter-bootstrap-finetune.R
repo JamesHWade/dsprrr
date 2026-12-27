@@ -348,6 +348,53 @@ finetune_format_chat_adapter_output <- function(output, output_type) {
   paste(c(lines, "[[ ## completed ## ]]"), collapse = "\n")
 }
 
+#' Serialize one ellmer Content attachment for chat fine-tuning JSONL records
+#' @noRd
+finetune_serialize_content_part <- function(item) {
+  if (inherits(item, "ellmer::ContentImageRemote")) {
+    image_url <- list(url = S7::prop(item, "url"))
+    detail <- tryCatch(S7::prop(item, "detail"), error = function(e) NULL)
+    if (is.character(detail) && length(detail) == 1L && nzchar(detail)) {
+      image_url$detail <- detail
+    }
+    return(list(type = "image_url", image_url = image_url))
+  }
+  if (inherits(item, "ellmer::ContentImageInline")) {
+    mime <- S7::prop(item, "type")
+    data <- S7::prop(item, "data")
+    return(list(
+      type = "image_url",
+      image_url = list(url = paste0("data:", mime, ";base64,", data))
+    ))
+  }
+  if (inherits(item, "ellmer::ContentPDF")) {
+    mime <- tryCatch(S7::prop(item, "type"), error = function(e) {
+      "application/pdf"
+    })
+    data <- S7::prop(item, "data")
+    filename <- tryCatch(S7::prop(item, "filename"), error = function(e) {
+      "document.pdf"
+    })
+    return(list(
+      type = "file",
+      file = list(
+        filename = filename,
+        file_data = paste0("data:", mime, ";base64,", data)
+      )
+    ))
+  }
+  if (inherits(item, "ellmer::ContentText")) {
+    return(list(type = "text", text = S7::prop(item, "text")))
+  }
+  cli::cli_abort(
+    c(
+      "Unsupported multimodal attachment {.cls {class(item)[1L]}} for training record export",
+      "i" = "Supported attachments are {.cls ellmer::ContentImageRemote}, {.cls ellmer::ContentImageInline}, {.cls ellmer::ContentPDF}, and {.cls ellmer::ContentText}."
+    ),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+}
+
 #' Format a predictor trace into one chat-SFT training record
 #' @noRd
 finetune_format_chat_record <- function(
@@ -445,6 +492,17 @@ finetune_format_chat_record <- function(
     }
   }
 
+  content_inputs <- unname(Filter(is_content_input, inputs))
+  user_msg_content <- if (length(content_inputs) > 0L) {
+    parts <- c(
+      list(list(type = "text", text = user_content)),
+      lapply(content_inputs, finetune_serialize_content_part)
+    )
+    I(parts)
+  } else {
+    user_content
+  }
+
   messages <- list()
   if (
     is.character(system_content) &&
@@ -459,7 +517,7 @@ finetune_format_chat_record <- function(
   }
   messages[[length(messages) + 1L]] <- list(
     role = "user",
-    content = user_content
+    content = user_msg_content
   )
   messages[[length(messages) + 1L]] <- list(
     role = "assistant",

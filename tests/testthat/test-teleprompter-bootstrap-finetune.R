@@ -967,6 +967,49 @@ test_that("BootstrapFinetune unwraps list-column cells and validates teacher/stu
   )))
   expect_length(captured_list, 1L)
 
+  # Exported user message preserves multimodal image attachment parts
+  user_msg_parts <- captured_list[[1L]]$messages[[1L]]$content
+  expect_true(is.list(user_msg_parts))
+  expect_length(user_msg_parts, 2L)
+  expect_identical(user_msg_parts[[1L]]$type, "text")
+  expect_identical(user_msg_parts[[2L]]$type, "image_url")
+  expect_identical(
+    user_msg_parts[[2L]]$image_url$url,
+    "https://example.com/pic.png"
+  )
+  expect_identical(user_msg_parts[[2L]]$image_url$detail, "auto")
+
+  # Inline image and PDF attachments also serialize cleanly, while unknown Content rejects
+  inline_img <- ellmer::ContentImageInline("image/png", "AAAA")
+  pdf_doc <- ellmer::ContentPDF("application/pdf", "JVBERg==", "doc.pdf")
+  rec_mm <- dsprrr:::finetune_format_chat_record(
+    mod_list,
+    inputs = list(tags = "x", image = inline_img, doc = pdf_doc),
+    output = list(answer = "ok")
+  )
+  mm_parts <- rec_mm$messages[[1L]]$content
+  expect_identical(mm_parts[[2L]]$type, "image_url")
+  expect_identical(mm_parts[[2L]]$image_url$url, "data:image/png;base64,AAAA")
+  expect_identical(mm_parts[[3L]]$type, "file")
+  expect_identical(mm_parts[[3L]]$file$filename, "doc.pdf")
+  expect_identical(
+    mm_parts[[3L]]$file$file_data,
+    "data:application/pdf;base64,JVBERg=="
+  )
+
+  unsupported_content <- structure(
+    list(),
+    class = c("CustomContent", "ellmer::Content")
+  )
+  expect_error(
+    dsprrr:::finetune_format_chat_record(
+      mod_list,
+      inputs = list(tags = "x", image = unsupported_content),
+      output = list(answer = "ok")
+    ),
+    class = "dsprrr_optimizer_ineligible_error"
+  )
+
   # 2. Same decision kind but mismatched choice options / score levels are rejected upfront
   student_choice <- module(signature(
     inputs = list(input("text")),
