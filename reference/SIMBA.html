@@ -216,7 +216,13 @@ across searches, use <code><a href="clear_cache.html">clear_cache()</a></code> f
 <code>optimizer_control(checkpoint_path = ..., resume = TRUE)</code>. Checkpoints
 persist baseline rows, step/minibatch/variability candidate cursors,
 partial row evaluations, hard examples, generated rules and demos, patience
-state, best program, lineage, and RNG state.</p><div class="section">
+state, best program, lineage, and RNG state. A partially scored candidate
+appears in <code>optimization_result()$trials</code> with <code>complete = FALSE</code>. Resuming
+updates the same trial. Only completed candidates can replace the baseline.</p>
+<p>Resume with the same task and prompt Chats, including their settings,
+system prompts, and initial conversation. If SIMBA cannot inspect a Chat
+reliably, register it in <code>checkpoint_registry</code>. Use a new registry ID
+whenever the registered Chat's behavior or starting context changes.</p><div class="section">
 <h3 id="differences-from-dspy-s-simba">Differences from DSPy's SIMBA<a class="anchor" aria-label="anchor" href="#differences-from-dspy-s-simba"></a></h3>
 
 

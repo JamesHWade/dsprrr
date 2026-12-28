@@ -123,7 +123,10 @@
   [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md),
   persisting baseline rows, step/minibatch/variability candidate
   cursors, partial row evaluations, hard examples, generated rules and
-  demos, patience state, best program, lineage, and RNG state
+  demos, patience state, best program, lineage, and RNG state. Resume
+  checks the starting Chat settings and history. Partially scored
+  candidates keep their trial IDs on resume and can win only after
+  scoring completes
   ([\#207](https://github.com/JamesHWade/dsprrr/issues/207)).
 - Added fine-grained deterministic checkpoint resume to
   [`COPRO()`](https://jameshwade.github.io/dsprrr/reference/COPRO.md),

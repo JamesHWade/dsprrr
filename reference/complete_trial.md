@@ -59,10 +59,10 @@ result <- eval_program(program, data, metric_exact_match(field = "answer"))
 trial <- create_trial("my-search", params = list(variant = "baseline"))
 complete_trial(trial, result)
 #> 
-#> ── Trial: trial_20261227_215332_oku3gs 
+#> ── Trial: trial_20261228_204104_oku3gs 
 #> ✔ Status: completed
 #> Optimizer: my-search
 #> Params: variant
 #> Score: 1
-#> Started: 2026-12-27 21:53:32
+#> Started: 2026-12-28 20:41:04
 ```

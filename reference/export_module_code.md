@@ -76,7 +76,7 @@ Other persistence:
 mod <- module(signature("text -> sentiment"))
 path <- tempfile(fileext = ".R")
 export_module_code(mod, name = "sentiment_mod", file = path)
-#> Module code written to /tmp/RtmpzDRrtY/file1bdc79b478ff.R
+#> Module code written to /tmp/RtmpG8QXH3/file1b1f5cb9071d.R
 
 # Running the file rebuilds the program
 source(path)
