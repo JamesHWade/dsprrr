@@ -411,7 +411,8 @@ optimizer_checkpoint_effective_runtime_identity <- function(
   program,
   .llm = NULL,
   registry = list(),
-  path = "effective_runtime"
+  path = "effective_runtime",
+  identify = optimizer_checkpoint_runtime_identity
 ) {
   if (!inherits(program, "Module")) {
     cli::cli_abort(
@@ -422,7 +423,7 @@ optimizer_checkpoint_effective_runtime_identity <- function(
   if (!is.null(.llm)) {
     return(list(
       kind = "override",
-      runtime = optimizer_checkpoint_runtime_identity(
+      runtime = identify(
         .llm,
         registry,
         paste0(path, ".override")
@@ -447,7 +448,7 @@ optimizer_checkpoint_effective_runtime_identity <- function(
     }
     list(
       path = graph$path[[i]],
-      runtime = optimizer_checkpoint_runtime_identity(
+      runtime = identify(
         effective,
         registry,
         paste0(path, ".", graph$path[[i]])

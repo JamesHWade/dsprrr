@@ -44,7 +44,14 @@
 #' `optimizer_control(checkpoint_path = ..., resume = TRUE)`. Checkpoints
 #' persist baseline rows, step/minibatch/variability candidate cursors,
 #' partial row evaluations, hard examples, generated rules and demos, patience
-#' state, best program, lineage, and RNG state.
+#' state, best program, lineage, and RNG state. A partially scored candidate
+#' appears in `optimization_result()$trials` with `complete = FALSE`. Resuming
+#' updates the same trial. Only completed candidates can replace the baseline.
+#'
+#' Resume with the same task and prompt Chats, including their settings,
+#' system prompts, and initial conversation. If SIMBA cannot inspect a Chat
+#' reliably, register it in `checkpoint_registry`. Use a new registry ID
+#' whenever the registered Chat's behavior or starting context changes.
 #'
 #' ## Differences from DSPy's SIMBA
 #'
@@ -1168,6 +1175,29 @@ simba_trial_records_tibble <- function(records) {
   )
 }
 
+simba_checkpoint_chat_identity <- function(chat, registry, path) {
+  if (!is.null(artifact_registry_find(chat, registry))) {
+    return(optimizer_checkpoint_runtime_identity(chat, registry, path))
+  }
+  fingerprint <- tryCatch(
+    cache_chat_fingerprint(chat),
+    error = function(e) {
+      cli::cli_abort(
+        c(
+          "Cannot identify the Chat at {.field {path}} for SIMBA checkpointing",
+          "i" = "Register it in {.arg checkpoint_registry} with a stable ID."
+        ),
+        class = "dsprrr_optimizer_checkpoint_fingerprint_error",
+        parent = e
+      )
+    }
+  )
+  list(
+    kind = "ellmer_chat_v1",
+    request_sha256 = optimizer_checkpoint_hash(fingerprint)
+  )
+}
+
 compile_simba_checkpointed <- function(
   teleprompter,
   program,
@@ -1189,10 +1219,11 @@ compile_simba_checkpointed <- function(
     program,
     .llm = .llm,
     registry = runtime_registry,
-    path = "task_runtime"
+    path = "task_runtime",
+    identify = simba_checkpoint_chat_identity
   )
   prompt_runtime <- if (!is.null(teleprompter@prompt_model)) {
-    optimizer_checkpoint_runtime_identity(
+    simba_checkpoint_chat_identity(
       teleprompter@prompt_model,
       registry = runtime_registry,
       path = "prompt_model"
@@ -1807,22 +1838,31 @@ compile_simba_checkpointed <- function(
           budget,
           candidate_unit_id
         )
+        score <- eval_result@mean_score
+        if (length(state$active_eval_rows)) {
+          # Only the current path can have an unfinished candidate. Keep
+          # its ID when resuming, even across multiple budget increases.
+          last <- length(state$trial_records)
+          prior <- if (last > 0L) state$trial_records[[last]]
+          continuing <- isFALSE(prior$complete) &&
+            identical(prior$step, step) &&
+            identical(prior$module_path, path)
+          trial_id <- if (continuing) last else last + 1L
+          state$trial_records[[trial_id]] <- list(
+            trial_id = trial_id,
+            step = step,
+            module_path = path,
+            score = score,
+            complete = candidate_complete,
+            rule = if (path_rule_applied) state$rule_text else NA_character_,
+            demos_added = length(new_demos)
+          )
+        }
         if (!candidate_complete) {
           step_stopped_incomplete <- TRUE
           save_checkpoint()
           break
         }
-
-        score <- eval_result@mean_score
-        state$trial_records[[length(state$trial_records) + 1L]] <- list(
-          trial_id = length(state$trial_records) + 1L,
-          step = step,
-          module_path = path,
-          score = score,
-          complete = candidate_complete,
-          rule = if (path_rule_applied) state$rule_text else NA_character_,
-          demos_added = length(new_demos)
-        )
 
         if (
           !is.na(score) &&

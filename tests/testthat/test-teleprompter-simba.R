@@ -538,6 +538,78 @@ test_that("SIMBA preserves and reports a complete baseline over a biased partial
   expect_length(dsprrr:::read_trials_jsonl(trials_path), 0L)
 })
 
+test_that("SIMBA checks unregistered Chat settings and history before resume", {
+  local_reset_cache()
+  calls <- new.env(parent = emptyenv())
+  calls$n <- 0L
+  local_cache_openai_backend(calls)
+  path <- file.path(local_private_storage_dir(), "simba.rds")
+  program <- module(signature("question -> answer"))
+  data <- data.frame(question = c("q1", "q2", "q3"), answer = "ok")
+  chat <- function(
+    prompt = "private instruction",
+    history = "private context",
+    temp = 0.4
+  ) {
+    llm <- cache_real_chat(
+      initial_turns = list(
+        ellmer::UserTurn(history),
+        ellmer::AssistantTurn("OK")
+      ),
+      system_prompt = prompt
+    )
+    ellmer_chat_set_runtime_params(llm, list(temperature = temp))
+    llm
+  }
+  fit <- function(task = chat(), prompt = chat(), resume = TRUE) {
+    compile(
+      program,
+      SIMBA(
+        metric = metric_exact_match(field = "answer"),
+        prompt_model = prompt
+      ),
+      data,
+      .llm = task,
+      control = optimizer_control(
+        checkpoint_path = path,
+        resume = resume,
+        max_metric_calls = if (resume) 2L else 1L
+      )
+    )
+  }
+  first <- fit(resume = FALSE)
+  expect_identical(optimization_result(first)$status, "partial")
+  expect_identical(calls$n, 1L)
+  cfg <- optimizer_checkpoint_read(path)$compatibility$config
+  expect_false(any(grepl(
+    "private instruction|private context|dummy-key",
+    unlist(cfg)
+  )))
+
+  for (changed in list(
+    chat(prompt = "changed"),
+    chat(history = "changed"),
+    chat(temp = 0.9)
+  )) {
+    expect_error(
+      fit(task = changed),
+      class = "dsprrr_optimizer_checkpoint_incompatible"
+    )
+  }
+  expect_error(
+    fit(prompt = chat(temp = 0.9)),
+    class = "dsprrr_optimizer_checkpoint_incompatible"
+  )
+  expect_error(
+    fit(task = new_test_chat()),
+    class = "dsprrr_optimizer_checkpoint_fingerprint_error"
+  )
+  expect_identical(calls$n, 1L)
+  resumed <- fit()
+  expect_identical(optimization_result(resumed)$budget$metric_calls, 2L)
+  expect_identical(calls$n, 2L)
+})
+
 test_that("SIMBA checkpoint resumes across baseline, variability, rule, and candidate rows with exact parity", {
   local_reset_cache()
   configure_cache(enable = FALSE)
@@ -706,6 +778,38 @@ test_that("SIMBA checkpoint resumes across baseline, variability, rule, and cand
   expect_identical(optimization_result(p3)$status, "partial")
   expect_identical(res_chats$rule_calls$n, 1L)
   expect_identical(res_chats$task_calls$n, 8L)
+  partial <- optimization_result(p3)
+  expect_identical(partial$trials$complete, c(TRUE, FALSE))
+  expect_equal(partial$trials$score, c(0, 1))
+  expect_identical(partial$best_trial, 1L)
+  expect_identical(p3$signature@instructions, "Baseline")
+
+  ordinary_chats <- make_chats()
+  ordinary <- compile(
+    program,
+    make_optimizer(ordinary_chats),
+    dataset,
+    .llm = ordinary_chats$task_chat,
+    control = optimizer_control(max_metric_calls = 8L)
+  )
+  expect_identical(optimization_result(ordinary)$best_trial, partial$best_trial)
+  expect_identical(optimization_result(ordinary)$trials, partial$trials)
+
+  # A second stop updates the same candidate without scoring any row twice.
+  p4 <- compile(
+    program,
+    tp_res,
+    dataset,
+    .llm = res_chats$task_chat,
+    control = optimizer_control(
+      checkpoint_path = res_path,
+      checkpoint_registry = res_registry,
+      resume = TRUE,
+      max_metric_calls = 9L
+    )
+  )
+  expect_identical(optimization_result(p4)$trials, partial$trials)
+  expect_identical(res_chats$task_calls$n, 9L)
 
   # Stage 4: raise limits and finish
   resumed <- compile(
@@ -731,6 +835,9 @@ test_that("SIMBA checkpoint resumes across baseline, variability, rule, and cand
   expect_identical(resumed_res$trials, full_res$trials)
   expect_identical(resumed_res$lineage, full_res$lineage)
   expect_identical(resumed_res$budget[counts], full_res$budget[counts])
+  expect_identical(resumed_res$trials$trial_id, c(1L, 2L))
+  expect_identical(resumed_res$trials$complete, c(TRUE, TRUE))
+  expect_identical(resumed_res$best_trial, 2L)
   expect_identical(res_chats$task_calls$n, full_chats$task_calls$n)
   expect_identical(res_chats$rule_calls$n, full_chats$rule_calls$n)
   expect_identical(res_chats$task_calls$prompts, full_chats$task_calls$prompts)

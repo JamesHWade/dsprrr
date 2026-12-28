@@ -98,7 +98,14 @@ Fine-grained deterministic checkpoint resume is supported via
 \code{optimizer_control(checkpoint_path = ..., resume = TRUE)}. Checkpoints
 persist baseline rows, step/minibatch/variability candidate cursors,
 partial row evaluations, hard examples, generated rules and demos, patience
-state, best program, lineage, and RNG state.
+state, best program, lineage, and RNG state. A partially scored candidate
+appears in \code{optimization_result()$trials} with \code{complete = FALSE}. Resuming
+updates the same trial. Only completed candidates can replace the baseline.
+
+Resume with the same task and prompt Chats, including their settings,
+system prompts, and initial conversation. If SIMBA cannot inspect a Chat
+reliably, register it in \code{checkpoint_registry}. Use a new registry ID
+whenever the registered Chat's behavior or starting context changes.
 \subsection{Differences from DSPy's SIMBA}{
 
 This is an adapted implementation. It mines hard examples and asks a model
