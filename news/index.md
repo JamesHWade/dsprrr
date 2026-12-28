@@ -163,7 +163,10 @@
   (`tokens`, `cost`, `model`, `prompt`, `confidence`, `probabilities`,
   `decisions`) in
   [`module_fn()`](https://jameshwade.github.io/dsprrr/reference/module_fn.md)
-  traces ([\#188](https://github.com/JamesHWade/dsprrr/issues/188)).
+  traces. Without an explicit total,
+  [`module_fn()`](https://jameshwade.github.io/dsprrr/reference/module_fn.md)
+  reports total tokens only when both input and output counts are known
+  ([\#188](https://github.com/JamesHWade/dsprrr/issues/188)).
 - Added a unified `Embedder` abstraction (`Embedder`,
   [`embedder()`](https://jameshwade.github.io/dsprrr/reference/embedder.md),
   [`embed()`](https://jameshwade.github.io/dsprrr/reference/embed.md),

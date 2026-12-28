@@ -261,8 +261,8 @@ log$as_tibble()[, c("trial_id", "status", "mean_score")]
 #> # A tibble: 2 × 3
 #>   trial_id                     status  mean_score
 #>   <chr>                        <chr>        <dbl>
-#> 1 trial_20261228_204044_wl4die pending         NA
-#> 2 trial_20261228_204044_exombe pending         NA
+#> 1 trial_20261228_205201_wl4die pending         NA
+#> 2 trial_20261228_205201_exombe pending         NA
 
 # See example(load_trial_log) to persist and reopen a log.
 ```
