@@ -89,7 +89,8 @@
   `/v1/systemone`) mapping signature fields to `choice`, `noul`, and `score`
   primitives, and enabled structured `.metadata` telemetry (`tokens`, `cost`,
   `model`, `prompt`, `confidence`, `probabilities`, `decisions`) in
-  `module_fn()` traces (#188).
+  `module_fn()` traces. Without an explicit total, `module_fn()` reports
+  total tokens only when both input and output counts are known (#188).
 * Added a unified `Embedder` abstraction (`Embedder`, `embedder()`, `embed()`,
   `as_vectorizer()`) with batching, per-text in-memory caching, L2
   normalization, `ragnar::embed_*()` provider routing, and first-class support
