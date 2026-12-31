@@ -2778,9 +2778,9 @@ test_that("provider fingerprints include Model params without deprecated props",
   cold <- dsprrr:::apply_chat_params(chat, list(temperature = 0))
   warm <- dsprrr:::apply_chat_params(chat, list(temperature = 1))
 
-  expect_no_warning(
-    cold_fingerprint <- dsprrr:::cache_provider_fingerprint(cold)
-  )
+  cold_fingerprint <- expect_no_warning(expect_no_deprecation(
+    dsprrr:::cache_provider_fingerprint(cold)
+  ))
   warm_fingerprint <- dsprrr:::cache_provider_fingerprint(warm)
 
   expect_identical(cold_fingerprint$model, "model-a")
