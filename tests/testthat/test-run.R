@@ -329,7 +329,7 @@ test_that("only edits to runtime settings are kept in step", {
     0.8
   )
 
-  # Whole configs are stored as given, whatever the config held before.
+  # A config that also adds or drops other fields is stored as given.
   replacements <- list(
     list(),
     list(temperature = 0.2),
@@ -341,6 +341,32 @@ test_that("only edits to runtime settings are kept in step", {
     list(params = list())
   )
   for (config in replacements) {
+    expect_identical(stored(config), config)
+  }
+})
+
+test_that("edits inside params leave the other direct settings alone", {
+  previous <- list(
+    temperature = 0.4,
+    params = list(temperature = 0.6),
+    .module_kind = "predict"
+  )
+  stored <- function(new) dsprrr:::sync_runtime_params(previous, new)
+
+  with_seed <- previous
+  with_seed$params$seed <- 1L
+  without_temperature <- previous
+  without_temperature$params$temperature <- NULL
+  without_params <- previous
+  without_params$params <- NULL
+  reordered <- previous[c("temperature", ".module_kind", "params")]
+
+  for (config in list(
+    with_seed,
+    without_temperature,
+    without_params,
+    reordered
+  )) {
     expect_identical(stored(config), config)
   }
 })

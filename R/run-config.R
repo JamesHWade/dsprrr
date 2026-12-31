@@ -68,8 +68,8 @@ normalize_module_config <- function(config) {
 #' `config$temperature` and `config$params$temperature` name one setting, and
 #' requests read `params` first. An edit that changes only direct settings
 #' updates the values `params` already holds. An edit that changes only
-#' `params` updates the matching direct settings. Any other assignment, such
-#' as a whole new config, is stored as given.
+#' `params` updates the direct copies of the values it changed; removing a value
+#' from `params` leaves the direct copy. Any other assignment is stored as given.
 #' @noRd
 sync_runtime_params <- function(old, new) {
   if (!is.list(old) || !is.list(new) || !is.list(new[["params"]])) {
@@ -90,9 +90,10 @@ sync_runtime_params <- function(old, new) {
       }
     }
   } else if (same_except("params")) {
+    old_params <- as.list(old[["params"]])
     for (name in intersect(settings, names(new))) {
       value <- new[["params"]][[name]]
-      if (!is.null(value)) {
+      if (!is.null(value) && !identical(old_params[[name]], value)) {
         new[[name]] <- value
       }
     }
