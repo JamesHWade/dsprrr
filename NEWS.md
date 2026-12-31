@@ -1,13 +1,13 @@
 # dsprrr (development version)
 
-* `BootstrapFewShot()` and `MIPROv2()` no longer stop after the first
-  bootstrap call when `optimizer_control()` caps provider calls or tokens.
 * The Shiny demo highlights the current investigation phase with a ring
   in the phase color (#331).
 * RLM replay now evaluates nested calls such as `note(llm_query(q))`
   in execution order in both `run()` and `run_async()` (#326).
 * `COPRO()` and `SIMBA()` report the trial that produced the selected
   program, even after a partial evaluation or with statistics off (#318).
+* `BootstrapFewShot()` and `MIPROv2()` no longer stop after the first
+  bootstrap call when `optimizer_control()` caps provider calls or tokens.
 * `SIMBA()` records completed steps in ordinary and resumed searches (#327).
 * `finetune_jsonl_backend()` and `rl_jsonl_backend()` now publish complete
   files under distinct paths when a label or step number is reused (#319).
