@@ -740,26 +740,27 @@ Module <- R6::R6Class(
         ))
       }
 
+      # A sum is NA when any trace's count is unknown.
       all_tokens <- vapply(
         traces,
         function(trace) {
           tokens <- trace_tokens(trace)
           c(
-            input = tokens$input_tokens %||% 0,
-            output = tokens$output_tokens %||% 0,
-            cached = tokens$cached_input_tokens %||% 0
+            input = tokens$input_tokens,
+            output = tokens$output_tokens,
+            cached = tokens$cached_input_tokens,
+            total = tokens$total_tokens
           )
         },
-        numeric(3)
+        numeric(4)
       )
 
       list(
         n_traces = length(traces),
-        total_input_tokens = sum(all_tokens["input", ], na.rm = TRUE),
-        total_output_tokens = sum(all_tokens["output", ], na.rm = TRUE),
-        total_cached_tokens = sum(all_tokens["cached", ], na.rm = TRUE),
-        total_tokens = sum(all_tokens["input", ], na.rm = TRUE) +
-          sum(all_tokens["output", ], na.rm = TRUE),
+        total_input_tokens = sum(all_tokens["input", ]),
+        total_output_tokens = sum(all_tokens["output", ]),
+        total_cached_tokens = sum(all_tokens["cached", ]),
+        total_tokens = sum(all_tokens["total", ]),
         total_duration_s = sum(
           vapply(
             traces,
@@ -858,7 +859,7 @@ Module <- R6::R6Class(
         cli::cli_h3("Traces")
         cli::cli_text("  {trace_summary$n_traces} trace{?s} recorded")
         cli::cli_text(
-          "  Total tokens: {trace_summary$total_tokens} (in: {trace_summary$total_input_tokens}, out: {trace_summary$total_output_tokens})"
+          "  Total tokens: {format_trace_tokens(trace_summary$total_tokens)} (in: {format_trace_tokens(trace_summary$total_input_tokens)}, out: {format_trace_tokens(trace_summary$total_output_tokens)})"
         )
         if (!is.na(trace_summary$total_cost) && trace_summary$total_cost > 0) {
           cli::cli_text(
@@ -939,7 +940,7 @@ Module <- R6::R6Class(
       # Show trace summary
       trace_summary <- self$trace_summary()
       cli::cli_text(
-        "  Traces: {trace_summary$n_traces} call(s), {trace_summary$total_tokens} tokens"
+        "  Traces: {trace_summary$n_traces} call(s), {format_trace_tokens(trace_summary$total_tokens)} tokens"
       )
       if (
         !is.null(trace_summary$total_cost) &&

@@ -348,6 +348,9 @@ AssertModule <- R6::R6Class(
         assertions_passed = best_assertion_result$all_passed,
         n_hard_failed = best_assertion_result$n_hard_failed,
         n_soft_failed = best_assertion_result$n_soft_failed,
+        input_tokens = usage$input_tokens,
+        output_tokens = usage$output_tokens,
+        cached_input_tokens = usage$cached_input_tokens,
         total_tokens = usage$total_tokens,
         cost = usage$cost,
         provider_calls = usage$provider_calls,
@@ -366,6 +369,8 @@ AssertModule <- R6::R6Class(
           module_errors = module_errors,
           n_attempts = length(attempts),
           assertions_passed = best_assertion_result$all_passed,
+          tokens = usage[token_usage_fields],
+          cost = usage$cost,
           model = best_metadata$model
         )
         self$state$traces <- append(self$state$traces, list(trace_entry))

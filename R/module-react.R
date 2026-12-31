@@ -892,7 +892,7 @@ ReactModule <- R6::R6Class(
         cli::cli_h3("Traces")
         cli::cli_text("  {trace_summary$n_traces} trace{?s} recorded")
         cli::cli_text(
-          "  Total tokens: {trace_summary$total_tokens} (in: {trace_summary$total_input_tokens}, out: {trace_summary$total_output_tokens})"
+          "  Total tokens: {format_trace_tokens(trace_summary$total_tokens)} (in: {format_trace_tokens(trace_summary$total_input_tokens)}, out: {format_trace_tokens(trace_summary$total_output_tokens)})"
         )
         if (!is.na(trace_summary$total_cost) && trace_summary$total_cost > 0) {
           cli::cli_text(

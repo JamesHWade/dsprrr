@@ -335,7 +335,9 @@ PipelineModule <- R6::R6Class(
           step_inputs = step_inputs,
           step_outputs = step_outputs,
           step_metadata = all_metadata,
-          aggregated = aggregated_metadata
+          aggregated = aggregated_metadata,
+          tokens = aggregated_metadata[token_usage_fields],
+          cost = aggregated_metadata$cost
         )
         self$state$traces <- append(self$state$traces, list(trace_entry))
       }
@@ -500,7 +502,9 @@ PipelineModule <- R6::R6Class(
       if (trace_summary$n_traces > 0) {
         cli::cli_h3("Traces")
         cli::cli_text("  {trace_summary$n_traces} trace{?s} recorded")
-        cli::cli_text("  Total tokens: {trace_summary$total_tokens}")
+        cli::cli_text(
+          "  Total tokens: {format_trace_tokens(trace_summary$total_tokens)}"
+        )
         if (!is.na(trace_summary$total_cost) && trace_summary$total_cost > 0) {
           cli::cli_text(
             "  Total cost: ${format(trace_summary$total_cost, digits = 4)}"
@@ -705,6 +709,9 @@ PipelineModule <- R6::R6Class(
       list(
         timestamp = Sys.time(),
         n_steps = length(step_metadata),
+        input_tokens = usage$input_tokens,
+        output_tokens = usage$output_tokens,
+        cached_input_tokens = usage$cached_input_tokens,
         total_tokens = usage$total_tokens,
         cost = usage$cost,
         provider_calls = usage$provider_calls,

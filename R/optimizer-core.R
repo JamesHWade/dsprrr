@@ -878,7 +878,9 @@ print_eval_result <- function(x, ...) {
     cli::cli_alert_warning("{.field Errors}: {x@n_errors}")
   }
 
-  if (x@total_tokens > 0) {
+  if (is.na(x@total_tokens)) {
+    cli::cli_text("{.field Tokens}: unknown")
+  } else if (x@total_tokens > 0) {
     cli::cli_text("{.field Tokens}: {x@total_tokens}")
   }
 

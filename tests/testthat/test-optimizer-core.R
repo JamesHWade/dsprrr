@@ -810,3 +810,17 @@ test_that("read_trials_jsonl handles malformed JSON gracefully", {
   expect_equal(trials[[1]]@trial_id, "valid_1")
   expect_equal(trials[[2]]@trial_id, "valid_2")
 })
+
+test_that("multi-epoch evaluation keeps unknown token usage unknown", {
+  result <- eval_program(
+    module(signature("question -> answer")),
+    data.frame(question = "q", answer = "a"),
+    metric = metric_exact_match(field = "answer"),
+    .llm = new_test_chat(),
+    epochs = 2L,
+    .cache = FALSE
+  )
+  expect_identical(result@total_tokens, NA_integer_)
+  expect_true(result@token_usage_unknown)
+  expect_match(cli::cli_fmt(print(result)), "Tokens: unknown", all = FALSE)
+})

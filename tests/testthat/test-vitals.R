@@ -973,6 +973,17 @@ test_that("as_vitals_cost converts session_cost to vitals format", {
   expect_equal(unique(result$source), "solver")
 })
 
+test_that("as_vitals_cost keeps unknown trace token counts unknown", {
+  result <- as_vitals_cost(data.frame(
+    model = c("gpt-6-luna", "gpt-6-luna", NA),
+    input_tokens = c(8L, NA, 5L),
+    output_tokens = c(2L, 3L, 1L),
+    cost = c(0.01, 0.01, 0)
+  ))
+  expect_identical(unname(result$input), c(NA, 5L))
+  expect_identical(unname(result$output), c(5L, 1L))
+})
+
 test_that("as_vitals_cost respects source parameter", {
   mock_session_cost <- structure(
     list(

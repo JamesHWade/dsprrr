@@ -20,6 +20,7 @@ aggregate_module_usage_metadata <- function(
     return(list(
       input_tokens = NA_real_,
       output_tokens = NA_real_,
+      cached_input_tokens = NA_real_,
       total_tokens = NA_real_,
       provider_calls = NA_integer_,
       cost = NA_real_
@@ -30,11 +31,14 @@ aggregate_module_usage_metadata <- function(
     return(list(
       input_tokens = 0,
       output_tokens = 0,
+      cached_input_tokens = 0,
       total_tokens = 0,
       provider_calls = 0L,
       cost = 0
     ))
   }
+
+  metadata <- lapply(metadata, fill_unused_tokens)
 
   usage_scalar <- function(value, whole = FALSE) {
     if (
@@ -87,6 +91,7 @@ aggregate_module_usage_metadata <- function(
   list(
     input_tokens = usage_sum("input_tokens", whole = TRUE),
     output_tokens = usage_sum("output_tokens", whole = TRUE),
+    cached_input_tokens = usage_sum("cached_input_tokens", whole = TRUE),
     total_tokens = usage_sum("total_tokens", whole = TRUE),
     provider_calls = provider_calls,
     cost = usage_sum("cost")
@@ -319,6 +324,9 @@ EnsembleModule <- R6::R6Class(
         n_successful = length(outputs),
         n_errors = n_errors,
         provider_calls = usage$provider_calls,
+        input_tokens = usage$input_tokens,
+        output_tokens = usage$output_tokens,
+        cached_input_tokens = usage$cached_input_tokens,
         total_tokens = usage$total_tokens,
         cost = usage$cost,
         latency_ms = latency_ms
@@ -334,6 +342,8 @@ EnsembleModule <- R6::R6Class(
           n_modules = length(self$modules),
           n_successful = length(outputs),
           n_errors = n_errors,
+          tokens = usage[token_usage_fields],
+          cost = usage$cost,
           model = model
         )
         self$state$traces <- append(self$state$traces, list(trace_entry))

@@ -23,6 +23,11 @@ when a cost is unknown). For a module with traces, it also has
 tokens, cost and latency, and the calls per model. Printing the result
 gives a short report.
 
+Token totals count each traced model call once, including calls that ensembles,
+pipelines and other composite modules make. A total is \code{NA} if any trace's
+count is unknown. A trace without a model call, such as a cached response,
+counts as zero. The average per request uses only traces with a known count.
+
 Total row latency is \code{NA} if any row lacks a measurement. The average
 uses only measured rows and is \code{NA} if there are none. Concurrent calls
 can overlap, so the sum of row latencies can exceed elapsed time.

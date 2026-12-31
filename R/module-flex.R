@@ -1733,7 +1733,9 @@ flex_predictor_trace_event <- function(
 }
 
 flex_aggregate_step_usage <- function(step_metadata) {
-  metadata <- lapply(step_metadata, `[[`, "metadata")
+  metadata <- lapply(step_metadata, function(step) {
+    fill_unused_tokens(step$metadata)
+  })
   sum_field <- function(field, integer = FALSE) {
     values <- vapply(
       metadata,

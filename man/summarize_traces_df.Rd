@@ -23,6 +23,9 @@ frame. It is the data frame version of \code{\link[=summarize_traces]{summarize_
 module; use it for traces exported with \code{\link[=export_traces]{export_traces()}} or converted from
 vitals with \code{\link[=as_dsprrr_traces]{as_dsprrr_traces()}}.
 
+A token total is \code{NA} if any row's count is unknown. The average per request
+uses only rows with a known count.
+
 Total row latency is \code{NA} if any row lacks a measurement. The average
 uses only measured rows and is \code{NA} if there are none. Concurrent calls
 can overlap, so the sum of row latencies can exceed elapsed time.

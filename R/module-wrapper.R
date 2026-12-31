@@ -288,6 +288,9 @@ wrapper_run_attempts <- function(
       list(feedback_count = length(feedback_history))
     },
     list(
+      input_tokens = usage$input_tokens,
+      output_tokens = usage$output_tokens,
+      cached_input_tokens = usage$cached_input_tokens,
       total_tokens = usage$total_tokens,
       cost = usage$cost,
       provider_calls = usage$provider_calls,
@@ -310,6 +313,8 @@ wrapper_run_attempts <- function(
         n_attempts = length(attempts),
         best_score = best_score,
         threshold = self$threshold,
+        tokens = usage[token_usage_fields],
+        cost = usage$cost,
         model = best_metadata$model
       )
     )

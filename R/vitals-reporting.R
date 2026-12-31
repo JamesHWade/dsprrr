@@ -28,8 +28,8 @@ empty_vitals_cost <- function() {
 #' @param ... Unused.
 #'
 #' @return A tibble with columns `source`, `provider` (guessed from the model
-#'   name), `model`, `input` and `output` (token counts), and `price` (text
-#'   such as `"$0.01"`).
+#'   name), `model`, `input` and `output` (token counts, `NA` when unknown),
+#'   and `price` (text such as `"$0.01"`).
 #'
 #' @family integrations
 #' @export
@@ -137,12 +137,12 @@ as_vitals_cost.data.frame <- function(x, source = "solver", ...) {
     model = models,
     input = vapply(
       models,
-      function(m) as.integer(sum(x$input_tokens[x$model == m], na.rm = TRUE)),
+      function(m) as.integer(sum(x$input_tokens[x$model %in% m])),
       integer(1)
     ),
     output = vapply(
       models,
-      function(m) as.integer(sum(x$output_tokens[x$model == m], na.rm = TRUE)),
+      function(m) as.integer(sum(x$output_tokens[x$model %in% m])),
       integer(1)
     ),
     price = vapply(
@@ -210,6 +210,9 @@ infer_provider_from_model <- function(model) {
 #' module; use it for traces exported with [export_traces()] or converted from
 #' vitals with [as_dsprrr_traces()].
 #'
+#' A token total is `NA` if any row's count is unknown. The average per request
+#' uses only rows with a known count.
+#'
 #' Total row latency is `NA` if any row lacks a measurement. The average
 #' uses only measured rows and is `NA` if there are none. Concurrent calls
 #' can overlap, so the sum of row latencies can exceed elapsed time.
@@ -264,12 +267,18 @@ summarize_traces_df <- function(traces) {
     ))
   }
 
-  total_input <- sum(traces$input_tokens, na.rm = TRUE)
-  total_output <- sum(traces$output_tokens, na.rm = TRUE)
-  total_tokens <- sum(traces$total_tokens, na.rm = TRUE)
-  if (total_tokens == 0) {
-    total_tokens <- total_input + total_output
-  }
+  unknown <- rep(NA_integer_, n)
+  input_tokens <- traces$input_tokens %||% unknown
+  output_tokens <- traces$output_tokens %||% unknown
+  row_tokens <- traces$total_tokens %||% unknown
+  row_tokens <- ifelse(
+    is.na(row_tokens),
+    input_tokens + output_tokens,
+    row_tokens
+  )
+  total_input <- sum(input_tokens)
+  total_output <- sum(output_tokens)
+  total_tokens <- sum(row_tokens)
 
   latency <- traces$latency_ms %||% NA_real_
   total_cost <- sum(traces$cost, na.rm = TRUE)
@@ -296,16 +305,12 @@ summarize_traces_df <- function(traces) {
       total_output_tokens = total_output,
       total_cost = total_cost,
       total_latency_ms = sum(latency),
-      avg_latency_ms = mean_trace_latency(latency),
-      avg_tokens_per_request = total_tokens / n,
+      avg_latency_ms = mean_known(latency),
+      avg_tokens_per_request = mean_known(row_tokens),
       token_breakdown = list(
         input = total_input,
         output = total_output,
-        ratio = if (total_input > 0) {
-          round(total_output / total_input, 2)
-        } else {
-          NA
-        }
+        ratio = token_ratio(total_input, total_output)
       ),
       model_usage = model_usage
     ),
