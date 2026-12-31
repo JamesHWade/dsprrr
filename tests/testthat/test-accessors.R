@@ -320,3 +320,41 @@ test_that("print.dsprrr_cost_summary shows missing warning", {
   output <- capture.output(print(result), type = "message")
   expect_true(any(grepl("Missing", output, fixed = TRUE)))
 })
+
+test_that("get_tokens reads batches and evaluations of composite modules", {
+  local_reset_cache()
+  calls <- new.env()
+  calls$n <- 0L
+  local_cache_openai_backend(calls, list(answer = "a"))
+  program <- ensemble(list(
+    module(signature("question -> answer")),
+    module(signature("question -> answer"))
+  ))
+  data <- data.frame(question = c("q1", "q2"), answer = "a")
+
+  batch <- run(
+    program,
+    question = data$question,
+    .llm = cache_real_chat(),
+    .return_format = "structured",
+    .progress = FALSE,
+    .cache = FALSE
+  )
+  evaluation <- evaluate(
+    program,
+    data,
+    metric_exact_match(field = "answer"),
+    .llm = cache_real_chat(),
+    .progress = FALSE,
+    .cache = FALSE
+  )
+
+  expected <- tibble::tibble(
+    index = 1:2,
+    input_tokens = c(16L, 16L),
+    output_tokens = c(4L, 4L),
+    total_tokens = c(20L, 20L)
+  )
+  expect_identical(get_tokens(batch), expected)
+  expect_identical(get_tokens(evaluation), expected)
+})

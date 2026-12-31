@@ -23,6 +23,9 @@
   Unknown token totals are `NA`, including in `summarize_traces_df()`,
   `as_vitals_cost()` and multi-epoch evaluation. Runs that make no model call,
   such as cache hits, count as zero tokens (#355).
+* `get_tokens()` works on batches and evaluations of ensembles and other
+  composite modules, and `summarize_traces_df()` reports an unknown cost as
+  `NA` instead of 0.
 * `module_fn()` now checks required fields inside returned objects and
   arrays without coercing their values (#330).
 * Predict renders templates once and records the prompts and request counts
