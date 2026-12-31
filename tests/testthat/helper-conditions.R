@@ -50,5 +50,8 @@ expect_no_deprecation <- function(object) {
   withr::local_options(lifecycle_verbosity = "warning")
   shown <- utils::getFromNamespace("deprecation_env", "lifecycle")
   rm(list = ls(shown, all.names = TRUE), envir = shown)
-  testthat::expect_no_warning(object, class = "lifecycle_warning_deprecated")
+  testthat::expect_no_warning(
+    {{ object }},
+    class = "lifecycle_warning_deprecated"
+  )
 }
