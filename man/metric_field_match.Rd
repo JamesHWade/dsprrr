@@ -20,6 +20,8 @@ A function \verb{function(prediction, expected)} returning \code{TRUE} or
 \code{metric_field_match()} makes a metric that compares several fields of the
 prediction with the columns of the same names in the expected row.
 Values must be exactly equal (numbers may differ in storage type only).
+Factors are compared by their labels, and a list-column by the value it
+holds for the row.
 }
 \examples{
 both <- metric_field_match(c("city", "country"))
