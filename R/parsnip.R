@@ -27,6 +27,13 @@ NULL
 #' chat (see [dsp_configure()]); a fitted model makes no model calls until
 #' it predicts.
 #'
+#' If a `signature` has several output fields, such as
+#' `"text -> reasoning, label: enum('a', 'b')"`, the prediction comes from the
+#' field named `output` if there is one. Otherwise it comes from the only field
+#' whose type fits the outcome: an enum that shares values with the outcome's
+#' levels, or a number for regression. If no field or more than one fits, the
+#' first field is used.
+#'
 #' Use [parsnip::fit_xy()] (or `workflows::add_variables()`) rather than a
 #' formula when predictors are free-text character columns: R's formula
 #' interface converts character columns to factors with fixed training levels,
@@ -269,7 +276,8 @@ register_dsprrr_engine <- function() {
 #'   the output is an enum of the outcome's levels (factor or character `y`)
 #'   or a number.
 #' * `predict_llm_class()` runs the module on `new_data` with the default chat
-#'   and returns a tibble with a `.pred_class` factor column.
+#'   and returns a tibble with a `.pred_class` factor column. Outputs that are
+#'   not levels of the outcome become `NA` with a warning.
 #' * `predict_llm_numeric()` does the same and returns a `.pred` column;
 #'   outputs that cannot be converted to numbers become `NA` with a warning.
 #'
@@ -359,8 +367,43 @@ fit_llm_predict <- function(
   if (is.factor(y)) {
     attr(mod, "outcome_levels") <- levels(y)
   }
+  attr(mod, "outcome_field") <- llm_predict_outcome_field(signature, y)
 
   mod
+}
+
+#' Choose the output field that holds the outcome
+#'
+#' A field named `output` comes first, then the only field whose type fits the
+#' outcome, then the first field.
+#' @noRd
+llm_predict_outcome_field <- function(signature, y) {
+  type <- signature@output_type
+  if (!inherits(type, "ellmer::TypeObject")) {
+    return(NULL)
+  }
+  fields <- type@properties
+  if (length(fields) == 0L) {
+    return(NULL)
+  }
+  if ("output" %in% names(fields)) {
+    return("output")
+  }
+
+  labels <- if (is.factor(y)) levels(y) else unique(as.character(y))
+  fits <- vapply(
+    fields,
+    function(field) {
+      if (is.numeric(y)) {
+        inherits(field, "ellmer::TypeBasic") &&
+          field@type %in% c("number", "integer")
+      } else {
+        inherits(field, "ellmer::TypeEnum") && any(field@values %in% labels)
+      }
+    },
+    logical(1)
+  )
+  if (sum(fits) == 1L) names(fields)[fits] else names(fields)[[1L]]
 }
 
 predict_llm_extract <- function(object, new_data) {
@@ -405,9 +448,12 @@ predict_llm_extract <- function(object, new_data) {
     }
   )
 
+  field <- attr(object, "outcome_field")
   lapply(results$result, function(x) {
     raw <- if (is.list(x)) {
-      if (!is.null(x$output)) {
+      if (!is.null(field) && field %in% names(x)) {
+        x[[field]]
+      } else if (!is.null(x$output)) {
         x$output
       } else if (length(x) >= 1L) {
         x[[1L]]
@@ -432,6 +478,14 @@ predict_llm_class <- function(object, new_data, ...) {
   )
 
   outcome_levels <- attr(object, "outcome_levels")
+  unknown <- setdiff(preds, c(outcome_levels, NA))
+  if (!is.null(outcome_levels) && length(unknown) > 0L) {
+    cli::cli_warn(c(
+      "Some predictions are not levels of the outcome and became {.val {NA}}.",
+      "x" = "Unknown value{?s}: {.val {unknown}}",
+      "i" = "Declare the outcome as an enum in {.arg signature}, or name its field {.field output}."
+    ))
+  }
   pred_factor <- if (!is.null(outcome_levels)) {
     factor(preds, levels = outcome_levels)
   } else {

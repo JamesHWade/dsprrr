@@ -41,7 +41,8 @@ outcome \code{y}. Without a \code{signature}, the inputs are the columns of \cod
 the output is an enum of the outcome's levels (factor or character \code{y})
 or a number.
 \item \code{predict_llm_class()} runs the module on \code{new_data} with the default chat
-and returns a tibble with a \code{.pred_class} factor column.
+and returns a tibble with a \code{.pred_class} factor column. Outputs that are
+not levels of the outcome become \code{NA} with a warning.
 \item \code{predict_llm_numeric()} does the same and returns a \code{.pred} column;
 outputs that cannot be converted to numbers become \code{NA} with a warning.
 }

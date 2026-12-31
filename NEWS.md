@@ -1,5 +1,9 @@
 # dsprrr (development version)
 
+* `llm_predict()` now finds the outcome among several output fields, for
+  example when `reasoning` comes before the label. It also warns when a
+  predicted class is not a level of the outcome, instead of silently
+  returning `NA`.
 * The Shiny demo highlights the current investigation phase with a ring
   in the phase color (#331).
 * RLM replay now evaluates nested calls such as `note(llm_query(q))`

@@ -42,6 +42,13 @@ for classification, or a number for regression, unless you give a
 chat (see \code{\link[=dsp_configure]{dsp_configure()}}); a fitted model makes no model calls until
 it predicts.
 
+If a \code{signature} has several output fields, such as
+\code{"text -> reasoning, label: enum('a', 'b')"}, the prediction comes from the
+field named \code{output} if there is one. Otherwise it comes from the only field
+whose type fits the outcome: an enum that shares values with the outcome's
+levels, or a number for regression. If no field or more than one fits, the
+first field is used.
+
 Use \code{\link[parsnip:fit_xy]{parsnip::fit_xy()}} (or \code{workflows::add_variables()}) rather than a
 formula when predictors are free-text character columns: R's formula
 interface converts character columns to factors with fixed training levels,

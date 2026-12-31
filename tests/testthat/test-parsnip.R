@@ -336,3 +336,77 @@ test_that("llm_predict works with tune_bayes and module_parameters", {
   final_module <- workflows::extract_fit_parsnip(fitted)$fit
   expect_equal(final_module$config$params$temperature, best$temperature)
 })
+
+test_that("predictions come from the output field that fits the outcome", {
+  local_reset_cache()
+  fit_and_predict <- function(signature, y, output) {
+    x <- data.frame(text = c("x", "y"))
+    fitted <- fit_llm_predict(x, y, signature = signature)
+    local_lm(new_test_chat(chat_structured = function(...) output))
+    predict <- if (is.numeric(y)) predict_llm_numeric else predict_llm_class
+    predict(fitted, x)[[1L]]
+  }
+  labels <- factor(c("a", "b"))
+
+  expect_identical(
+    fit_and_predict(
+      "text -> reasoning, label: enum('a', 'b')",
+      labels,
+      list(reasoning = "because", label = "a")
+    ),
+    factor(c("a", "a"), levels = c("a", "b"))
+  )
+  expect_identical(
+    as.character(fit_and_predict(
+      "text -> confidence: enum('low', 'high'), label: enum('a', 'b')",
+      labels,
+      list(confidence = "low", label = "b")
+    )),
+    c("b", "b")
+  )
+  expect_identical(
+    fit_and_predict(
+      "text -> reasoning, score: number",
+      c(1, 2),
+      list(reasoning = "because", score = 1.5)
+    ),
+    c(1.5, 1.5)
+  )
+
+  # A field named `output`, then the first field, when types do not settle it
+  expect_identical(
+    fit_and_predict(
+      "text -> score: number, output: number",
+      c(1, 2),
+      list(score = 9, output = 2)
+    ),
+    c(2, 2)
+  )
+  expect_identical(
+    as.character(fit_and_predict(
+      "text -> label, reasoning",
+      labels,
+      list(label = "a", reasoning = "because")
+    )),
+    c("a", "a")
+  )
+})
+
+test_that("predict_llm_class warns when a prediction is not an outcome level", {
+  local_reset_cache()
+  x <- data.frame(text = "x")
+  fitted <- fit_llm_predict(
+    x,
+    factor("a", levels = c("a", "b")),
+    signature = "text -> reasoning, label"
+  )
+  local_lm(new_test_chat(
+    chat_structured = function(...) list(reasoning = "because", label = "a")
+  ))
+
+  expect_warning(
+    predictions <- predict_llm_class(fitted, x),
+    "not levels of the outcome"
+  )
+  expect_identical(predictions$.pred_class, factor(NA, levels = c("a", "b")))
+})
