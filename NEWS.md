@@ -1,7 +1,5 @@
 # dsprrr (development version)
 
-* `metric_field_match()` compares factors by label and list-columns by the
-  value they hold, so correct answers in those columns no longer score 0.
 * The Shiny demo highlights the current investigation phase with a ring
   in the phase color (#331).
 * RLM replay now evaluates nested calls such as `note(llm_query(q))`
@@ -11,6 +9,8 @@
 * `SIMBA()` records completed steps in ordinary and resumed searches (#327).
 * `finetune_jsonl_backend()` and `rl_jsonl_backend()` now publish complete
   files under distinct paths when a label or step number is reused (#319).
+* `metric_field_match()` compares factors by label and list-columns by the
+  value they hold, so correct answers in those columns no longer score 0.
 * `KNNFewShot()` checks training and query embeddings for numeric, finite
   values and compatible dimensions before ranking or caching (#321).
 * `run_async()` waits for text-mode ReAct tools to finish before recording
