@@ -42,10 +42,13 @@ expect_error_with_warnings <- function(expr, warning_regexp, error_regexp) {
   invisible(captured)
 }
 
-# A bare `expect_no_warning()` does not fail on lifecycle deprecations, and
-# lifecycle normally shows each one once per session. Name the class and force
-# every warning so that neither hides a deprecated call.
+# A bare `expect_no_warning()` does not fail on lifecycle deprecations, so name
+# the class. lifecycle shows a deprecation reached through another package, such
+# as `lapply()` over provider properties, once per session even when
+# `lifecycle_verbosity` is "warning". Forget what it has already shown.
 expect_no_deprecation <- function(object) {
   withr::local_options(lifecycle_verbosity = "warning")
+  shown <- utils::getFromNamespace("deprecation_env", "lifecycle")
+  rm(list = ls(shown, all.names = TRUE), envir = shown)
   testthat::expect_no_warning(object, class = "lifecycle_warning_deprecated")
 }

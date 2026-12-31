@@ -6,7 +6,9 @@ test_that("ellmer adapter preserves runtime Chat settings on a clone", {
   turns <- list(ellmer::UserTurn("prior turn"))
   chat$set_turns(turns)
 
-  original_fingerprint <- dsprrr:::cache_provider_fingerprint(chat)
+  original_fingerprint <- expect_no_warning(expect_no_deprecation(
+    dsprrr:::cache_provider_fingerprint(chat)
+  ))
   configured <- expect_no_warning(expect_no_deprecation(
     dsprrr:::apply_chat_params(
       chat,
@@ -79,6 +81,14 @@ openrouter_test_chat <- function(api_args = list(route = "fallback")) {
     api_args = api_args
   )
 }
+
+test_that("expect_no_deprecation() catches repeated indirect reads", {
+  provider <- openrouter_test_chat()$get_provider()
+  read_model <- function() lapply("model", S7::prop, object = provider)
+
+  expect_failure(expect_no_deprecation(read_model()))
+  expect_failure(expect_no_deprecation(read_model()))
+})
 
 test_that("OpenRouter runs avoid deprecated Provider properties (#189)", {
   skip_if_not_installed("httr2")
