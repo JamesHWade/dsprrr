@@ -271,6 +271,53 @@ test_that("runtime Chat parameters are isolated on an independent clone", {
   )
 })
 
+test_that("runtime settings changed after construction reach requests", {
+  local_reset_cache()
+  observed <- local_chat_temperatures()
+  mod <- module(
+    signature("text -> answer"),
+    config = list(temperature = 0.2),
+    chat = new_test_chat()
+  )
+  run(mod, text = "a", .cache = FALSE)
+
+  mod$config$temperature <- 0.8
+  run(mod, text = "a", .cache = FALSE)
+  expect_identical(mod$config$params$temperature, 0.8)
+
+  mod$config$params$temperature <- 0.5
+  run(mod, text = "a", .cache = FALSE)
+  expect_identical(mod$config$temperature, 0.5)
+
+  mod$config$temperature <- NULL
+  run(mod, text = "a", .cache = FALSE)
+  expect_null(mod$config$params$temperature)
+
+  expect_identical(observed$temperatures, c(0.2, 0.8, 0.5, NA))
+})
+
+test_that("runtime settings can be changed after optimization and copying", {
+  mod <- module(signature("text -> answer"), config = list(temperature = 0.2))
+  mod$apply_optimization_params(list(temperature = 0.7))
+  copied <- mod$copy(deep = TRUE)
+
+  # Returning to the original value is still a change.
+  copied$config$temperature <- 0.2
+
+  expect_identical(dsprrr:::module_runtime_params(copied)$temperature, 0.2)
+  expect_identical(dsprrr:::module_runtime_params(mod)$temperature, 0.7)
+})
+
+test_that("params keeps precedence when a whole config is replaced", {
+  mod <- module(signature("text -> answer"), config = list(temperature = 0.2))
+  config <- list(temperature = 0.4, params = list(temperature = 0.6))
+
+  mod$config <- config
+
+  expect_identical(mod$config, config)
+  expect_identical(dsprrr:::module_runtime_params(mod)$temperature, 0.6)
+})
+
 test_that("module reasoning_effort reaches OpenAI as reasoning.effort", {
   local_reset_cache()
   bodies <- list()

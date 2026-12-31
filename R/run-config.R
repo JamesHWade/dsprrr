@@ -63,6 +63,30 @@ normalize_module_config <- function(config) {
   config
 }
 
+#' Keep both spellings of a runtime parameter in step after an assignment
+#'
+#' `config$temperature` and `config$params$temperature` name one setting, and
+#' requests read `params`. The spelling that changed updates the other. When
+#' both changed, as when a whole config is replaced, `params` keeps precedence.
+#' @noRd
+sync_runtime_params <- function(old, new) {
+  if (!is.list(old) || !is.list(new)) {
+    return(new)
+  }
+  for (name in runtime_param_names()) {
+    direct_changed <- !identical(old[[name]], new[[name]])
+    param_changed <- !identical(old$params[[name]], new$params[[name]])
+    if (direct_changed && !param_changed) {
+      params <- new$params %||% list()
+      params[[name]] <- new[[name]]
+      new$params <- if (length(params) > 0L) params
+    } else if (param_changed && !direct_changed && !is.null(old[[name]])) {
+      new[[name]] <- new$params[[name]]
+    }
+  }
+  new
+}
+
 #' Runtime parameter names forwarded through ellmer
 #' @noRd
 runtime_param_names <- function() {

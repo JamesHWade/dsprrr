@@ -28,9 +28,6 @@ Module <- R6::R6Class(
     #' @field signature Immutable S7 Signature object defining the module interface
     signature = NULL,
 
-    #' @field config Mutable list of configuration parameters
-    config = NULL,
-
     #' @field state Mutable list for module state (traces, cache, etc.)
     state = NULL,
 
@@ -1141,7 +1138,20 @@ Module <- R6::R6Class(
     }
   ),
 
+  active = list(
+    #' @field config Mutable list of configuration parameters. A runtime
+    #'   setting such as `temperature` can be set directly or in `params`.
+    config = function(value) {
+      if (missing(value)) {
+        return(private$.config)
+      }
+      private$.config <- sync_runtime_params(private$.config, value)
+    }
+  ),
+
   private = list(
+    .config = NULL,
+
     # Module$copy() handles Chat isolation explicitly after the structural R6
     # clone. Preserve the original reference during that first pass so an
     # ellmer clone failure is reported through the package's typed boundary.
