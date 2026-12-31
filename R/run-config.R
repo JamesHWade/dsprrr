@@ -63,6 +63,44 @@ normalize_module_config <- function(config) {
   config
 }
 
+#' Keep both spellings of a runtime setting in step after an edit
+#'
+#' `config$temperature` and `config$params$temperature` name one setting, and
+#' requests read `params` first. An edit that changes only direct settings
+#' updates the values `params` already holds. An edit that changes only
+#' `params` updates the direct copies of the values it changed; removing a value
+#' from `params` leaves the direct copy. Any other assignment is stored as given.
+#' @noRd
+sync_runtime_params <- function(old, new) {
+  if (!is.list(old) || !is.list(new) || !is.list(new[["params"]])) {
+    return(new)
+  }
+  settings <- runtime_param_names()
+  same_except <- function(fields) {
+    identical(
+      old[!rlang::names2(old) %in% fields],
+      new[!rlang::names2(new) %in% fields]
+    )
+  }
+
+  if (same_except(settings)) {
+    for (name in intersect(settings, names(new[["params"]]))) {
+      if (!identical(old[[name]], new[[name]])) {
+        new[["params"]][[name]] <- new[[name]]
+      }
+    }
+  } else if (same_except("params")) {
+    old_params <- as.list(old[["params"]])
+    for (name in intersect(settings, names(new))) {
+      value <- new[["params"]][[name]]
+      if (!is.null(value) && !identical(old_params[[name]], value)) {
+        new[[name]] <- value
+      }
+    }
+  }
+  new
+}
+
 #' Runtime parameter names forwarded through ellmer
 #' @noRd
 runtime_param_names <- function() {

@@ -1,5 +1,8 @@
 # dsprrr (development version)
 
+* Changing a runtime setting on a module that already has one, such as
+  `mod$config$temperature <- 0.8`, now takes effect. The new value was
+  ignored if the setting came from `module()` or an optimizer (#201).
 * The Shiny demo highlights the current investigation phase with a ring
   in the phase color (#331).
 * RLM replay now evaluates nested calls such as `note(llm_query(q))`

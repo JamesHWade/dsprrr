@@ -271,6 +271,116 @@ test_that("runtime Chat parameters are isolated on an independent clone", {
   )
 })
 
+test_that("runtime settings changed after construction reach requests", {
+  local_reset_cache()
+  observed <- local_chat_temperatures()
+  mod <- module(
+    signature("text -> answer"),
+    config = list(temperature = 0.2),
+    chat = new_test_chat()
+  )
+  run(mod, text = "a", .cache = FALSE)
+
+  mod$config$temperature <- 0.8
+  run(mod, text = "a", .cache = FALSE)
+  expect_identical(mod$config$params$temperature, 0.8)
+
+  mod$config$params$temperature <- 0.5
+  run(mod, text = "a", .cache = FALSE)
+  expect_identical(mod$config$temperature, 0.5)
+
+  mod$config$temperature <- NULL
+  run(mod, text = "a", .cache = FALSE)
+  expect_null(mod$config$params$temperature)
+
+  expect_identical(observed$temperatures, c(0.2, 0.8, 0.5, NA))
+})
+
+test_that("runtime settings can be changed after optimization and copying", {
+  mod <- module(signature("text -> answer"), config = list(temperature = 0.2))
+  mod$apply_optimization_params(list(temperature = 0.7))
+  copied <- mod$copy(deep = TRUE)
+
+  # Returning to the original value is still a change.
+  copied$config$temperature <- 0.2
+
+  expect_identical(dsprrr:::module_runtime_params(copied)$temperature, 0.2)
+  expect_identical(dsprrr:::module_runtime_params(mod)$temperature, 0.7)
+})
+
+test_that("only edits to runtime settings are kept in step", {
+  previous <- list(
+    temperature = 0.2,
+    .module_kind = "predict",
+    params = list(temperature = 0.2, top_p = 0.9)
+  )
+  stored <- function(new) dsprrr:::sync_runtime_params(previous, new)
+  edited <- function(...) utils::modifyList(previous, list(...))
+
+  # Direct settings
+  expect_identical(
+    stored(edited(temperature = 0.8, top_p = 0.5))$params,
+    list(temperature = 0.8, top_p = 0.5)
+  )
+
+  # Settings inside params
+  expect_identical(
+    stored(edited(params = list(temperature = 0.8)))$temperature,
+    0.8
+  )
+
+  # A config that also adds or drops other fields is stored as given.
+  replacements <- list(
+    list(),
+    list(temperature = 0.2),
+    list(temperature = 0.8, max_tokens = 100),
+    list(temperature = 0.2, params = list(max_tokens = 100)),
+    list(temperature = 0.4, params = list(temperature = 0.6)),
+    list(params = previous$params),
+    list(temperature = 0.4, params = previous$params),
+    list(params = list())
+  )
+  for (config in replacements) {
+    expect_identical(stored(config), config)
+  }
+})
+
+test_that("edits inside params leave the other direct settings alone", {
+  previous <- list(
+    temperature = 0.4,
+    params = list(temperature = 0.6),
+    .module_kind = "predict"
+  )
+  stored <- function(new) dsprrr:::sync_runtime_params(previous, new)
+
+  with_seed <- previous
+  with_seed$params$seed <- 1L
+  without_temperature <- previous
+  without_temperature$params$temperature <- NULL
+  without_params <- previous
+  without_params$params <- NULL
+  reordered <- previous[c("temperature", ".module_kind", "params")]
+
+  for (config in list(
+    with_seed,
+    without_temperature,
+    without_params,
+    reordered
+  )) {
+    expect_identical(stored(config), config)
+  }
+})
+
+test_that("config fields that only start with params are left alone", {
+  mod <- module(signature("text -> answer"))
+
+  mod$config$params_note <- "v1"
+  mod$config$temperature <- 0.3
+
+  expect_null(mod$config[["params"]])
+  expect_identical(mod$config$params_note, "v1")
+})
+
 test_that("module reasoning_effort reaches OpenAI as reasoning.effort", {
   local_reset_cache()
   bodies <- list()
