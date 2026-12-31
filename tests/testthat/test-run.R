@@ -308,14 +308,61 @@ test_that("runtime settings can be changed after optimization and copying", {
   expect_identical(dsprrr:::module_runtime_params(mod)$temperature, 0.7)
 })
 
-test_that("params keeps precedence when a whole config is replaced", {
-  mod <- module(signature("text -> answer"), config = list(temperature = 0.2))
-  config <- list(temperature = 0.4, params = list(temperature = 0.6))
+test_that("replacing a whole config keeps every setting in it", {
+  sig <- signature("text -> answer")
+  replace_config <- function(config, previous = list(temperature = 0.2)) {
+    mod <- module(sig, config = previous)
+    mod$config <- config
+    mod
+  }
+  runtime <- function(mod) dsprrr:::module_runtime_params(mod)
 
-  mod$config <- config
+  # A value that equals the previous one is still part of the new config.
+  expect_identical(
+    runtime(replace_config(list(temperature = 0.2))),
+    list(temperature = 0.2)
+  )
+  expect_mapequal(
+    runtime(replace_config(list(
+      temperature = 0.2,
+      params = list(max_tokens = 100)
+    ))),
+    list(temperature = 0.2, max_tokens = 100)
+  )
 
-  expect_identical(mod$config, config)
-  expect_identical(dsprrr:::module_runtime_params(mod)$temperature, 0.6)
+  # `params` wins a conflict, and the config is stored as given.
+  conflict <- list(temperature = 0.2, params = list(temperature = 0.6))
+  mod <- replace_config(conflict)
+  expect_identical(mod$config, conflict)
+  expect_identical(runtime(mod), list(temperature = 0.6))
+
+  # The result does not depend on what the config held before.
+  expect_identical(
+    replace_config(list(temperature = 0.8))$config,
+    replace_config(list(temperature = 0.8), previous = list())$config
+  )
+})
+
+test_that("either spelling removes a runtime setting completely", {
+  sig <- signature("text -> answer")
+  direct <- module(sig, config = list(temperature = 0.2))
+  nested <- module(sig, config = list(temperature = 0.2))
+
+  direct$config$temperature <- NULL
+  nested$config$params$temperature <- NULL
+
+  fresh_id <- program_artifact_id(module(sig))
+  expect_identical(program_artifact_id(direct), fresh_id)
+  expect_identical(program_artifact_id(nested), fresh_id)
+})
+
+test_that("config fields that only start with params are left alone", {
+  mod <- module(signature("text -> answer"))
+
+  mod$config$params_extra <- list(max_tokens = 100)
+  mod$config$temperature <- 0.3
+
+  expect_identical(mod$config[["params"]], list(temperature = 0.3))
 })
 
 test_that("module reasoning_effort reaches OpenAI as reasoning.effort", {

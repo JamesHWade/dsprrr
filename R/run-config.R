@@ -66,23 +66,53 @@ normalize_module_config <- function(config) {
 #' Keep both spellings of a runtime parameter in step after an assignment
 #'
 #' `config$temperature` and `config$params$temperature` name one setting, and
-#' requests read `params`. The spelling that changed updates the other. When
-#' both changed, as when a whole config is replaced, `params` keeps precedence.
+#' requests read `params`. An active binding sees only the old and new config,
+#' so work out what was edited: the direct settings, `params`, or the whole
+#' config. In a whole new config, `params` keeps precedence and missing entries
+#' come from the direct settings, as in `normalize_module_config()`.
 #' @noRd
 sync_runtime_params <- function(old, new) {
   if (!is.list(old) || !is.list(new)) {
     return(new)
   }
-  for (name in runtime_param_names()) {
-    direct_changed <- !identical(old[[name]], new[[name]])
-    param_changed <- !identical(old$params[[name]], new$params[[name]])
-    if (direct_changed && !param_changed) {
-      params <- new$params %||% list()
-      params[[name]] <- new[[name]]
-      new$params <- if (length(params) > 0L) params
-    } else if (param_changed && !direct_changed && !is.null(old[[name]])) {
-      new[[name]] <- new$params[[name]]
+  old_params <- old[["params"]]
+  new_params <- new[["params"]]
+  if (
+    !(is.null(old_params) || is.list(old_params)) ||
+      !(is.null(new_params) || is.list(new_params))
+  ) {
+    return(new)
+  }
+
+  names <- runtime_param_names()
+  params_edited <- !identical(old_params, new_params)
+  only_params_edited <- params_edited &&
+    !is.null(new_params) &&
+    identical(
+      old[setdiff(names(old), "params")],
+      new[setdiff(names(new), "params")]
+    )
+
+  if (only_params_edited) {
+    for (name in names) {
+      changed <- !identical(old_params[[name]], new_params[[name]])
+      if (changed && !is.null(old[[name]])) {
+        new[[name]] <- new_params[[name]]
+      }
     }
+  } else {
+    for (name in names) {
+      changed <- !params_edited && !identical(old[[name]], new[[name]])
+      if (changed || is.null(new_params[[name]])) {
+        new_params[[name]] <- new[[name]]
+      }
+    }
+    new[["params"]] <- new_params
+  }
+
+  # Removing the last setting leaves the same config as never having set one.
+  if (length(old_params) > 0L && length(new[["params"]]) == 0L) {
+    new[["params"]] <- NULL
   }
   new
 }
