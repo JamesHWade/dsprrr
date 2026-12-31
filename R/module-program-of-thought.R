@@ -233,6 +233,27 @@ ProgramOfThoughtModule <- R6::R6Class(
           final_result <- NULL
           final_code <- NULL
           success <- FALSE
+          turns_before <- batch_chat_turns(llm)
+          call_usage <- list()
+
+          # Record the usage of each model call. Cached calls count as zero.
+          track_call <- function(call, cache_status = "unknown") {
+            call_turns_before <- batch_chat_turns(llm)
+            value <- call(function(status, ...) {
+              cache_status <<- status
+            })
+            usage <- extract_call_usage_metadata(
+              llm,
+              call_turns_before,
+              cache_status
+            )
+            call_usage[[length(call_usage) + 1L]] <<- c(
+              usage$token_info,
+              usage[c("cost", "provider_calls")],
+              cache = cache_status
+            )
+            value
+          }
 
           # Build context for code generation
           input_context <- private$format_inputs(inputs)
@@ -240,23 +261,29 @@ ProgramOfThoughtModule <- R6::R6Class(
           for (iter in seq_len(self$max_iters)) {
             # Generate or repair code
             if (iter == 1) {
-              code_result <- private$generate_code(
-                input_context,
-                llm,
-                .cache = .cache,
-                rollout_id = compose_rollout_id(rollout_id, iter)
-              )
+              code_result <- track_call(function(observer) {
+                private$generate_code(
+                  input_context,
+                  llm,
+                  .cache = .cache,
+                  rollout_id = compose_rollout_id(rollout_id, iter),
+                  .observer = observer
+                )
+              })
             } else {
               # Repair with error context
               last_iter <- iterations[[iter - 1]]
-              code_result <- private$repair_code(
-                input_context,
-                last_iter$code,
-                last_iter$execution,
-                llm,
-                .cache = .cache,
-                rollout_id = compose_rollout_id(rollout_id, iter)
-              )
+              code_result <- track_call(function(observer) {
+                private$repair_code(
+                  input_context,
+                  last_iter$code,
+                  last_iter$execution,
+                  llm,
+                  .cache = .cache,
+                  rollout_id = compose_rollout_id(rollout_id, iter),
+                  .observer = observer
+                )
+              })
             }
 
             code <- code_result$code
@@ -317,7 +344,8 @@ ProgramOfThoughtModule <- R6::R6Class(
               inputs,
               final_code,
               final_result,
-              llm
+              llm,
+              track_call
             )
           } else {
             answer <- private$format_result(final_result)
@@ -332,6 +360,7 @@ ProgramOfThoughtModule <- R6::R6Class(
             1000
 
           # Build metadata
+          usage <- aggregate_module_usage_metadata(call_usage)
           metadata <- list(
             model = "program_of_thought",
             iterations = length(iterations),
@@ -346,6 +375,19 @@ ProgramOfThoughtModule <- R6::R6Class(
               "caller-owned"
             }
           )
+          metadata[names(usage)] <- usage
+
+          if (trace) {
+            record_code_module_trace(
+              self,
+              inputs = inputs,
+              output = output,
+              llm = llm,
+              turns_before = turns_before,
+              usage = usage,
+              latency_ms = duration_ms
+            )
+          }
 
           tibble::tibble(
             output = list(output),
@@ -459,7 +501,8 @@ ProgramOfThoughtModule <- R6::R6Class(
       input_context,
       llm,
       .cache = NULL,
-      rollout_id = NULL
+      rollout_id = NULL,
+      .observer = NULL
     ) {
       prompt <- glue::glue(
         "
@@ -497,7 +540,8 @@ Return your response as JSON with two fields:
           prompt = prompt,
           output_type = output_type,
           .cache = .cache,
-          rollout_id = rollout_id
+          rollout_id = rollout_id,
+          .observer = .observer
         ),
         error = function(e) {
           cli::cli_abort(c(
@@ -529,7 +573,8 @@ Return your response as JSON with two fields:
       execution,
       llm,
       .cache = NULL,
-      rollout_id = NULL
+      rollout_id = NULL,
+      .observer = NULL
     ) {
       error_context <- paste0(
         "Error: ",
@@ -589,7 +634,8 @@ Return your response as JSON with two fields:
           prompt = prompt,
           output_type = output_type,
           .cache = .cache,
-          rollout_id = rollout_id
+          rollout_id = rollout_id,
+          .observer = .observer
         ),
         error = function(e) {
           cli::cli_abort(c(
@@ -615,7 +661,7 @@ Return your response as JSON with two fields:
     },
 
     #' Extract final answer from execution result
-    extract_final_answer = function(inputs, code, result, llm) {
+    extract_final_answer = function(inputs, code, result, llm, track_call) {
       # If result is simple (number, string), return directly
       if (is.atomic(result) && length(result) == 1) {
         return(as.character(result))
@@ -654,7 +700,7 @@ Provide a clear, concise answer to the original question.
 "
       )
 
-      llm$chat(prompt)
+      track_call(function(observer) llm$chat(prompt), "bypass")
     },
 
     #' Format result for output
@@ -689,3 +735,38 @@ Provide a clear, concise answer to the original question.
     }
   )
 )
+
+#' Record the trace of a module that runs model-written code
+#'
+#' One trace covers the whole invocation, including repairs and tool calls.
+#' @noRd
+record_code_module_trace <- function(
+  module,
+  inputs,
+  output,
+  llm,
+  turns_before,
+  usage,
+  latency_ms
+) {
+  turns <- verified_chat_turn_delta(llm, turns_before) %||% list()
+  user_turns <- Filter(\(turn) inherits(turn, "ellmer::UserTurn"), turns)
+  trace <- list(
+    timestamp = Sys.time(),
+    inputs = inputs,
+    # Chat replies are a classed string that cannot be written as JSON.
+    output = lapply(output, function(value) {
+      if (inherits(value, "ellmer_output")) as.character(value) else value
+    }),
+    user_turn = if (length(user_turns) > 0L) user_turns[[1L]],
+    turns = turns,
+    tokens = usage[token_usage_fields],
+    cost = usage$cost,
+    latency_ms = latency_ms,
+    model = tryCatch(llm$get_model(), error = function(e) NA_character_),
+    metadata = c(usage, latency_ms = latency_ms)
+  )
+  module$state$traces <- append(module$state$traces, list(trace))
+  add_to_global_history(trace, source = class(module)[[1L]])
+  invisible(module)
+}

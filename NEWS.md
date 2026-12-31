@@ -29,6 +29,9 @@
   for adapter attempts, including retries and cache replays (#314, #315).
 * Predict modules validate custom adapters and their fallbacks before
   execution. Built-in adapters retain their identities after loading (#324, #325).
+* `program_of_thought()` and `code_act()` now record a trace for each run and
+  report its tokens, cost and model calls. `summarize_traces()`,
+  `session_cost()` and optimizer usage caps therefore include them.
 * `run_stream()` delivers completed fields for adapters. Raw streams
   reject adapters before contacting the model (#316).
 * Added `GRPO()` (Group Relative Policy Optimization) teleprompter and a

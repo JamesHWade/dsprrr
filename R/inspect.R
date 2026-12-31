@@ -70,8 +70,9 @@ get_last_prompt <- function() {
 #' 100 calls by default (`options(dsprrr.prompt_history_max = )`). Prediction
 #' modules ([module()], [chain_of_thought()]) and [rag_module()], [react()],
 #' [rlm_module()] and [flex()] modules (including via [run_async()]) add their
-#' calls to it; calls made inside wrappers and pipelines, and by [run_stream()],
-#' are not recorded. [clear_prompt_history()] empties it.
+#' calls to it, as do [program_of_thought()] and [code_act()] modules when run
+#' with [run()] (one entry per run). Calls made inside wrappers and pipelines,
+#' and by [run_stream()], are not recorded. [clear_prompt_history()] empties it.
 #'
 #' @param n Number of recent calls to return.
 #' @param include_prompts If `TRUE` (the default), include the full prompt

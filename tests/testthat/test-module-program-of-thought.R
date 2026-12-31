@@ -507,3 +507,98 @@ test_that("program_of_thought() requires a runner", {
     "Code execution requires an explicit runner"
   )
 })
+
+# ============================================================================
+# Traces and Usage
+# ============================================================================
+
+# A runner whose results are given in order
+new_scripted_runner <- function(...) {
+  results <- list(...)
+  list(
+    execute = function(code, context = list(), ...) {
+      result <- results[[1L]]
+      results <<- results[-1L]
+      result
+    },
+    policy = function() {
+      list(backend = "test", trust = "test", sandboxed = TRUE)
+    }
+  )
+}
+
+test_that("program_of_thought records the usage of every model call", {
+  local_reset_cache()
+  # Streamed replies would bypass the stubbed request function.
+  withr::local_options(ellmer_echo = "none")
+  calls <- new.env()
+  calls$n <- 0L
+  local_cache_openai_backend(calls, list(code = "x", explanation = "e"))
+  failed <- list(
+    success = FALSE,
+    result = NULL,
+    error = "boom",
+    error_type = "execution",
+    stdout = "",
+    stderr = ""
+  )
+  pot <- program_of_thought(
+    "question -> answer",
+    # A repair, then a result that needs a model call to extract the answer
+    runner = new_scripted_runner(failed, list(success = TRUE, result = 1:2))
+  )
+
+  suppressMessages(
+    result <- run(
+      pot,
+      question = "q",
+      .llm = cache_real_chat(),
+      .return_format = "structured",
+      .cache = FALSE
+    )
+  )
+
+  expect_identical(calls$n, 3L)
+  expect_identical(result$metadata$provider_calls, 3L)
+  expect_equal(result$metadata$total_tokens, 30)
+  summary <- summarize_traces(pot)
+  expect_identical(summary$n_traces, 1L)
+  expect_equal(summary$total_tokens, 30)
+  expect_identical(as.character(summary$model_usage$model), "model-a")
+  expect_equal(session_cost()$total_tokens, 30)
+  expect_identical(inspect_history()$source, "ProgramOfThoughtModule")
+})
+
+test_that("program_of_thought counts cached calls as zero", {
+  local_reset_cache()
+  configure_cache(enable = TRUE, enable_disk = FALSE)
+  calls <- new.env()
+  calls$n <- 0L
+  local_cache_openai_backend(calls, list(code = "x", explanation = "e"))
+  success <- list(success = TRUE, result = 1)
+  pot <- program_of_thought(
+    "question -> answer",
+    runner = new_scripted_runner(success, success)
+  )
+
+  for (i in 1:2) {
+    suppressMessages(run(pot, question = "q", .llm = cache_real_chat()))
+  }
+
+  expect_identical(calls$n, 1L)
+  expect_identical(pot$get_traces()$total_tokens, c(10L, 0L))
+})
+
+test_that("program_of_thought records no trace when tracing is off", {
+  local_reset_cache()
+  pot <- program_of_thought(
+    "question -> answer",
+    runner = new_scripted_runner(list(success = TRUE, result = 1))
+  )
+  pot$forward(
+    list(question = "q"),
+    .llm = create_mock_pot_llm(),
+    trace = FALSE
+  )
+  expect_length(pot$state$traces, 0L)
+})

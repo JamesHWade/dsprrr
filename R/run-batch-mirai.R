@@ -1103,11 +1103,11 @@ append_factory_interpreter_rlm_record <- function(records, record) {
 }
 
 
-# Commit a canonical RLM trace produced by an isolated interpreter worker.
+# Commit a canonical trace produced by an isolated interpreter worker.
 # Worker-local state and prompt history disappear with the mirai process, so
 # both stores must be reconstructed in the parent in input-row order.
 commit_factory_interpreter_trace <- function(module, trace, index, runtime) {
-  if (!inherits(module, "RLMModule") || is.null(trace)) {
+  if (is.null(trace)) {
     return(invisible(module))
   }
   if (!is.list(trace)) {
@@ -1119,6 +1119,26 @@ commit_factory_interpreter_trace <- function(module, trace, index, runtime) {
 
   trace_cursor <- evaluation_trace_cursor(module)
   history_generation_before <- prompt_history_generation()
+  if (inherits(module, "RLMModule")) {
+    append_factory_interpreter_rlm_trace(module, trace)
+  } else {
+    module$state$traces <- append(module$state$traces, list(trace))
+  }
+
+  add_to_global_history(trace, source = class(module)[[1L]])
+  reconcile_dataset_row_observability(
+    module = module,
+    trace_count_before = trace_cursor,
+    history_generation_before = history_generation_before,
+    row_index = index,
+    runtime = runtime
+  )
+  invisible(module)
+}
+
+
+# Append a trace to an RLM module's bounded store and advance its sequence.
+append_factory_interpreter_rlm_trace <- function(module, trace) {
   sequence <- module$state$trace_sequence %||% 0
   valid_sequence <- is.numeric(sequence) &&
     length(sequence) == 1L &&
@@ -1136,15 +1156,6 @@ commit_factory_interpreter_trace <- function(module, trace, index, runtime) {
   module$state$traces <- append_factory_interpreter_rlm_record(
     module$state$traces,
     trace
-  )
-
-  add_to_global_history(trace, source = "RLMModule")
-  reconcile_dataset_row_observability(
-    module = module,
-    trace_count_before = trace_cursor,
-    history_generation_before = history_generation_before,
-    row_index = index,
-    runtime = runtime
   )
   invisible(module)
 }
@@ -1291,14 +1302,10 @@ run_factory_interpreter_batch <- function(
       }
       tryCatch(
         {
-          trace_cursor <- if (inherits(module, "RLMModule")) {
-            get(
-              "evaluation_trace_cursor",
-              envir = asNamespace("dsprrr")
-            )(module)
-          } else {
-            NULL
-          }
+          trace_cursor <- get(
+            "evaluation_trace_cursor",
+            envir = asNamespace("dsprrr")
+          )(module)
           forwarded <- module$forward(
             input_set,
             .llm = llm,
@@ -1310,22 +1317,17 @@ run_factory_interpreter_batch <- function(
           } else {
             module$state[[history_field]]
           }
-          trace <- if (is.null(trace_cursor)) {
-            NULL
-          } else {
-            trace_indices <- get(
-              "evaluation_trace_indices",
-              envir = asNamespace("dsprrr")
-            )(module, trace_cursor)
-            if (length(trace_indices) == 0L) {
-              cli::cli_abort(
-                "RLM worker completed without a canonical trace",
-                class = "dsprrr_trace_contract_error"
-              )
-            } else {
-              module$state$traces[[trace_indices[[length(trace_indices)]]]]
-            }
+          trace_indices <- get(
+            "evaluation_trace_indices",
+            envir = asNamespace("dsprrr")
+          )(module, trace_cursor)
+          if (length(trace_indices) == 0L) {
+            cli::cli_abort(
+              "Interpreter worker completed without a canonical trace",
+              class = "dsprrr_trace_contract_error"
+            )
           }
+          trace <- module$state$traces[[trace_indices[[length(trace_indices)]]]]
           list(
             ok = TRUE,
             output = forwarded$output[[1L]],
