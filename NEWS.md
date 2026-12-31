@@ -1,11 +1,5 @@
 # dsprrr (development version)
 
-* `summarize_traces()` and `export_traces()` now report the tokens and known
-  cost of ensembles, pipelines and other composite modules. Summaries
-  previously showed 0 tokens.
-  Unknown token totals are `NA`, including in `summarize_traces_df()`,
-  `as_vitals_cost()` and multi-epoch evaluation. Runs that make no model call,
-  such as cache hits, count as zero tokens (#355).
 * The Shiny demo highlights the current investigation phase with a ring
   in the phase color (#331).
 * RLM replay now evaluates nested calls such as `note(llm_query(q))`
@@ -23,6 +17,12 @@
   uses the current signature when running, copying and restoring (#317, #322).
 * `ChatAdapter()` and `JSONAdapter()` preserve arrays in demonstrations and
   training examples. Nested errors name the offending field (#323, #330).
+* `summarize_traces()` and `export_traces()` now report the tokens and known
+  cost of ensembles, pipelines and other composite modules. Summaries
+  previously showed 0 tokens.
+  Unknown token totals are `NA`, including in `summarize_traces_df()`,
+  `as_vitals_cost()` and multi-epoch evaluation. Runs that make no model call,
+  such as cache hits, count as zero tokens (#355).
 * `module_fn()` now checks required fields inside returned objects and
   arrays without coercing their values (#330).
 * Predict renders templates once and records the prompts and request counts
