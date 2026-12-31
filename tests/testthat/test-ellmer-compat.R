@@ -1,19 +1,21 @@
 test_that("ellmer adapter preserves runtime Chat settings on a clone", {
-  chat <- expect_no_warning(ellmer::chat_openai(
+  chat <- expect_no_warning(expect_no_deprecation(ellmer::chat_openai(
     credentials = function() "dummy-key",
     model = "compatibility-model"
-  ))
+  )))
   turns <- list(ellmer::UserTurn("prior turn"))
   chat$set_turns(turns)
 
   original_fingerprint <- dsprrr:::cache_provider_fingerprint(chat)
-  configured <- expect_no_warning(dsprrr:::apply_chat_params(
-    chat,
-    list(temperature = 0.2, custom_flag = TRUE)
+  configured <- expect_no_warning(expect_no_deprecation(
+    dsprrr:::apply_chat_params(
+      chat,
+      list(temperature = 0.2, custom_flag = TRUE)
+    )
   ))
-  configured_fingerprint <- expect_no_warning(
+  configured_fingerprint <- expect_no_warning(expect_no_deprecation(
     dsprrr:::cache_provider_fingerprint(configured)
-  )
+  ))
   model <- dsprrr:::ellmer_chat_model_values(configured, required = TRUE)
 
   expect_false(identical(configured, chat))
@@ -30,12 +32,10 @@ test_that("ellmer adapter preserves runtime Chat settings on a clone", {
   expect_true(dsprrr:::ellmer_chat_cache_supported(chat))
 })
 
-# Lifecycle warnings normally appear once per session, so force every one.
 local_openrouter_backend <- function(.env = parent.frame()) {
   calls <- new.env(parent = emptyenv())
   calls$n <- 0L
   withr::local_options(
-    lifecycle_verbosity = "warning",
     httr2_mock = function(req) {
       # ellmer may also look up model prices, which is not a completion.
       if (grepl("/chat/completions$", req$url)) {
@@ -78,10 +78,6 @@ openrouter_test_chat <- function(api_args = list(route = "fallback")) {
     model = "openrouter-model",
     api_args = api_args
   )
-}
-
-expect_no_deprecation <- function(object) {
-  expect_no_warning(object, class = "lifecycle_warning_deprecated")
 }
 
 test_that("OpenRouter runs avoid deprecated Provider properties (#189)", {

@@ -41,3 +41,11 @@ expect_error_with_warnings <- function(expr, warning_regexp, error_regexp) {
   testthat::expect_match(conditionMessage(captured$error), error_regexp)
   invisible(captured)
 }
+
+# A bare `expect_no_warning()` does not fail on lifecycle deprecations, and
+# lifecycle normally shows each one once per session. Name the class and force
+# every warning so that neither hides a deprecated call.
+expect_no_deprecation <- function(object) {
+  withr::local_options(lifecycle_verbosity = "warning")
+  testthat::expect_no_warning(object, class = "lifecycle_warning_deprecated")
+}
