@@ -63,56 +63,39 @@ normalize_module_config <- function(config) {
   config
 }
 
-#' Keep both spellings of a runtime parameter in step after an assignment
+#' Keep both spellings of a runtime setting in step after an edit
 #'
 #' `config$temperature` and `config$params$temperature` name one setting, and
-#' requests read `params`. An active binding sees only the old and new config,
-#' so work out what was edited: the direct settings, `params`, or the whole
-#' config. In a whole new config, `params` keeps precedence and missing entries
-#' come from the direct settings, as in `normalize_module_config()`.
+#' requests read `params` first. An edit that changes only direct settings
+#' updates the values `params` already holds. An edit that changes only
+#' `params` updates the matching direct settings. Any other assignment, such
+#' as a whole new config, is stored as given.
 #' @noRd
 sync_runtime_params <- function(old, new) {
-  if (!is.list(old) || !is.list(new)) {
+  if (!is.list(old) || !is.list(new) || !is.list(new[["params"]])) {
     return(new)
   }
-  old_params <- old[["params"]]
-  new_params <- new[["params"]]
-  if (
-    !(is.null(old_params) || is.list(old_params)) ||
-      !(is.null(new_params) || is.list(new_params))
-  ) {
-    return(new)
-  }
-
-  names <- runtime_param_names()
-  params_edited <- !identical(old_params, new_params)
-  only_params_edited <- params_edited &&
-    !is.null(new_params) &&
+  settings <- runtime_param_names()
+  same_except <- function(fields) {
     identical(
-      old[setdiff(names(old), "params")],
-      new[setdiff(names(new), "params")]
+      old[!rlang::names2(old) %in% fields],
+      new[!rlang::names2(new) %in% fields]
     )
-
-  if (only_params_edited) {
-    for (name in names) {
-      changed <- !identical(old_params[[name]], new_params[[name]])
-      if (changed && !is.null(old[[name]])) {
-        new[[name]] <- new_params[[name]]
-      }
-    }
-  } else {
-    for (name in names) {
-      changed <- !params_edited && !identical(old[[name]], new[[name]])
-      if (changed || is.null(new_params[[name]])) {
-        new_params[[name]] <- new[[name]]
-      }
-    }
-    new[["params"]] <- new_params
   }
 
-  # Removing the last setting leaves the same config as never having set one.
-  if (length(old_params) > 0L && length(new[["params"]]) == 0L) {
-    new[["params"]] <- NULL
+  if (same_except(settings)) {
+    for (name in intersect(settings, names(new[["params"]]))) {
+      if (!identical(old[[name]], new[[name]])) {
+        new[["params"]][[name]] <- new[[name]]
+      }
+    }
+  } else if (same_except("params")) {
+    for (name in intersect(settings, names(new))) {
+      value <- new[["params"]][[name]]
+      if (!is.null(value)) {
+        new[[name]] <- value
+      }
+    }
   }
   new
 }
