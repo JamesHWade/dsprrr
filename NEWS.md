@@ -1,5 +1,7 @@
 # dsprrr (development version)
 
+* `BootstrapFewShot()` and `MIPROv2()` no longer stop after the first
+  bootstrap call when `optimizer_control()` caps provider calls or tokens.
 * The Shiny demo highlights the current investigation phase with a ring
   in the phase color (#331).
 * RLM replay now evaluates nested calls such as `note(llm_query(q))`
