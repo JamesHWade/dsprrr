@@ -665,6 +665,38 @@ test_that("mirai teardown waits for stopped workers before resetting", {
   expect_identical(executing_at_reset, 0L)
 })
 
+test_that("mirai teardown ends a worker that missed its stop request", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  skip_if(nzchar(Sys.getenv("R_COVR")), "mirai workers interfere with covr")
+
+  profile <- dsprrr:::new_dsprrr_mirai_profile()
+  mirai::daemons(1L, dispatcher = TRUE, .compute = profile)
+  withr::defer(mirai::daemons(0L, .compute = profile))
+  started <- withr::local_tempfile()
+  finished <- withr::local_tempfile()
+  task <- mirai::mirai(
+    {
+      file.create(started)
+      Sys.sleep(0.7)
+      file.create(finished)
+    },
+    started = started,
+    finished = finished,
+    .compute = profile
+  )
+  started_by <- Sys.time() + 30
+  while (!file.exists(started) && Sys.time() < started_by) {
+    Sys.sleep(0.01)
+  }
+  expect_true(file.exists(started))
+
+  # Leaving the task out sends no stop request, as if mirai had dropped it.
+  expect_true(dsprrr:::shutdown_dsprrr_mirai_profile(profile))
+  Sys.sleep(1)
+  expect_false(file.exists(finished))
+})
+
 test_that("expired mirai batch deadlines launch no worker tasks", {
   skip_on_cran()
   launches <- 0L

@@ -431,11 +431,13 @@ mirai_profile_is_drained <- function(profile) {
 #' Give stopped workers a moment to deliver their last reply
 #'
 #' Resetting a profile while a reply is arriving can deadlock inside nanonext's
-#' socket close, which R cannot interrupt. The poll count bounds the wait at
-#' about one second, so a worker that never replies cannot block teardown.
+#' socket close, which R cannot interrupt. A worker that received its stop
+#' request replies within milliseconds. mirai drops a request that arrives before
+#' evaluation begins, and that worker would go on to run its task, so the poll
+#' count keeps the wait to about 0.05 seconds before the reset ends the worker.
 #' @noRd
 wait_for_mirai_replies <- function(profile) {
-  for (poll in seq_len(100L)) {
+  for (poll in seq_len(10L)) {
     executing <- tryCatch(
       mirai::status(.compute = profile)$mirai[["executing"]],
       error = function(error) 0L
@@ -443,7 +445,7 @@ wait_for_mirai_replies <- function(profile) {
     if (!isTRUE(executing > 0L)) {
       break
     }
-    Sys.sleep(0.01)
+    Sys.sleep(0.005)
   }
   invisible(NULL)
 }
