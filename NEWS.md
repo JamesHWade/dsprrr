@@ -1,7 +1,5 @@
 # dsprrr (development version)
 
-* Optimizer checkpoints, trial logs and program artifacts are written much
-  faster, most of all on macOS. File formats and safety checks are the same.
 * Changing a runtime setting on a module that already has one, such as
   `mod$config$temperature <- 0.8`, now takes effect. The new value was
   ignored if the setting came from `module()` or an optimizer (#201).
@@ -40,6 +38,8 @@
   arrays without coercing their values (#330).
 * Predict renders templates once and records the prompts and request counts
   for adapter attempts, including retries and cache replays (#314, #315).
+* Optimizer checkpoints, trial logs and program artifacts are written much
+  faster, most of all on macOS. File formats and safety checks are the same.
 * Predict modules validate custom adapters and their fallbacks before
   execution. Built-in adapters retain their identities after loading (#324, #325).
 * `run_stream()` delivers completed fields for adapters. Raw streams
