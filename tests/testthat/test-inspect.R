@@ -151,15 +151,15 @@ test_that("inspect_history returns correct tibble structure", {
   expect_s3_class(result, "tbl_df")
   expect_equal(nrow(result), 3)
 
-  # Check columns exist
-  expect_true("timestamp" %in% names(result))
-  expect_true("source" %in% names(result))
-  expect_true("model" %in% names(result))
-  expect_true("tokens_in" %in% names(result))
-  expect_true("tokens_out" %in% names(result))
-  expect_true("cost" %in% names(result))
-  expect_true("prompt" %in% names(result))
-  expect_true("response" %in% names(result))
+  expect_equal(result$source, paste("source", 1:3))
+  expect_equal(result$model, rep("test-model", 3))
+  expect_equal(result$tokens_in, rep(10L, 3))
+  expect_equal(result$tokens_out, rep(5L, 3))
+  expect_equal(result$cost, rep(0.001, 3))
+  expect_equal(result$duration_s, rep(0.5, 3))
+  expect_equal(result$prompt, paste("Prompt", 1:3))
+  expect_equal(result$response, paste("Response", 1:3))
+  expect_match(result$timestamp, "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$")
 
   clear_prompt_history()
 })
@@ -260,13 +260,19 @@ test_that("print.dsprrr_prompt_inspection works", {
 
   result <- get_last_prompt()
 
-  # Check that print returns invisible(x) and doesn't error
-  expect_invisible(print(result))
+  stdout <- capture.output({
+    messages <- cli::cli_fmt(expect_invisible(print(result)))
+  })
+  output <- c(stdout, messages)
 
-  # Check structure of the object
-  expect_equal(result$prompt, "Test prompt text")
-  expect_equal(result$model, "gpt-4o-mini")
-  expect_equal(result$tokens_in, 50L)
+  expect_match(output, "Test prompt text", fixed = TRUE, all = FALSE)
+  expect_match(output, "Test response text", fixed = TRUE, all = FALSE)
+  expect_match(
+    output,
+    "Model: gpt-4o-mini | Tokens: 50 in, 20 out | Cost: $0.0012",
+    fixed = TRUE,
+    all = FALSE
+  )
 
   clear_prompt_history()
 })
@@ -279,11 +285,14 @@ test_that("Module$inspect() method exists and works", {
   )
   mod <- module(signature = sig)
 
-  # Check that inspect returns invisible self and doesn't error
-  expect_invisible(mod$inspect())
+  output <- cli::cli_fmt({
+    result <- expect_invisible(mod$inspect())
+  })
 
-  # Check that the method exists
-  expect_true("inspect" %in% names(mod))
+  expect_true(identical(result, mod))
+  expect_match(output, "Inputs: text", fixed = TRUE, all = FALSE)
+  expect_match(output, "Instructions: Process the text", all = FALSE)
+  expect_match(output, "Not compiled", fixed = TRUE, all = FALSE)
 })
 
 test_that("add_to_global_history falls back to metadata when AssistantTurn slots are NA", {

@@ -444,19 +444,6 @@ test_that("get_cache returns NULL when disabled", {
   expect_null(cache)
 })
 
-test_that("get_cache creates memory-only cache", {
-  local_reset_cache()
-
-  # Use temp directory for disk to avoid pollution
-  configure_cache(
-    enable_memory = TRUE,
-    enable_disk = FALSE
-  )
-
-  cache <- dsprrr:::get_cache()
-  expect_false(is.null(cache))
-})
-
 test_that("clear_cache resets cache", {
   local_reset_cache()
 
@@ -472,16 +459,16 @@ test_that("clear_cache resets cache", {
   expect_true(cachem::is.key_missing(result))
 })
 
-test_that("cache_stats returns statistics structure", {
+test_that("cache_stats starts at zero", {
   local_reset_cache()
 
   stats <- cache_stats()
 
   expect_s3_class(stats, "dsprrr_cache_stats")
-  expect_true("enabled" %in% names(stats))
-  expect_true("hits" %in% names(stats))
-  expect_true("misses" %in% names(stats))
-  expect_true("hit_rate" %in% names(stats))
+  expect_true(stats$enabled)
+  expect_identical(stats$hits, 0L)
+  expect_identical(stats$misses, 0L)
+  expect_equal(stats$hit_rate, 0)
 })
 
 test_that("cache_stats hit_rate is correct", {
@@ -508,33 +495,21 @@ test_that("cache_enabled returns correct state", {
   expect_false(dsprrr:::cache_enabled())
 })
 
-test_that("print.dsprrr_cache_stats works", {
+test_that("print.dsprrr_cache_stats shows the counts or that caching is off", {
   local_reset_cache()
+  dsprrr:::increment_cache_stats("hits")
+  dsprrr:::increment_cache_stats("misses")
+  dsprrr:::increment_cache_stats("misses")
+  dsprrr:::increment_cache_stats("misses")
 
-  stats <- cache_stats()
+  output <- cli::cli_fmt(print(cache_stats()))
+  expect_match(output, "Hit rate: 25%", fixed = TRUE, all = FALSE)
+  expect_match(output, "Hits: 1", fixed = TRUE, all = FALSE)
+  expect_match(output, "Misses: 3", fixed = TRUE, all = FALSE)
 
-  # Should not error when printed
-  expect_no_error(print(stats))
-
-  # Verify print method is dispatched (check class is set)
-  expect_s3_class(stats, "dsprrr_cache_stats")
-})
-
-test_that("cache stores and retrieves values", {
-  local_reset_cache()
-
-  configure_cache(enable_memory = TRUE, enable_disk = FALSE)
-
-  cache <- dsprrr:::get_cache()
-
-  # Store a value
-  cache$set("my_key", list(answer = "cached_result"))
-
-  # Retrieve it
-  result <- cache$get("my_key")
-
-  expect_false(cachem::is.key_missing(result))
-  expect_equal(result$answer, "cached_result")
+  configure_cache(enable = FALSE)
+  output <- cli::cli_fmt(print(cache_stats()))
+  expect_match(output, "Caching is disabled", fixed = TRUE, all = FALSE)
 })
 
 test_that("clear_cache with 'memory' only clears memory", {
@@ -557,30 +532,16 @@ test_that("clear_cache with 'memory' only clears memory", {
   expect_true(dsprrr:::get_cache_config()$enable_memory)
 })
 
-test_that("DSPRRR_CACHE_ENABLED=false disables cache", {
+test_that("DSPRRR_CACHE_ENABLED accepts each documented off value", {
   local_reset_cache()
-
-  # Reset config to force re-read of env var
   pkg_env <- asNamespace("dsprrr")$.dsprrr_env
-  pkg_env$cache_config <- NULL
 
-  withr::local_envvar(DSPRRR_CACHE_ENABLED = "false")
-
-  config <- dsprrr:::get_cache_config()
-  expect_false(config$enable)
-})
-
-test_that("DSPRRR_CACHE_ENABLED=0 disables cache", {
-  local_reset_cache()
-
-  # Reset config to force re-read of env var
-  pkg_env <- asNamespace("dsprrr")$.dsprrr_env
-  pkg_env$cache_config <- NULL
-
-  withr::local_envvar(DSPRRR_CACHE_ENABLED = "0")
-
-  config <- dsprrr:::get_cache_config()
-  expect_false(config$enable)
+  for (value in c("false", "FALSE", "0", "no", "off")) {
+    # Reset config to force re-read of env var
+    pkg_env$cache_config <- NULL
+    withr::local_envvar(DSPRRR_CACHE_ENABLED = value)
+    expect_false(dsprrr:::get_cache_config()$enable, info = value)
+  }
 })
 
 test_that("DSPRRR_CACHE_ENABLED unset enables cache by default", {
@@ -1851,9 +1812,9 @@ test_that("targeted clears preserve configured tiers and untouched entries", {
 
   clear_cache("memory")
   expect_s3_class(pkg_env$cache, "cache_layered")
-  expect_identical(pkg_env$cache_memory, memory)
-  expect_identical(pkg_env$cache_disk, disk)
-  expect_identical(pkg_env$cache_disk_guard, guard)
+  expect_true(identical(pkg_env$cache_memory, memory))
+  expect_true(identical(pkg_env$cache_disk, disk))
+  expect_true(identical(pkg_env$cache_disk_guard, guard))
   expect_identical(memory$size(), 0L)
   expect_identical(pkg_env$cache$get("key")$answer, "both")
   expect_true(dsprrr:::get_cache_config()$enable_memory)
@@ -1870,9 +1831,9 @@ test_that("targeted clears preserve configured tiers and untouched entries", {
   guard <- pkg_env$cache_disk_guard
   clear_cache("disk")
   expect_s3_class(pkg_env$cache, "cache_layered")
-  expect_identical(pkg_env$cache_memory, memory)
-  expect_identical(pkg_env$cache_disk, disk)
-  expect_identical(pkg_env$cache_disk_guard, guard)
+  expect_true(identical(pkg_env$cache_memory, memory))
+  expect_true(identical(pkg_env$cache_disk, disk))
+  expect_true(identical(pkg_env$cache_disk_guard, guard))
   expect_identical(disk$size(), 0L)
   expect_identical(pkg_env$cache$get("key")$answer, "both-again")
   expect_true(dsprrr:::get_cache_config()$enable_disk)
@@ -2007,55 +1968,8 @@ test_that("disk cache creates directory when it doesn't exist", {
 
   cache <- dsprrr:::get_cache()
 
-  # If we got a cache, directory should exist now
-  if (!is.null(cache)) {
-    expect_true(dir.exists(tmp_dir))
-  }
-})
-
-test_that("disk cache handles race condition when directory created by another process", {
-  local_reset_cache()
-
-  tmp_dir <- file.path(local_private_storage_dir(), "nested", "cache")
-
-  # Pre-create the directory to simulate race condition
-  # When configure_cache runs, it will see dir doesn't exist, then
-  # dir.create will warn "already exists" - this should NOT disable disk caching
-  dir.create(tmp_dir, recursive = TRUE, showWarnings = FALSE)
-
-  # Now configure cache with that path
-  # The internal logic checks !dir.exists() first, but we create the dir
-  # to simulate the race. We need to manipulate this more carefully.
-
-  # Actually, to properly test this, we need to:
-  # 1. Have the dir not exist when check happens
-  # 2. Have it exist when dir.create runs (creating the warning)
-  # This is hard to simulate deterministically, so instead we'll verify
-  # that if dir.create warns but directory exists, cache still works.
-
-  # Reset and configure - the dir already exists, so no race happens in
-  # this simple test. But we can at least verify the cache works with
-  # an existing directory (which is the end state of a race).
-  unlink(tmp_dir, recursive = TRUE)
-
-  # Configure disk cache - should create directory normally
-  configure_cache(
-    enable_memory = FALSE,
-    enable_disk = TRUE,
-    disk_path = tmp_dir
-  )
-
-  cache <- dsprrr:::get_cache()
-
-  # Cache should be available and directory should exist
-  expect_false(is.null(cache))
+  expect_s3_class(cache, "cache_disk")
   expect_true(dir.exists(tmp_dir))
-
-  # Verify we can use the cache
-  cache$set("race_test_key", "race_test_value")
-  result <- cache$get("race_test_key")
-  expect_false(cachem::is.key_missing(result))
-  expect_equal(result, "race_test_value")
 })
 
 test_that("different mock LLMs don't share cache entries", {
@@ -2153,22 +2067,6 @@ test_that("first cache hit shows informative message", {
       output_type = output_type
     )
   )
-})
-
-test_that("clear_cache resets first-hit flag", {
-  local_reset_cache()
-
-  configure_cache(enable_memory = TRUE, enable_disk = FALSE)
-  clear_cache()
-
-  # Set the flag manually
-  pkg_env <- asNamespace("dsprrr")$.dsprrr_env
-  pkg_env$cache_first_hit_shown <- TRUE
-
-  # Clear cache should reset it
-  clear_cache()
-
-  expect_false(isTRUE(pkg_env$cache_first_hit_shown))
 })
 
 test_that(".cache = FALSE bypasses cache for single call", {
@@ -2767,7 +2665,8 @@ test_that("cache chmod remedies safely quote unusual paths", {
     ),
     class = "dsprrr_cache_stats"
   )
-  expect_no_error(testthat::capture_messages(print(stats)))
+  output <- paste(cli::cli_fmt(print(stats)), collapse = " ")
+  expect_match(output, "{private}", fixed = TRUE)
 })
 
 test_that("provider fingerprints include Model params without deprecated props", {

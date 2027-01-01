@@ -21,8 +21,7 @@ test_that("basic LLM integration works", {
   vcr::local_cassette("integration-basic")
   llm <- ellmer::chat_openai(model = "gpt-4o-mini")
   result <- run(pred, text = "Hello world", .llm = llm)
-  expect_type(result, "character")
-  expect_true(grepl("Hello", result, ignore.case = TRUE))
+  expect_identical(result, "Hello world")
 })
 
 test_that("structured output works with real LLM", {
@@ -54,10 +53,7 @@ test_that("structured output works with real LLM", {
   llm <- ellmer::chat_openai(model = "gpt-4o-mini")
   result <- run(pred, text = "I love this package!", .llm = llm)
 
-  expect_type(result, "list")
-  expect_named(result, c("sentiment", "confidence"))
-  expect_true(result$sentiment %in% c("positive", "negative", "neutral"))
-  expect_true(result$confidence >= 0 && result$confidence <= 1)
+  expect_identical(result, list(sentiment = "positive", confidence = 0.95))
 })
 
 test_that("batch processing works with real LLM", {
@@ -87,10 +83,7 @@ test_that("batch processing works with real LLM", {
     .progress = FALSE
   )
 
-  expect_length(results, 2)
-  expect_type(results, "list")
-  # Results should be character or NA (if API call failed)
-  expect_true(all(sapply(results, function(x) is.character(x) || is.na(x))))
+  expect_identical(results, list("positive", "negative"))
 })
 
 test_that("optimize_grid integrates with real LLM", {
@@ -134,10 +127,8 @@ test_that("optimize_grid integrates with real LLM", {
 
   expect_true(mod$is_compiled())
   expect_equal(nrow(mod$state$trials), 2)
-  expect_false(all(is.na(mod$state$trials$score)))
-  expect_true(
-    is.numeric(mod$state$best_score) || is.logical(mod$state$best_score)
-  )
+  expect_equal(mod$state$trials$score, c(1, 1))
+  expect_equal(mod$state$best_score, 1)
 
   skip_if_not_installed("dials")
   skip_if_not_installed("yardstick")
@@ -168,16 +159,15 @@ test_that("optimize_grid integrates with real LLM", {
   )
 })
 
-# --- finetune integration tests ---
+# --- Trials as tidymodels parameter sets and grids ---
 
-test_that("finetune::tune_race_anova() workflow is compatible", {
+test_that("optimize_grid trials give the pieces a racing workflow needs", {
   skip_on_cran()
-  skip_if_not_installed("finetune")
   skip_if_not_installed("rsample")
   skip_if_not_installed("dials")
   skip_if_not_installed("yardstick")
 
-  # Create a deterministic mock module for testing the finetune workflow
+  # Create a deterministic mock module for testing the racing workflow
   # This validates that our parameter set and trial structures are compatible
   MockTunableModule <- R6::R6Class(
     "MockTunableModule",
@@ -300,9 +290,8 @@ test_that("finetune::tune_race_anova() workflow is compatible", {
   expect_true("temperature" %in% names(grid))
 })
 
-test_that("module_parameter_set works with finetune grid functions", {
+test_that("module_parameters works with dials grid functions", {
   skip_on_cran()
-  skip_if_not_installed("finetune")
   skip_if_not_installed("dials")
 
   sig <- Signature(
@@ -341,7 +330,7 @@ test_that("module_parameter_set works with finetune grid functions", {
   # Extract parameter set
   param_set <- module_parameters(mod, include = c("temperature", "top_p"))
 
-  # Verify it works with finetune's grid functions
+  # Verify it works with dials' grid functions
   regular_grid <- dials::grid_regular(param_set, levels = 3)
   expect_equal(nrow(regular_grid), 9) # 3 * 3
 

@@ -31,61 +31,26 @@ test_that("is_ellmer_type handles edge cases", {
     items = ellmer::type_array(items = ellmer::type_string())
   )
   expect_true(is_ellmer_type(nested_type))
-
-  # Multiple inheritance - should still work
-  expect_true(is_ellmer_type(ellmer::type_string()))
 })
 
 # --- has_ellmer_credentials tests ---
 
-test_that("has_ellmer_credentials detects API keys", {
-  # Save original values
-  orig_openai <- Sys.getenv("OPENAI_API_KEY")
-  orig_anthropic <- Sys.getenv("ANTHROPIC_API_KEY")
-  orig_google <- Sys.getenv("GOOGLE_GEMINI_API_KEY")
-
-  # Clear all keys
-  withr::local_envvar(
-    OPENAI_API_KEY = "",
-    ANTHROPIC_API_KEY = "",
-    GOOGLE_GEMINI_API_KEY = ""
+test_that("has_ellmer_credentials detects each supported API key", {
+  keys <- c(
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_GEMINI_API_KEY"
   )
-
+  withr::local_envvar(stats::setNames(rep("", length(keys)), keys))
   expect_false(dsprrr:::has_ellmer_credentials())
 
-  # Test with OpenAI key only
-  withr::local_envvar(OPENAI_API_KEY = "test-key")
-  expect_true(dsprrr:::has_ellmer_credentials())
-})
-
-test_that("has_ellmer_credentials detects Anthropic key", {
-  withr::local_envvar(
-    OPENAI_API_KEY = "",
-    ANTHROPIC_API_KEY = "test-anthropic-key",
-    GOOGLE_GEMINI_API_KEY = ""
-  )
-
-  expect_true(dsprrr:::has_ellmer_credentials())
-})
-
-test_that("has_ellmer_credentials detects Google key", {
-  withr::local_envvar(
-    OPENAI_API_KEY = "",
-    ANTHROPIC_API_KEY = "",
-    GOOGLE_GEMINI_API_KEY = "test-google-key"
-  )
-
-  expect_true(dsprrr:::has_ellmer_credentials())
-})
-
-test_that("has_ellmer_credentials detects multiple keys", {
-  withr::local_envvar(
-    OPENAI_API_KEY = "key1",
-    ANTHROPIC_API_KEY = "key2",
-    GOOGLE_GEMINI_API_KEY = ""
-  )
-
-  expect_true(dsprrr:::has_ellmer_credentials())
+  for (key in keys) {
+    withr::with_envvar(
+      stats::setNames("test-key", key),
+      expect_true(dsprrr:::has_ellmer_credentials(), info = key)
+    )
+  }
 })
 
 test_that("non-interactive vignette builds require explicit opt-in", {
@@ -167,10 +132,10 @@ test_that("format_output handles various types", {
   expect_equal(dsprrr:::format_output(42), "42")
 
   # List gets converted to JSON
-  result <- dsprrr:::format_output(list(a = 1, b = "test"))
-  expect_true(is.character(result))
-  expect_true(grepl("a", result, fixed = TRUE))
-  expect_true(grepl("test", result, fixed = TRUE))
+  expect_equal(
+    as.character(dsprrr:::format_output(list(a = 1, b = "test"))),
+    '{"a":1,"b":"test"}'
+  )
 
   # Logical
   expect_equal(dsprrr:::format_output(TRUE), "TRUE")
@@ -190,10 +155,7 @@ test_that("format_inputs creates proper format", {
 
   result <- dsprrr:::format_inputs(inputs, sig_inputs)
 
-  expect_true(grepl("Input text", result, fixed = TRUE))
-  expect_true(grepl("text: hello", result, fixed = TRUE))
-  expect_true(grepl("A count", result, fixed = TRUE))
-  expect_true(grepl("count: 5", result, fixed = TRUE))
+  expect_equal(result, "# Input text\ntext: hello\n# A count\ncount: 5")
 })
 
 test_that("format_inputs handles empty inputs", {
@@ -210,8 +172,7 @@ test_that("format_inputs handles inputs without descriptions", {
 
   result <- dsprrr:::format_inputs(inputs, sig_inputs)
 
-  expect_true(grepl("text: hello", result, fixed = TRUE))
-  expect_false(grepl("#", result, fixed = TRUE)) # No description comment
+  expect_equal(result, "text: hello") # No description comment
 })
 
 # --- Optimization helpers tests ---
@@ -256,9 +217,8 @@ test_that("expand_grid_from_list creates correct grid", {
   result <- dsprrr:::expand_grid_from_list(params)
 
   expect_s3_class(result, "tbl_df")
-  expect_equal(nrow(result), 6) # 2 * 3
-  expect_true("a" %in% names(result))
-  expect_true("b" %in% names(result))
+  expect_equal(result$a, rep(c(1, 2), times = 3))
+  expect_equal(result$b, rep(c("x", "y", "z"), each = 2))
 })
 
 test_that("expand_grid_from_list rejects empty parameters", {
@@ -317,8 +277,7 @@ test_that("suggest_match returns formatted suggestion", {
   options <- c("question", "answer")
 
   suggestion <- dsprrr:::suggest_match("questoin", options)
-  expect_true(grepl("Did you mean", suggestion, fixed = TRUE))
-  expect_true(grepl("question", suggestion, fixed = TRUE))
+  expect_equal(suggestion, "Did you mean {.field question}?")
 })
 test_that("suggest_match returns NULL for no match", {
   options <- c("question", "answer")

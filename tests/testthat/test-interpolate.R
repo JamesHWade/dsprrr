@@ -57,9 +57,8 @@ test_that("template without braces still works", {
     chat = mock_chat
   )
 
-  # Should not error even without interpolation variables
   result <- run(mod, text = "hello")
-  expect_type(result$result, "character")
+  expect_match(result$result, "\n\nAnalyze the following text$")
 })
 
 test_that("empty template uses auto-generated format", {

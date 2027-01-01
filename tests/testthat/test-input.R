@@ -1,17 +1,17 @@
 test_that("input() accepts ellmer types", {
-  # Basic ellmer types
-  inp1 <- input("text", ellmer::type_string())
-  expect_true(is_dsprrr_input(inp1))
-  expect_equal(inp1$name, "text")
-  expect_true(inherits(inp1$type, "ellmer::Type"))
+  text <- input("text", ellmer::type_string())
+  expect_true(is_dsprrr_input(text))
+  expect_equal(text$name, "text")
+  expect_identical(text$type, ellmer::type_string())
 
-  # Number type
-  inp2 <- input("age", ellmer::type_number())
-  expect_true(inherits(inp2$type, "ellmer::TypeBasic"))
-
-  # Boolean
-  inp3 <- input("active", ellmer::type_boolean())
-  expect_true(inherits(inp3$type, "ellmer::TypeBasic"))
+  expect_identical(
+    input("age", ellmer::type_number())$type,
+    ellmer::type_number()
+  )
+  expect_identical(
+    input("active", ellmer::type_boolean())$type,
+    ellmer::type_boolean()
+  )
 })
 
 test_that("input() accepts exact canonical type labels", {
@@ -47,23 +47,6 @@ test_that("input() rejects legacy and unknown type specifications", {
     input("text", class = S7::class_character),
     error = TRUE
   )
-})
-
-test_that("normalize_input_type handles various inputs", {
-  # NULL -> string
-  type1 <- normalize_input_type(NULL)
-  expect_true(inherits(type1, "ellmer::TypeBasic"))
-  expect_equal(type1@type, "string")
-
-  # Canonical string label
-  type2 <- normalize_input_type("number")
-  expect_true(inherits(type2, "ellmer::TypeBasic"))
-  expect_equal(type2@type, "number")
-
-  # Ellmer type passes through
-  type3 <- normalize_input_type(ellmer::type_boolean())
-  expect_true(inherits(type3, "ellmer::TypeBasic"))
-  expect_equal(type3@type, "boolean")
 })
 
 test_that("format_ellmer_type formats basic types", {
@@ -142,5 +125,8 @@ test_that("input() works in signature creation", {
   )
 
   expect_s7_class(sig, Signature)
-  expect_length(sig@inputs, 3)
+  expect_identical(
+    lapply(sig@inputs, \(x) x$type@type),
+    list("string", "integer", "number")
+  )
 })

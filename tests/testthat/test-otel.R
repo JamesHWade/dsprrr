@@ -379,9 +379,9 @@ test_that("evaluation epochs and optimizer trials emit nested OTel spans", {
   epoch_spans <- find_otel_spans(recorded$traces, "^dsprrr\\.evaluate\\.epoch ")
   trial_spans <- find_otel_spans(recorded$traces, "^dsprrr\\.optimize\\.trial ")
 
-  expect_true(length(eval_spans) >= 2L)
-  expect_true(length(epoch_spans) >= 3L)
-  expect_true(length(trial_spans) >= 2L)
+  expect_length(eval_spans, 2L)
+  expect_length(epoch_spans, 3L)
+  expect_length(trial_spans, 2L)
 
   # The eval_program() trial span encloses its dsprrr.evaluate child span
   eval_trial <- Filter(

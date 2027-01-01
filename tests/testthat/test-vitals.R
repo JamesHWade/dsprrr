@@ -504,92 +504,155 @@ test_that("as_dsprrr_metric works with complex predictions", {
 
 # --- Pre-built vitals metrics tests ---
 
-test_that("metric_model_graded_qa requires vitals package", {
+test_that("metric_model_graded_qa scores with the grader's reply", {
   skip_if_not_installed("vitals")
+  prompts <- character()
+  grade <- "C"
+  testthat::local_mocked_bindings(
+    parallel_chat = function(chat, prompts_in, ...) {
+      prompts <<- c(prompts, unlist(prompts_in))
+      lapply(prompts_in, function(prompt) {
+        new_test_chat(
+          last_turn = function(...) {
+            ellmer::AssistantTurn(paste("GRADE:", grade))
+          }
+        )
+      })
+    },
+    .package = "ellmer"
+  )
 
-  # Should create a function
-  metric <- metric_model_graded_qa()
-  expect_true(is.function(metric))
+  metric <- metric_model_graded_qa(
+    scorer_chat = new_test_chat(),
+    partial_credit = TRUE
+  )
+  row <- data.frame(input = "Capital of France?", target = "Paris")
+
+  expect_equal(metric("It is Paris", row), 1)
+  grade <- "I"
+  expect_equal(metric("It is Lyon", row), 0)
+  grade <- "P"
+  expect_equal(metric("Somewhere in France", row), 0.5)
+
+  expect_length(prompts, 3L)
+  expect_match(prompts, "Capital of France?", fixed = TRUE)
+  expect_match(prompts[[2]], "It is Lyon", fixed = TRUE)
+  # partial_credit offers the grader a "P"
+  expect_match(prompts, "partially correct", fixed = TRUE)
 })
 
-test_that("metric_model_graded_fact requires vitals package", {
+test_that("metric_model_graded_fact scores with the grader's reply", {
   skip_if_not_installed("vitals")
+  prompts <- character()
+  grade <- "C"
+  testthat::local_mocked_bindings(
+    parallel_chat = function(chat, prompts_in, ...) {
+      prompts <<- c(prompts, unlist(prompts_in))
+      lapply(prompts_in, function(prompt) {
+        new_test_chat(
+          last_turn = function(...) {
+            ellmer::AssistantTurn(paste("GRADE:", grade))
+          }
+        )
+      })
+    },
+    .package = "ellmer"
+  )
 
-  # Should create a function
-  metric <- metric_model_graded_fact()
-  expect_true(is.function(metric))
+  metric <- metric_model_graded_fact(
+    scorer_chat = new_test_chat(),
+    partial_credit = TRUE
+  )
+  row <- data.frame(input = "Capital of France?", target = "Paris")
+
+  expect_equal(metric("It is Paris", row), 1)
+  grade <- "I"
+  expect_equal(metric("It is Lyon", row), 0)
+  grade <- "P"
+  expect_equal(metric("Somewhere in France", row), 0.5)
+
+  expect_length(prompts, 3L)
+  expect_match(prompts, "Capital of France?", fixed = TRUE)
+  expect_match(prompts[[2]], "It is Lyon", fixed = TRUE)
+  # partial_credit offers the grader a "P"
+  expect_match(prompts, "partially correct", fixed = TRUE)
 })
 
-test_that("metric_detect_match requires vitals and validates location", {
+test_that("metric_detect_match validates location", {
   skip_if_not_installed("vitals")
 
-  # Default location "end"
-  metric <- metric_detect_match()
-  expect_true(is.function(metric))
-
-  # Explicit locations
-  metric_begin <- metric_detect_match(location = "begin")
-  expect_true(is.function(metric_begin))
-
-  metric_any <- metric_detect_match(location = "any")
-  expect_true(is.function(metric_any))
-
-  metric_exact <- metric_detect_match(location = "exact")
-  expect_true(is.function(metric_exact))
-
-  # Invalid location should error
   expect_error(
     metric_detect_match(location = "invalid"),
     "should be one of"
   )
 })
 
-test_that("metric_detect_includes requires vitals package", {
+test_that("vitals metrics pass custom column names to the scorer", {
   skip_if_not_installed("vitals")
-
-  metric <- metric_detect_includes()
-  expect_true(is.function(metric))
-
-  # Case sensitive option
-  metric_cs <- metric_detect_includes(case_sensitive = TRUE)
-  expect_true(is.function(metric_cs))
-})
-
-test_that("metric_detect_pattern requires vitals and pattern", {
-  skip_if_not_installed("vitals")
-
-  metric <- metric_detect_pattern(pattern = "\\d+")
-  expect_true(is.function(metric))
-
-  # With case_sensitive option
-  metric_cs <- metric_detect_pattern(pattern = "foo", case_sensitive = TRUE)
-  expect_true(is.function(metric_cs))
-})
-
-test_that("vitals metrics accept custom column names", {
-  skip_if_not_installed("vitals")
-
-  metric <- metric_detect_match(
+  seen <- list()
+  scorer_factory <- function(...) {
+    function(samples, ...) {
+      seen <<- c(seen, list(samples))
+      list(score = 1)
+    }
+  }
+  testthat::local_mocked_bindings(
+    detect_match = scorer_factory,
+    detect_includes = scorer_factory,
+    detect_pattern = scorer_factory,
+    model_graded_qa = scorer_factory,
+    model_graded_fact = scorer_factory,
+    .package = "vitals"
+  )
+  columns <- list(
     input_column = "question",
     target_column = "answer",
     result_column = "prediction"
   )
-  expect_true(is.function(metric))
+  metrics <- list(
+    do.call(metric_detect_match, columns),
+    do.call(metric_detect_includes, columns),
+    do.call(metric_detect_pattern, c(list(pattern = "x"), columns)),
+    do.call(metric_model_graded_qa, columns),
+    do.call(metric_model_graded_fact, columns)
+  )
+
+  for (metric in metrics) {
+    metric("Paris", data.frame(question = "Capital?", answer = "Paris"))
+  }
+
+  expect_length(seen, 5L)
+  for (samples in seen) {
+    expect_identical(
+      as.list(samples),
+      list(
+        question = list("Capital?"),
+        answer = list("Paris"),
+        prediction = list("Paris")
+      )
+    )
+  }
 })
 
 test_that("metric_detect_match scores correctly", {
   skip_if_not_installed("vitals")
 
-  # Test "end" location - target should be at end of result
-  metric <- metric_detect_match(location = "end")
+  results <- c("Paris is big", "In Paris now", "Paris", "I like Paris")
+  score <- function(...) {
+    metric <- metric_detect_match(...)
+    vapply(results, metric, numeric(1), data.frame(target = "Paris")) |>
+      unname()
+  }
 
-  # Should score 1 when target at end
-  score <- metric("The capital is Paris", data.frame(target = "Paris"))
-  expect_equal(score, 1)
+  expect_equal(score(), c(0, 0, 1, 1))
+  expect_equal(score(location = "end"), c(0, 0, 1, 1))
+  expect_equal(score(location = "begin"), c(1, 0, 1, 0))
+  expect_equal(score(location = "any"), c(1, 1, 1, 1))
+  expect_equal(score(location = "exact"), c(0, 0, 1, 0))
 
-  # Should score 0 when target not at end
-  score2 <- metric("Paris is the capital", data.frame(target = "Paris"))
-  expect_equal(score2, 0)
+  lower <- data.frame(target = "paris")
+  expect_equal(metric_detect_match()("Paris", lower), 1)
+  expect_equal(metric_detect_match(case_sensitive = TRUE)("Paris", lower), 0)
 })
 
 test_that("metric_detect_includes scores correctly", {
@@ -604,6 +667,11 @@ test_that("metric_detect_includes scores correctly", {
   # Should score 0 when target not included
   score2 <- metric("London is the capital", data.frame(target = "Paris"))
   expect_equal(score2, 0)
+
+  lower <- data.frame(target = "paris")
+  expect_equal(metric("Paris is the capital", lower), 1)
+  strict <- metric_detect_includes(case_sensitive = TRUE)
+  expect_equal(strict("Paris is the capital", lower), 0)
 })
 
 test_that("metric_detect_pattern scores correctly", {
@@ -619,38 +687,15 @@ test_that("metric_detect_pattern scores correctly", {
   # Should score 0 when captured group doesn't match target
   score2 <- metric("The answer is 42", data.frame(target = "99"))
   expect_equal(score2, 0)
+
+  upper <- data.frame(target = "PARIS")
+  relaxed <- metric_detect_pattern(pattern = "city ([a-z]+)")
+  strict <- metric_detect_pattern("city ([a-z]+)", case_sensitive = TRUE)
+  expect_equal(relaxed("CITY PARIS", upper), 1)
+  expect_equal(strict("CITY PARIS", upper), 0)
 })
 
 # --- as_vitals_task tests ---
-
-test_that("as_vitals_task requires vitals package", {
-  skip_if_not_installed("vitals")
-
-  sig <- Signature(
-    inputs = list(input(name = "input", type = "string")),
-    output_type = ellmer::type_string(),
-    instructions = "Echo"
-  )
-  mod <- module(signature = sig)
-
-  dataset <- tibble::tibble(
-    input = c("hello", "world"),
-    target = c("hello", "world")
-  )
-
-  mock_llm <- new_test_chat(
-    chat_structured = function(...) list(output = "hello")
-  )
-
-  task <- as_vitals_task(
-    module = mod,
-    dataset = dataset,
-    scorer = vitals::detect_includes(),
-    .llm = mock_llm
-  )
-
-  expect_s3_class(task, "Task")
-})
 
 test_that("as_vitals_task rejects non-module input", {
   skip_if_not_installed("vitals")
@@ -805,6 +850,7 @@ test_that("as_vitals_task accepts custom parameters", {
   # Access private fields to verify configuration
   task_private <- task$.__enclos_env__$private
   expect_equal(task_private$epochs, 3L)
+  expect_equal(task_private$dataset_name, "custom-name")
 
   # Verify dataset was passed through
   samples <- task$get_samples()
@@ -830,7 +876,10 @@ test_that("as_vitals_task uses default scorer when not provided", {
     chat_structured = function(...) list(output = "hello")
   )
 
-  # Should not error when scorer is NULL (uses default)
+  testthat::local_mocked_bindings(
+    model_graded_qa = function(...) function(...) "graded by default",
+    .package = "vitals"
+  )
   task <- as_vitals_task(
     module = mod,
     dataset = dataset,
@@ -838,6 +887,8 @@ test_that("as_vitals_task uses default scorer when not provided", {
   )
 
   expect_s3_class(task, "Task")
+  scorer <- task$.__enclos_env__$private$scorer
+  expect_identical(scorer()$value, "graded by default")
 })
 
 test_that("as_vitals_task nests multi-input columns correctly", {

@@ -96,7 +96,7 @@ artifact_codec_fixtures <- function() {
     )
   )
   artifacts <- lapply(programs, program_artifact, registry = registry)
-  list(artifacts = artifacts, registry = registry)
+  list(programs = programs, artifacts = artifacts, registry = registry)
 }
 
 artifact_rehash <- function(artifact) {
@@ -154,7 +154,10 @@ test_that("artifacts round-trip nested graphs and shared identity", {
   )
 
   restored_vote <- restored$steps$vote@module$module
-  expect_identical(restored_vote$modules$left, restored_vote$modules$right)
+  expect_true(identical(
+    restored_vote$modules$left,
+    restored_vote$modules$right
+  ))
   expect_identical(restored_vote$modules$left$demos, shared$demos)
   expect_identical(restored_vote$modules$left$is_compiled(), TRUE)
   expect_identical(
@@ -1457,97 +1460,25 @@ test_that("built-in callables preserve arguments and reject altered environments
 })
 
 test_that("all built-in module codecs reconstruct", {
-  forward_fn <- function(text, ...) list(answer = text)
-  reward_fn <- function(prediction, inputs) 1
-  condition_fn <- function(output) TRUE
-  vectorizer <- function(text) matrix(1, nrow = length(text))
-  input_text <- function(inputs) inputs$text
-  retriever <- function(query, k) rep(query, k)
-  repl_tool <- function(x) x
-  runner <- list(
-    execute = function(code, context = list()) list(success = TRUE),
-    policy = function() {
-      list(
-        backend = "test",
-        trust = "test",
-        sandboxed = TRUE
-      )
-    }
-  )
-  tool_fn <- function(query) query
-  tool <- ellmer::tool(
-    tool_fn,
-    description = "Echo",
-    arguments = list(query = ellmer::type_string()),
-    name = "echo"
-  )
-  registry <- list(
-    forward = forward_fn,
-    reward = reward_fn,
-    condition = condition_fn,
-    vectorizer = vectorizer,
-    input_text = input_text,
-    retriever = retriever,
-    repl_tool = repl_tool,
-    runner = runner,
-    tool = tool
-  )
-  leaf <- artifact_leaf()
-  modules <- list(
-    predict = leaf,
-    react = react(
-      signature("question -> answer"),
-      tools = list(tool)
-    ),
-    pipeline = pipeline(artifact_leaf(), artifact_leaf("answer", "summary")),
-    ensemble = ensemble(list(artifact_leaf(), artifact_leaf())),
-    multichain = multi_chain_comparison("question -> answer"),
-    best_of_n = best_of_n(artifact_leaf(), reward_fn = reward_fn),
-    refine = refine(artifact_leaf(), reward_fn = reward_fn),
-    assert = with_assertions(
-      artifact_leaf(),
-      list(Assertion(condition = condition_fn, message = "valid"))
-    ),
-    knn = dsprrr:::KNNFewShotModule$new(
-      module = artifact_leaf(),
-      k = 1L,
-      vectorizer = vectorizer,
-      input_text = input_text,
-      train_embeddings = matrix(1, nrow = 1),
-      trainset_demos = list(list(text = "x", answer = "y"))
-    ),
-    fn = module_fn("text -> answer", forward_fn),
-    program_of_thought = dsprrr:::ProgramOfThoughtModule$new(
-      signature = signature("question -> answer"),
-      runner = runner
-    ),
-    codeact = dsprrr:::CodeActModule$new(
-      signature = signature("question -> answer"),
-      tools = list(tool),
-      runner = runner
-    ),
-    rlm = dsprrr:::RLMModule$new(
-      signature = signature("question -> answer"),
-      runner = runner,
-      tools = list(echo = repl_tool)
-    ),
-    rag = dsprrr:::RAGModule$new(
-      signature = signature("question -> answer"),
-      retriever = retriever
-    )
-  )
+  fixtures <- artifact_codec_fixtures()
 
-  restored <- lapply(modules, function(program) {
-    restore_module_config(
-      program_artifact(program, registry = registry),
-      registry = registry
-    )
-  })
+  restored <- lapply(
+    fixtures$artifacts,
+    restore_module_config,
+    registry = fixtures$registry
+  )
 
   expect_identical(
-    vapply(restored, function(module) class(module)[1], character(1)),
-    vapply(modules, function(module) class(module)[1], character(1))
+    lapply(restored, class),
+    lapply(fixtures$programs, class)
   )
+  for (kind in names(restored)) {
+    expect_identical(
+      program_artifact(restored[[kind]], registry = fixtures$registry)$graph,
+      fixtures$artifacts[[kind]]$graph,
+      info = kind
+    )
+  }
 })
 
 test_that("rehashed malformed manifests fail closed before construction", {
@@ -2558,7 +2489,7 @@ test_that("pins transports the exact graph manifest", {
     artifact$integrity,
     dsprrr:::artifact_integrity(artifact)
   )
-  expect_identical(restored$modules$left, restored$modules$right)
+  expect_true(identical(restored$modules$left, restored$modules$right))
 })
 
 test_that("module code export restores from the complete manifest", {
