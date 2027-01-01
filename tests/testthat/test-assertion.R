@@ -9,38 +9,6 @@ test_that("Assertion class can be created with formula condition", {
   expect_null(assertion@field)
 })
 
-test_that("Assertion class can be created with function condition", {
-  assertion <- assert_output(function(x) nchar(x) < 100, "Too long")
-  expect_true(S7::S7_inherits(assertion, Assertion))
-  expect_true(is.function(assertion@condition))
-})
-
-test_that("Assertion class can have a specific field", {
-  assertion <- assert_output(~ nchar(.x) < 100, "Too long", field = "answer")
-  expect_equal(assertion@field, "answer")
-})
-
-test_that("suggest_output creates suggestion type assertions", {
-  assertion <- suggest_output(~ nchar(.x) < 100, "Should be shorter")
-  expect_equal(assertion@type, "suggest")
-})
-
-test_that("Assertion validates type argument", {
-  assertion <- Assertion(
-    condition = function(x) TRUE,
-    message = "test",
-    type = "assert"
-  )
-  expect_equal(assertion@type, "assert")
-
-  assertion2 <- Assertion(
-    condition = function(x) TRUE,
-    message = "test",
-    type = "suggest"
-  )
-  expect_equal(assertion2@type, "suggest")
-})
-
 test_that("Assertion rejects invalid types", {
   expect_error(
     Assertion(
@@ -348,8 +316,11 @@ test_that("assertion helpers support suggest type", {
 # Test print methods
 test_that("Assertion print method works", {
   assertion <- assert_output(~TRUE, "Test message", field = "answer")
-  # S7 print methods use cli which may not be captured by expect_output
-  expect_no_error(print(assertion))
+  output <- cli::cli_fmt(expect_invisible(print(assertion)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "Hard Assertion", fixed = TRUE)
+  expect_match(output, "Field: answer", fixed = TRUE)
+  expect_match(output, "Test message", fixed = TRUE)
 })
 
 test_that("AssertionSet print method works", {
@@ -357,8 +328,11 @@ test_that("AssertionSet print method works", {
     assert_output(~TRUE, "A"),
     suggest_output(~TRUE, "B")
   )
-  # S7 print methods use cli which may not be captured by expect_output
-  expect_no_error(print(set))
+  output <- cli::cli_fmt(expect_invisible(print(set)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "1 hard assertion", fixed = TRUE)
+  expect_match(output, "1 soft suggestion", fixed = TRUE)
+  expect_match(output, "Soft Suggestion", fixed = TRUE)
 })
 
 # Test evaluate_assertion handles NA from condition

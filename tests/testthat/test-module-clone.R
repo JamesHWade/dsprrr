@@ -67,18 +67,6 @@ test_that("copy() resets state", {
   expect_null(mod2$state$best_score)
 })
 
-test_that("copy() copies config with deep=TRUE", {
-  sig <- signature("text -> result")
-  mod1 <- module(sig)
-  mod1$config$temperature <- 0.5
-  mod1$config$max_tokens <- 1000
-
-  mod2 <- mod1$copy(deep = TRUE)
-
-  expect_equal(mod2$config$temperature, 0.5)
-  expect_equal(mod2$config$max_tokens, 1000)
-})
-
 test_that("copy() with deep=FALSE still copies config values", {
   sig <- signature("text -> result")
   mod1 <- module(sig)

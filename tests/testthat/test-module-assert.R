@@ -43,32 +43,11 @@ create_mock_module <- function(
 }
 
 # Test with_assertions factory function
-test_that("with_assertions creates AssertModule", {
-  mock_mod <- create_mock_module()
-  assertions <- list(
-    assert_output(~TRUE, "Always passes")
-  )
-
-  assert_mod <- with_assertions(mock_mod, assertions)
-  expect_s3_class(assert_mod, "AssertModule")
-  expect_s3_class(assert_mod, "Module")
-})
-
 test_that("with_assertions validates module argument", {
   expect_error(
     with_assertions("not a module", list()),
     "must be a Module object"
   )
-})
-
-test_that("with_assertions accepts AssertionSet", {
-  mock_mod <- create_mock_module()
-  set <- assertion_set(
-    assert_output(~TRUE, "OK")
-  )
-
-  assert_mod <- with_assertions(mock_mod, set)
-  expect_true(S7::S7_inherits(assert_mod$assertion_set, AssertionSet))
 })
 
 test_that("with_assertions validates on_failure argument", {
@@ -337,8 +316,12 @@ test_that("AssertModule print method works", {
 
   assert_mod <- with_assertions(mock_mod, assertions, max_retries = 5)
 
-  # cli output may not be captured by expect_output
-  expect_no_error(print(assert_mod))
+  output <- cli::cli_fmt(expect_invisible(print(assert_mod)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "Hard assertions: 1", fixed = TRUE)
+  expect_match(output, "Soft suggestions: 1", fixed = TRUE)
+  expect_match(output, "Max retries: 5", fixed = TRUE)
+  expect_match(output, "On failure: error", fixed = TRUE)
 })
 
 # Test reset_copy method

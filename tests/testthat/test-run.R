@@ -1,9 +1,3 @@
-test_that("run generic exists and works with modules", {
-  # Check if run is a generic function
-  expect_true(is.function(run))
-  expect_true("run" %in% ls("package:dsprrr"))
-})
-
 test_that("run.PredictModule warns about input type mismatches", {
   sig <- signature(
     inputs = list(input("count", "integer")),
@@ -586,33 +580,6 @@ test_that("run_dataset processes data frames", {
   expect_equal(results$result[[3]], "processed_C")
 })
 
-test_that("module as function interface works", {
-  sig <- Signature(
-    inputs = list(
-      input(name = "text", type = "string")
-    ),
-    output_type = ellmer::type_string(),
-    instructions = "Echo"
-  )
-
-  pred <- module(
-    signature = sig,
-    template = "{text}"
-  )
-
-  # Mock LLM
-  mock_llm <- list(
-    chat_structured = function(prompt, ...) "result"
-  )
-  mock_llm <- as_test_chat(mock_llm)
-
-  # Test converting module to function
-  skip("as_function not yet implemented for modules")
-  # pred_func <- as_function(pred, .llm = mock_llm)
-  # result <- pred_func(text = "test")
-  # expect_equal(result, "result")
-})
-
 test_that("batch processing handles errors gracefully", {
   sig <- Signature(
     inputs = list(
@@ -646,7 +613,7 @@ test_that("batch processing handles errors gracefully", {
       .llm = mock_llm,
       .progress = FALSE
     ),
-    "Failed to process item"
+    "Failed to process item 2"
   )
 
   expect_length(results, 3)
@@ -1099,41 +1066,6 @@ test_that("create_error_result handles list-style error for structured format", 
   expect_equal(result$metadata$batch_index, 2)
 })
 
-test_that("run_batch_sequential processes all items", {
-  sig <- Signature(
-    inputs = list(input(name = "text", type = "string")),
-    output_type = ellmer::type_string(),
-    instructions = "Echo"
-  )
-  mod <- module(signature = sig, template = "{text}")
-
-  mock_llm <- new_test_chat(
-    chat_structured = function(prompt, ...) "response"
-  )
-
-  input_sets <- list(
-    list(text = "a"),
-    list(text = "b"),
-    list(text = "c")
-  )
-
-  results <- dsprrr:::run_batch_sequential(
-    module = mod,
-    input_sets = input_sets,
-    n = 3,
-    .llm = mock_llm,
-    .verbose = FALSE,
-    .return_format = "simple",
-    .progress = FALSE
-  )
-
-  expect_length(results, 3)
-  expect_identical(
-    vapply(results, identity, character(1)),
-    rep("response", 3L)
-  )
-})
-
 test_that("batch branches preserve exact ellmer history independently", {
   provider <- ellmer::Provider(name = "test", base_url = "")
   chat <- utils::getFromNamespace("Chat", "ellmer")$new(
@@ -1252,48 +1184,6 @@ test_that("public batch run reports typed clone failures before work", {
   )
   expect_identical(calls, 0L)
 })
-test_that("run_batch_sequential handles errors per item", {
-  sig <- Signature(
-    inputs = list(input(name = "text", type = "string")),
-    output_type = ellmer::type_string(),
-    instructions = "Echo"
-  )
-  mod <- module(signature = sig, template = "{text}")
-
-  mock_llm <- new_test_chat(
-    chat_structured = function(prompt, ...) {
-      if (grepl("fail", prompt, fixed = TRUE)) {
-        stop("intentional failure")
-      }
-      "ok"
-    }
-  )
-
-  input_sets <- list(
-    list(text = "good"),
-    list(text = "fail"),
-    list(text = "also_good")
-  )
-
-  expect_warning(
-    results <- dsprrr:::run_batch_sequential(
-      module = mod,
-      input_sets = input_sets,
-      n = 3,
-      .llm = mock_llm,
-      .verbose = FALSE,
-      .return_format = "simple",
-      .progress = FALSE
-    ),
-    "Failed to process item 2"
-  )
-
-  expect_length(results, 3)
-  expect_equal(results[[1]], "ok")
-  expect_true(is.na(results[[2]]))
-  expect_equal(results[[3]], "ok")
-})
-
 test_that("parallel execution works with mock factory", {
   skip_on_cran()
   skip_if_not_installed("mirai")
@@ -1481,43 +1371,29 @@ test_that("dsprrr_batch_result print method handles many items", {
 
 # --- mock_batch_chat tests ---
 
-test_that("mock_batch_chat creates chat with user and assistant turns", {
-  mock_chat <- new_test_chat()
-
-  result <- dsprrr:::mock_batch_chat(
-    prompt = "What is 2+2?",
-    response = "4",
-    chat = mock_chat
+test_that("mock_batch_chat stores the prompt and serialized response as turns", {
+  responses <- list(
+    list(value = "4", text = "4"),
+    list(
+      value = list(sentiment = "positive", confidence = 0.9),
+      text = "{\"sentiment\":\"positive\",\"confidence\":0.9}"
+    )
   )
+  for (response in responses) {
+    result <- dsprrr:::mock_batch_chat(
+      prompt = "What is 2+2?",
+      response = response$value,
+      chat = new_test_chat()
+    )
 
-  expect_true(inherits(result, "Chat"))
-  stored_turns <- result$get_turns()
-  expect_length(stored_turns, 2)
-})
-
-test_that("mock_batch_chat handles structured response (JSON serializes)", {
-  mock_chat <- new_test_chat()
-
-  # Pass a list response (structured output)
-  result <- dsprrr:::mock_batch_chat(
-    prompt = "Analyze sentiment",
-    response = list(sentiment = "positive", confidence = 0.9),
-    chat = mock_chat
-  )
-
-  expect_true(inherits(result, "Chat"))
-})
-
-test_that("mock_batch_chat handles character response directly", {
-  mock_chat <- new_test_chat()
-
-  result <- dsprrr:::mock_batch_chat(
-    prompt = "Echo this",
-    response = "echoed text",
-    chat = mock_chat
-  )
-
-  expect_true(inherits(result, "Chat"))
+    expect_s3_class(result, "Chat")
+    turns <- result$get_turns()
+    expect_length(turns, 2)
+    expect_s3_class(turns[[1]], "ellmer::UserTurn")
+    expect_identical(turns[[1]]@text, "What is 2+2?")
+    expect_s3_class(turns[[2]], "ellmer::AssistantTurn")
+    expect_identical(turns[[2]]@text, response$text)
+  }
 })
 
 test_that("print.dsprrr_batch_result counts failed items (dsprrr-8l0)", {

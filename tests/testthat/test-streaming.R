@@ -1,21 +1,5 @@
 # Tests for streaming functionality
 
-test_that("stream method exists on Module", {
-  sig <- signature("text -> result")
-  mod <- module(sig)
-
-  expect_true("stream" %in% names(mod))
-  expect_true(is.function(mod$stream))
-})
-
-test_that("stream method exists on ReactModule", {
-  sig <- signature("text -> result")
-  mod <- react(sig)
-
-  expect_true("stream" %in% names(mod))
-  expect_true(is.function(mod$stream))
-})
-
 test_that("stream with callback consumes chunks", {
   skip_if_not_installed("ellmer")
   skip_if_not_installed("coro")

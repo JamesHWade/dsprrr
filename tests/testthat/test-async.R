@@ -1,29 +1,5 @@
 # Tests for async functionality
 
-test_that("run_async function exists", {
-  expect_true(is.function(run_async))
-})
-
-test_that("stream_async function exists", {
-  expect_true(is.function(stream_async))
-})
-
-test_that("run_async method exists on Module", {
-  sig <- signature("text -> result")
-  mod <- module(sig)
-
-  expect_true("run_async" %in% names(mod))
-  expect_true(is.function(mod$run_async))
-})
-
-test_that("stream_async method exists on Module", {
-  sig <- signature("text -> result")
-  mod <- module(sig)
-
-  expect_true("stream_async" %in% names(mod))
-  expect_true(is.function(mod$stream_async))
-})
-
 test_that("run_async validates module argument", {
   expect_error(
     run_async("not a module", text = "test"),
@@ -268,7 +244,8 @@ test_that("run, run_async, and stream_async share prompt assembly", {
   invisible(observer)
   expect_true(async_state$done)
   expect_null(async_state$error)
-  stream_async(mod, text = "hello")
+  # The method delegates to stream_async(), so this covers both entry points.
+  mod$stream_async(text = "hello")
 
   expect_identical(captured$run, captured$async)
   expect_identical(captured$run, captured$stream)

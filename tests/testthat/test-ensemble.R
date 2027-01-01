@@ -31,21 +31,6 @@ create_mock_module <- function(
 # EnsembleModule Tests
 # ============================================================================
 
-test_that("EnsembleModule class exists and inherits from Module", {
-  expect_true(R6::is.R6Class(EnsembleModule))
-})
-
-test_that("ensemble creates EnsembleModule", {
-  mod1 <- create_mock_module("a")
-  mod2 <- create_mock_module("b")
-
-  ens <- ensemble(list(mod1, mod2))
-
-  expect_s3_class(ens, "EnsembleModule")
-  expect_s3_class(ens, "Module")
-  expect_equal(length(ens$modules), 2)
-})
-
 test_that("ensemble validates modules argument", {
   expect_error(
     ensemble(list()),
@@ -166,11 +151,11 @@ test_that("ensemble warns for module with invalid signature type", {
 })
 
 test_that("ensemble uses default reduce_majority", {
-  mod1 <- create_mock_module("a")
-  mod2 <- create_mock_module("a")
-  ens <- ensemble(list(mod1, mod2))
+  ens <- ensemble(lapply(c("a", "b", "b"), create_mock_module))
 
-  expect_true(is.function(ens$reduce_fn))
+  result <- ens$forward(list(question = "test"))
+
+  expect_equal(result$output[[1]], list(answer = "b"))
 })
 
 test_that("EnsembleModule forward returns correct structure", {
@@ -483,21 +468,6 @@ test_that("EnsembleModule accepts custom reduce function", {
   expect_equal(result$output[[1]]$answer, "second")
 })
 
-test_that("EnsembleModule uses weights", {
-  mods <- list(
-    create_mock_module("a"),
-    create_mock_module("b"),
-    create_mock_module("b")
-  )
-
-  ens <- ensemble(mods, weights = c(10, 1, 1))
-
-  # With majority voting, "b" should win (2 votes)
-  # But if we were using weighted voting, "a" would win (10 weight)
-  expect_equal(length(ens$weights), 3)
-  expect_equal(ens$weights, c(10, 1, 1))
-})
-
 test_that("EnsembleModule validates weights length", {
   mods <- lapply(1:3, function(i) create_mock_module("a"))
 
@@ -625,7 +595,10 @@ test_that("EnsembleModule print method works", {
   mods <- lapply(1:3, function(i) create_mock_module("a"))
   ens <- ensemble(mods)
 
-  expect_invisible(print(ens))
+  output <- cli::cli_fmt(expect_invisible(print(ens)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "EnsembleModule", fixed = TRUE)
+  expect_match(output, "Modules: 3", fixed = TRUE)
 })
 
 test_that("EnsembleModule records traces", {

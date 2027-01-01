@@ -273,7 +273,17 @@ test_that("bounded nested list values survive JSON round-trips", {
 
 test_that("large allowed vectors round-trip below the tagged-value limit", {
   skip_on_cran()
-  values <- seq_len(40000L)
+  # Scale the size limits and the vector together. The vector still has to fit
+  # under the parser and byte limits at 40% of the tagged-value limit.
+  scale <- 10L
+  limits <- history_limits()
+  scaled <- c("nodes", "parser_nodes", "data_bytes", "json_bytes")
+  limits[scaled] <- lapply(limits[scaled], \(limit) limit %/% scale)
+  testthat::local_mocked_bindings(
+    history_limits = function() limits,
+    .package = "dsprrr"
+  )
+  values <- seq_len(40000L %/% scale)
   history <- conversation_history(list(ellmer::UserTurn(list(
     history_test_content_json(data = values)
   ))))

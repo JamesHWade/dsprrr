@@ -359,18 +359,6 @@ test_that("rlm_module validates runner type", {
   )
 })
 
-test_that("rlm_module creates RLMModule", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module("question -> answer", runner = runner)
-
-  expect_s3_class(rlm, "RLMModule")
-  expect_s3_class(rlm, "Module")
-})
-
 test_that("rlm_module accepts string signature", {
   skip_on_cran()
   skip_if_not_installed("callr")
@@ -411,48 +399,6 @@ test_that("rlm_module rejects opaque JSON Schema outputs before execution", {
     rlm_module(sig, runner = runner),
     class = "dsprrr_rlm_json_schema_unsupported"
   )
-})
-
-test_that("rlm_module accepts Signature object", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  sig <- signature("question -> answer")
-  rlm <- rlm_module(sig, runner = runner)
-
-  expect_s3_class(rlm, "RLMModule")
-})
-
-test_that("rlm_module respects max_iterations", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module(
-    "question -> answer: integer",
-    runner = runner,
-    max_iterations = 10
-  )
-
-  expect_equal(rlm$max_iterations, 10L)
-})
-
-test_that("rlm_module respects max_llm_calls", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module(
-    "question -> answer",
-    runner = runner,
-    max_llm_calls = 25
-  )
-
-  expect_equal(rlm$max_llm_calls, 25L)
 })
 
 test_that("rlm_module validates tools parameter", {
@@ -694,37 +640,6 @@ test_that("rlm_module validates output bounds at both construction layers", {
 # Module Structure Tests
 # ============================================================================
 
-test_that("RLMModule has correct fields", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module("question -> answer", runner = runner)
-
-  expect_true(!is.null(rlm$runner))
-  expect_true(!is.null(rlm$max_iterations))
-  expect_true(!is.null(rlm$max_llm_calls))
-  expect_true(!is.null(rlm$max_output_chars))
-  expect_true(!is.null(rlm$signature))
-  expect_false(rlm$verbose)
-  expect_null(rlm$sub_lm)
-})
-
-test_that("RLMModule get_repl_history returns list", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module("question -> answer", runner = runner)
-
-  history <- rlm$get_repl_history()
-
-  expect_type(history, "list")
-  expect_length(history, 0) # No executions yet
-})
-
 test_that("RLMModule reset_copy creates fresh module", {
   skip_on_cran()
   skip_if_not_installed("callr")
@@ -752,42 +667,16 @@ test_that("RLMModule print works", {
   withr::defer(runner$shutdown())
   rlm <- rlm_module("question -> answer", runner = runner)
 
-  expect_invisible(print(rlm))
+  output <- cli::cli_fmt(expect_invisible(print(rlm)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "RLMModule", fixed = TRUE)
+  expect_match(output, "Max LLM calls: 50", fixed = TRUE)
+  expect_match(output, "Runner: callr (caller-owned)", fixed = TRUE)
 })
 
 # ============================================================================
 # SUBMIT Termination Tests
 # ============================================================================
-
-test_that("RLMModule terminates on SUBMIT call", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module(
-    "question -> answer: integer",
-    runner = runner
-  )
-
-  # Mock LLM that immediately calls SUBMIT
-  mock_llm <- create_mock_rlm_llm(list(
-    list(
-      reasoning = "Computing the answer",
-      code = "SUBMIT(42)"
-    )
-  ))
-
-  result <- rlm$forward(
-    list(question = "What is 6 * 7?"),
-    .llm = mock_llm
-  )
-
-  expect_s3_class(result, "tbl_df")
-  expect_true("output" %in% names(result))
-  expect_true("metadata" %in% names(result))
-  expect_equal(result$metadata[[1]]$iterations, 1)
-})
 
 test_that("RLMModule rejects unexpected invocation inputs", {
   skip_on_cran()
@@ -823,33 +712,6 @@ test_that("RLMModule accepts an instruction-only zero-input signature", {
   )
 
   expect_identical(result$output[[1L]]$answer, "hello")
-})
-
-test_that("RLMModule SUBMIT returns correct value", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module(
-    "question -> answer",
-    runner = runner
-  )
-
-  mock_llm <- create_mock_rlm_llm(list(
-    list(
-      reasoning = "Simple string answer",
-      code = "SUBMIT('the answer is 42')"
-    )
-  ))
-
-  result <- rlm$forward(
-    list(question = "What is the meaning of life?"),
-    .llm = mock_llm
-  )
-
-  # The output should contain the submitted answer
-  expect_equal(result$output[[1]]$answer, "the answer is 42")
 })
 
 test_that("RLMModule SUBMIT works with complex values", {
@@ -910,33 +772,6 @@ test_that("RLMModule strips markdown code fences before execution", {
   expect_equal(result$output[[1]]$answer, 42)
 })
 
-test_that("RLMModule supports multi-output SUBMIT with named arguments", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module(
-    "question -> answer, confidence: number",
-    runner = runner
-  )
-
-  mock_llm <- create_mock_rlm_llm(list(
-    list(
-      reasoning = "Return named outputs",
-      code = "SUBMIT(answer = 'Paris', confidence = '0.95')"
-    )
-  ))
-
-  result <- rlm$forward(
-    list(question = "What is the capital of France?"),
-    .llm = mock_llm
-  )
-
-  expect_equal(result$output[[1]]$answer, "Paris")
-  expect_equal(result$output[[1]]$confidence, 0.95)
-})
-
 test_that("RLMModule supports multi-output SUBMIT with positional arguments", {
   skip_on_cran()
   skip_if_not_installed("callr")
@@ -982,8 +817,8 @@ test_that("RLMModule retries after invalid multi-output SUBMIT payload", {
       code = "SUBMIT(answer = 'Paris')"
     ),
     list(
-      reasoning = "Now provide both fields",
-      code = "SUBMIT(answer = 'Paris', confidence = 0.9)"
+      reasoning = "Name both fields in any order",
+      code = "SUBMIT(confidence = '0.9', answer = 'Paris')"
     )
   ))
 
@@ -1080,37 +915,6 @@ test_that("RLM search function works in REPL", {
 # Multiple Iterations Tests
 # ============================================================================
 
-test_that("RLMModule supports multiple iterations", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module(
-    "question -> answer: integer",
-    runner = runner
-  )
-
-  # First iteration explores, second submits
-  mock_llm <- create_mock_rlm_llm(list(
-    list(
-      reasoning = "First, let me compute something",
-      code = "x <- 10 + 32"
-    ),
-    list(
-      reasoning = "Now submit the answer",
-      code = "SUBMIT(42)"
-    )
-  ))
-
-  result <- rlm$forward(
-    list(question = "What is 10 + 32?"),
-    .llm = mock_llm
-  )
-
-  expect_equal(result$metadata[[1]]$iterations, 2)
-})
-
 test_that("RLMModule respects max_iterations", {
   skip_on_cran()
   skip_if_not_installed("callr")
@@ -1141,6 +945,7 @@ test_that("RLMModule respects max_iterations", {
   # Should use fallback after max_iterations
   expect_equal(result$metadata[[1]]$iterations, 2)
   expect_equal(result$metadata[[1]]$max_iterations, 2)
+  expect_equal(result$output[[1]]$answer, "fallback answer")
 })
 
 test_that("RLM control nonces are cross-platform and preserve R RNG state", {
@@ -1152,35 +957,6 @@ test_that("RLM control nonces are cross-platform and preserve R RNG state", {
   expect_identical(nchar(nonces), rep.int(64L, 3L))
   expect_length(unique(nonces), 3L)
   expect_identical(.Random.seed, original_seed)
-})
-
-test_that("RLMModule uses fallback when no SUBMIT", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module(
-    "question -> answer",
-    runner = runner,
-    max_iterations = 1
-  )
-
-  # LLM never calls SUBMIT
-  mock_llm <- create_mock_rlm_llm(list(
-    list(reasoning = "Just computing", code = "1 + 1")
-  ))
-
-  result <- expect_test_warnings(
-    rlm$forward(
-      list(question = "test"),
-      .llm = mock_llm
-    ),
-    "reached max_iterations"
-  )
-
-  # Should have used fallback extraction
-  expect_equal(result$output[[1]]$answer, "fallback answer")
 })
 
 test_that("RLMModule normalizes structured fallback to signature fields and types", {
@@ -1253,39 +1029,6 @@ test_that("RLMModule handles code execution errors", {
 # ============================================================================
 # Custom Tools Tests
 # ============================================================================
-
-test_that("RLMModule supports custom tools", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-
-  offset <- 2
-  custom_tools <- list(
-    double_it = function(x) x * offset
-  )
-
-  rlm <- rlm_module(
-    "question -> answer: integer",
-    runner = runner,
-    tools = custom_tools
-  )
-
-  mock_llm <- create_mock_rlm_llm(list(
-    list(
-      reasoning = "Using custom tool",
-      code = "result <- double_it(21)\nSUBMIT(result)"
-    )
-  ))
-
-  result <- rlm$forward(
-    list(question = "What is double 21?"),
-    .llm = mock_llm
-  )
-
-  expect_equal(result$output[[1]]$answer, 42)
-})
 
 test_that("RLM custom tools execute once on the host with live closures", {
   skip_on_cran()
@@ -1398,36 +1141,8 @@ test_that("RLM replays host-tool errors without repeating side effects", {
 })
 
 # ============================================================================
-# REPL History Tests
+# REPL History and Metadata Tests
 # ============================================================================
-
-test_that("RLMModule stores REPL history", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module(
-    "question -> answer",
-    runner = runner
-  )
-
-  mock_llm <- create_mock_rlm_llm(list(
-    list(reasoning = "Computing", code = "SUBMIT('done')")
-  ))
-
-  rlm$forward(
-    list(question = "test"),
-    .llm = mock_llm
-  )
-
-  history <- rlm$get_repl_history()
-
-  expect_length(history, 1)
-  expect_true("inputs" %in% names(history[[1]]))
-  expect_true("history" %in% names(history[[1]]))
-  expect_true("final_answer" %in% names(history[[1]]))
-})
 
 test_that("RLMModule respects trace=FALSE", {
   skip_on_cran()
@@ -1450,11 +1165,7 @@ test_that("RLMModule respects trace=FALSE", {
   expect_length(rlm$get_repl_history(), 0)
 })
 
-# ============================================================================
-# Metadata Tests
-# ============================================================================
-
-test_that("RLMModule returns correct metadata", {
+test_that("RLMModule SUBMIT returns the answer, metadata, and REPL history", {
   skip_on_cran()
   skip_if_not_installed("callr")
 
@@ -1463,31 +1174,34 @@ test_that("RLMModule returns correct metadata", {
   rlm <- rlm_module(
     "question -> answer",
     runner = runner,
-    max_iterations = 20,
-    max_llm_calls = 50
+    max_iterations = 15,
+    max_llm_calls = 25
   )
-
-  mock_llm <- create_mock_rlm_llm(list(
-    list(reasoning = "Direct answer", code = "SUBMIT('pi')")
-  ))
 
   result <- rlm$forward(
     list(question = "What is pi?"),
-    .llm = mock_llm
+    .llm = create_mock_rlm_llm(list(
+      list(reasoning = "Direct answer", code = "SUBMIT('pi')")
+    ))
   )
 
+  expect_s3_class(result, "tbl_df")
+  expect_equal(result$output[[1]]$answer, "pi")
+
   metadata <- result$metadata[[1]]
-
   expect_equal(metadata$model, "rlm")
-  expect_true("iterations" %in% names(metadata))
-  expect_true("max_iterations" %in% names(metadata))
-  expect_true("llm_calls" %in% names(metadata))
-  expect_true("max_llm_calls" %in% names(metadata))
-  expect_true("duration_ms" %in% names(metadata))
-  expect_true("repl_history" %in% names(metadata))
+  expect_equal(metadata$iterations, 1)
+  expect_equal(metadata$max_iterations, 15)
+  expect_equal(metadata$llm_calls, 0)
+  expect_equal(metadata$max_llm_calls, 25)
+  expect_gte(metadata$duration_ms, 0)
+  expect_length(metadata$repl_history, 1)
 
-  expect_equal(metadata$max_iterations, 20)
-  expect_equal(metadata$max_llm_calls, 50)
+  history <- rlm$get_repl_history()
+  expect_length(history, 1)
+  expect_named(history[[1]]$inputs, "question")
+  expect_length(history[[1]]$history, 1)
+  expect_equal(history[[1]]$final_answer$answer, "pi")
 })
 
 # ============================================================================
@@ -1507,6 +1221,12 @@ test_that("rlm_module() constructs its module", {
 
   expect_s3_class(rlm, "RLMModule")
   expect_identical(rlm$max_iterations, 20L)
+  expect_identical(rlm$max_llm_calls, 50L)
+  expect_identical(rlm$max_output_chars, 10000L)
+  expect_identical(rlm$runner, runner)
+  expect_false(rlm$verbose)
+  expect_null(rlm$sub_lm)
+  expect_identical(rlm$get_repl_history(), list())
   expect_error(
     rlm_module(
       signature("question -> answer"),
@@ -1517,99 +1237,11 @@ test_that("rlm_module() constructs its module", {
   )
 })
 
-test_that("rlm_module() requires a runner", {
-  expect_error(
-    rlm_module(
-      signature("question -> answer")
-    ),
-    "RLM requires an explicit runner"
-  )
-})
-
-# ============================================================================
-# Context Description Tests
-# ============================================================================
-
-test_that("RLMModule handles various context types", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module(
-    "text, numbers, df -> answer",
-    runner = runner
-  )
-
-  mock_llm <- create_mock_rlm_llm(list(
-    list(
-      reasoning = "Process inputs",
-      code = "SUBMIT(paste('text:', nchar(.context$text), 'numbers:', length(.context$numbers), 'df rows:', nrow(.context$df)))"
-    )
-  ))
-
-  result <- rlm$forward(
-    list(
-      text = "Hello world",
-      numbers = c(1, 2, 3, 4, 5),
-      df = data.frame(a = 1:3, b = 4:6)
-    ),
-    .llm = mock_llm
-  )
-
-  expect_true(grepl("text: 11", result$output[[1]]$answer, fixed = TRUE))
-  expect_true(grepl("numbers: 5", result$output[[1]]$answer, fixed = TRUE))
-  expect_true(grepl("df rows: 3", result$output[[1]]$answer, fixed = TRUE))
-})
-
 # ============================================================================
 # RLM Tools Unit Tests
 # ============================================================================
 
-test_that("create_rlm_prelude generates valid R code", {
-  prelude <- dsprrr:::create_rlm_prelude(
-    max_llm_calls = 50,
-    has_sub_lm = FALSE,
-    custom_tools = list()
-  )
-
-  expect_type(prelude, "character")
-  # Parse should succeed
-  expect_no_error(parse(text = prelude))
-})
-
-test_that("create_rlm_prelude includes SUBMIT function", {
-  prelude <- dsprrr:::create_rlm_prelude(
-    max_llm_calls = 50,
-    has_sub_lm = FALSE,
-    custom_tools = list()
-  )
-
-  expect_true(grepl("SUBMIT <- base::local", prelude, fixed = TRUE))
-})
-
-test_that("create_rlm_prelude includes peek function", {
-  prelude <- dsprrr:::create_rlm_prelude(
-    max_llm_calls = 50,
-    has_sub_lm = FALSE,
-    custom_tools = list()
-  )
-
-  expect_true(grepl("peek <- base::local", prelude, fixed = TRUE))
-})
-
-test_that("create_rlm_prelude includes document peek functions", {
-  prelude <- dsprrr:::create_rlm_prelude(
-    max_llm_calls = 50,
-    has_sub_lm = FALSE,
-    custom_tools = list()
-  )
-
-  expect_true(grepl("peek_chars <- base::local", prelude, fixed = TRUE))
-  expect_true(grepl("peek_lines <- base::local", prelude, fixed = TRUE))
-})
-
-test_that("create_rlm_prelude includes search function", {
+test_that("create_rlm_prelude defines the guest helpers", {
   prelude <- dsprrr:::create_rlm_prelude(
     max_llm_calls = 50,
     has_sub_lm = FALSE,
@@ -1619,7 +1251,9 @@ test_that("create_rlm_prelude includes search function", {
   env <- new.env(parent = baseenv())
   env$.context <- list()
   eval(parse(text = prelude), envir = env)
-  expect_true(is.function(env$search))
+  for (helper in c("SUBMIT", "peek", "peek_chars", "peek_lines", "search")) {
+    expect_true(is.function(env[[helper]]), info = helper)
+  }
   expect_identical(env$search("one two", "two", locations = TRUE)$start, 5L)
 })
 
@@ -1909,34 +1543,10 @@ test_that("extract_rlm_final removes rlm_final class", {
 })
 
 # ============================================================================
-# Error Handling and Edge Case Tests
+# Invalid Response Tests
 # ============================================================================
 
-test_that("RLMModule warns when max_iterations reached without SUBMIT", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module(
-    "question -> answer",
-    runner = runner,
-    max_iterations = 2
-  )
-
-  # LLM never calls SUBMIT
-  mock_llm <- create_mock_rlm_llm(list(
-    list(reasoning = "Step 1", code = "x <- 1"),
-    list(reasoning = "Step 2", code = "y <- 2")
-  ))
-
-  expect_warning(
-    rlm$forward(list(question = "test"), .llm = mock_llm),
-    "reached max_iterations"
-  )
-})
-
-test_that("RLMModule handles LLM response with missing code", {
+test_that("RLMModule rejects LLM responses without string code", {
   skip_on_cran()
   skip_if_not_installed("callr")
 
@@ -1947,44 +1557,20 @@ test_that("RLMModule handles LLM response with missing code", {
     runner = runner
   )
 
-  # Mock LLM that returns invalid response (missing code)
-  mock_llm <- new_test_chat(
-    chat_structured = function(prompt, type, ...) {
-      list(reasoning = "Thinking")
-      # Missing 'code' field
-    },
-    chat = function(prompt, ...) "fallback"
+  responses <- list(
+    missing = list(reasoning = "Thinking"),
+    numeric = list(reasoning = "Thinking", code = 123)
   )
-
-  expect_error(
-    rlm$forward(list(question = "test"), .llm = mock_llm),
-    "invalid"
-  )
-})
-
-test_that("RLMModule handles LLM response with non-string code", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  rlm <- rlm_module(
-    "question -> answer",
-    runner = runner
-  )
-
-  # Mock LLM that returns code as number
-  mock_llm <- new_test_chat(
-    chat_structured = function(prompt, type, ...) {
-      list(reasoning = "Thinking", code = 123)
-    },
-    chat = function(prompt, ...) "fallback"
-  )
-
-  expect_error(
-    rlm$forward(list(question = "test"), .llm = mock_llm),
-    "invalid"
-  )
+  for (kind in names(responses)) {
+    expect_error(
+      rlm$forward(
+        list(question = "test"),
+        .llm = create_mock_rlm_llm(responses[kind])
+      ),
+      "invalid",
+      info = kind
+    )
+  }
 })
 
 # ============================================================================
@@ -2246,6 +1832,20 @@ test_that("llm_query_batched preserves empty batches and rejects missing queries
   expect_false(missing$success)
   expect_match(missing$error, "non-empty character vector", fixed = TRUE)
 
+  numeric <- runner$execute(
+    paste0(prelude, "\nllm_query_batched(123)"),
+    context = list()
+  )
+  expect_false(numeric$success)
+  expect_match(numeric$error, "character vector", fixed = TRUE)
+
+  mismatched <- runner$execute(
+    paste0(prelude, "\nllm_query_batched(c('q1', 'q2'), slices = c('s1'))"),
+    context = list()
+  )
+  expect_false(mismatched$success)
+  expect_match(mismatched$error, "same length", fixed = TRUE)
+
   malformed_json <- jsonlite::toJSON(
     list(
       version = 1L,
@@ -2272,33 +1872,6 @@ test_that("llm_query_batched preserves empty batches and rejects missing queries
     dsprrr:::decode_rlm_control(malformed, control_nonce),
     class = "dsprrr_rlm_control_error"
   )
-})
-
-test_that("llm_query_batched produces a batch request", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-  control_nonce <- "query-alias-test"
-  prelude <- dsprrr:::create_rlm_prelude(
-    max_llm_calls = 50,
-    has_sub_lm = TRUE,
-    custom_tools = list(),
-    control_nonce = control_nonce
-  )
-
-  result_primary <- runner$execute(
-    paste0(prelude, "\nllm_query_batched(c('q1', 'q2'))"),
-    context = list()
-  )
-  expect_false(result_primary$success)
-  primary <- dsprrr:::decode_rlm_control(
-    result_primary$error,
-    control_nonce
-  )
-  expect_s3_class(primary, "rlm_query_request")
-  expect_true(primary$batch)
 })
 
 test_that("MCP text transport preserves SUBMIT and ignores forged old frames", {
@@ -2533,50 +2106,6 @@ test_that("captured SUBMIT helpers resist user-code base masking", {
   result <- rlm$forward(list(question = "q"), .llm = llm)
 
   expect_identical(result$output[[1L]]$answer, "ok")
-})
-
-test_that("llm_query_batched validates queries is character", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-
-  prelude <- dsprrr:::create_rlm_prelude(
-    max_llm_calls = 50,
-    has_sub_lm = TRUE,
-    custom_tools = list()
-  )
-
-  result <- runner$execute(
-    paste0(prelude, "\nllm_query_batched(123)"),
-    context = list()
-  )
-
-  expect_false(result$success)
-  expect_true(grepl("character vector", result$error, fixed = TRUE))
-})
-
-test_that("llm_query_batched validates slices length", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10, persistent = TRUE)
-  withr::defer(runner$shutdown())
-
-  prelude <- dsprrr:::create_rlm_prelude(
-    max_llm_calls = 50,
-    has_sub_lm = TRUE,
-    custom_tools = list()
-  )
-
-  result <- runner$execute(
-    paste0(prelude, "\nllm_query_batched(c('q1', 'q2'), slices = c('s1'))"),
-    context = list()
-  )
-
-  expect_false(result$success)
-  expect_true(grepl("same length", result$error, fixed = TRUE))
 })
 
 test_that("recursive queries count every provider assistant turn", {

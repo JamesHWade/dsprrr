@@ -119,6 +119,22 @@ test_that("RCodeRunner executes simple R code", {
   runner <- r_code_runner(timeout = 10)
   result <- runner$execute("1 + 1")
 
+  expect_named(
+    result,
+    c(
+      "success",
+      "result",
+      "stdout",
+      "stderr",
+      "messages",
+      "warnings",
+      "error",
+      "error_type",
+      "retryable",
+      "duration_ms"
+    ),
+    ignore.order = TRUE
+  )
   expect_true(result$success)
   expect_equal(result$result, 2)
   expect_null(result$error)
@@ -243,26 +259,12 @@ test_that("RCodeRunner passes context correctly", {
 
   runner <- r_code_runner(timeout = 10)
   result <- runner$execute(
-    "mean(.context$data$mpg)",
-    context = list(data = mtcars)
+    "mean(.context$data$mpg) + .context$offset",
+    context = list(data = mtcars, offset = 32)
   )
 
   expect_true(result$success)
-  expect_equal(result$result, mean(mtcars$mpg))
-})
-
-test_that("RCodeRunner context with multiple objects", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10)
-  result <- runner$execute(
-    ".context$x + .context$y",
-    context = list(x = 10, y = 32)
-  )
-
-  expect_true(result$success)
-  expect_equal(result$result, 42)
+  expect_equal(result$result, mean(mtcars$mpg) + 32)
 })
 
 test_that("RCodeRunner enforces timeout", {
@@ -401,30 +403,6 @@ test_that("RCodeRunner bounds captured stdout before returning it", {
   expect_lte(nchar(result$stdout), 160)
 })
 
-test_that("RCodeRunner respects custom timeout", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 60)
-  expect_equal(runner$timeout, 60)
-})
-
-test_that("RCodeRunner respects custom max_output_chars", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(max_output_chars = 5000)
-  expect_equal(runner$max_output_chars, 5000L)
-})
-
-test_that("RCodeRunner respects custom allowed_packages", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(allowed_packages = c("base", "stats", "dplyr"))
-  expect_equal(runner$allowed_packages, c("base", "stats", "dplyr"))
-})
-
 test_that("RCodeRunner blocks library() for disallowed packages", {
   skip_on_cran()
   skip_if_not_installed("callr")
@@ -461,13 +439,13 @@ test_that("RCodeRunner allows library() for allowed packages", {
 
   runner <- r_code_runner(
     timeout = 10,
-    allowed_packages = c("base", "stats", "utils")
+    allowed_packages = c("base", "tools")
   )
-  # stats is always available, so this should succeed
-  result <- runner$execute("library(stats); mean(1:5)")
+  # tools ships with R but is not allowed by default.
+  result <- runner$execute("library(tools); file_ext('notes.txt')")
 
   expect_true(result$success)
-  expect_equal(result$result, 3)
+  expect_equal(result$result, "txt")
 })
 
 test_that("RCodeRunner runs prelude code", {
@@ -524,60 +502,6 @@ test_that("RCodeRunner handles empty code", {
 
   expect_true(result$success)
   expect_null(result$result)
-})
-
-test_that("RCodeRunner returns structured result with all fields", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10)
-  result <- runner$execute("42")
-
-  expect_true("success" %in% names(result))
-  expect_true("result" %in% names(result))
-  expect_true("stdout" %in% names(result))
-  expect_true("stderr" %in% names(result))
-  expect_true("messages" %in% names(result))
-  expect_true("warnings" %in% names(result))
-  expect_true("error" %in% names(result))
-  expect_true("duration_ms" %in% names(result))
-})
-
-test_that("RCodeRunner can use base R functions", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10)
-  result <- runner$execute("sqrt(16) + log(1)")
-
-  expect_true(result$success)
-  expect_equal(result$result, 4)
-})
-
-test_that("RCodeRunner can use stats functions", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10)
-  result <- runner$execute("mean(c(1, 2, 3, 4, 5))")
-
-  expect_true(result$success)
-  expect_equal(result$result, 3)
-})
-
-test_that("RCodeRunner can create and manipulate data frames", {
-  skip_on_cran()
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10)
-  code <- "
-    df <- data.frame(x = 1:3, y = c('a', 'b', 'c'))
-    nrow(df)
-  "
-  result <- runner$execute(code)
-
-  expect_true(result$success)
-  expect_equal(result$result, 3)
 })
 
 test_that("RCodeRunner isolation - variables don't persist", {

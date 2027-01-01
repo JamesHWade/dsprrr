@@ -1,9 +1,5 @@
 # Tests for ReactModule (tool support)
 
-test_that("ReactModule class exists", {
-  expect_true(R6::is.R6Class(ReactModule))
-})
-
 test_that("ReactModule inherits from PredictModule", {
   sig <- signature("question -> answer")
   mod <- react(sig)
@@ -11,13 +7,6 @@ test_that("ReactModule inherits from PredictModule", {
   expect_s3_class(mod, "ReactModule")
   expect_s3_class(mod, "PredictModule")
   expect_s3_class(mod, "Module")
-})
-
-test_that("react() creates a ReactModule", {
-  sig <- signature("question -> answer")
-  mod <- react(sig)
-
-  expect_s3_class(mod, "ReactModule")
 })
 
 test_that("module() never changes into ReAct when tools are supplied", {
@@ -471,37 +460,20 @@ test_that("ReactModule iteration guard ignores tool turns from prior runs", {
 })
 
 test_that("ReactModule print includes tool info", {
-  skip_if_not_installed("ellmer")
-
-  test_fn <- function(x) x
-  test_tool <- tryCatch(
-    ellmer::tool(
-      test_fn,
-      name = "print_test_tool",
-      description = "Test tool",
-      arguments = list(x = ellmer::type_string())
-    ),
-    error = function(e) NULL
+  test_tool <- ellmer::tool(
+    function(x) x,
+    name = "print_test_tool",
+    description = "Test tool",
+    arguments = list(x = ellmer::type_string())
   )
+  mod <- react(signature("question -> answer"), tools = list(test_tool))
 
-  skip_if(is.null(test_tool), "Could not create test tool")
-
-  sig <- signature("question -> answer")
-  mod <- react(sig, tools = list(test_tool))
-
-  # Capture output including cli output
-  output <- capture.output(print(mod), type = "message")
-  if (length(output) == 0) {
-    output <- capture.output(print(mod), type = "output")
-  }
-  output_text <- paste(output, collapse = "\n")
-
-  # Check that list_tools returns the tool name
+  output <- cli::cli_fmt(expect_invisible(print(mod)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "ReactModule", fixed = TRUE)
+  expect_match(output, "print_test_tool", fixed = TRUE)
+  expect_match(output, "Max iterations: 10", fixed = TRUE)
   expect_equal(mod$list_tools(), "print_test_tool")
-
-  # Check module structure
-  expect_s3_class(mod, "ReactModule")
-  expect_length(mod$tools, 1)
 })
 
 test_that("ReactModule add_tool returns self invisibly", {
