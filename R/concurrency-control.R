@@ -428,6 +428,26 @@ mirai_profile_is_drained <- function(profile) {
   no_connections && no_work
 }
 
+#' Give stopped workers a moment to deliver their last reply
+#'
+#' Resetting a profile while a reply is arriving can deadlock inside nanonext's
+#' socket close, which R cannot interrupt. The poll count bounds the wait at
+#' about one second, so a worker that never replies cannot block teardown.
+#' @noRd
+wait_for_mirai_replies <- function(profile) {
+  for (poll in seq_len(100L)) {
+    executing <- tryCatch(
+      mirai::status(.compute = profile)$mirai[["executing"]],
+      error = function(error) 0L
+    )
+    if (!isTRUE(executing > 0L)) {
+      break
+    }
+    Sys.sleep(0.01)
+  }
+  invisible(NULL)
+}
+
 #' Stop and verify a dsprrr-owned mirai profile
 #' @noRd
 shutdown_dsprrr_mirai_profile <- function(
@@ -466,6 +486,10 @@ shutdown_dsprrr_mirai_profile <- function(
       try(mirai::stop_mirai(task), silent = TRUE)
     }
   }
+
+  # Stopping a task makes its worker reply, so let that reply land first. This
+  # applies even after the deadline, because the reset below has no time limit.
+  wait_for_mirai_replies(profile)
 
   # The native reset call itself cannot be safely pre-empted from R. Request a
   # non-synchronous reset, then bound every retry and verification after it

@@ -614,6 +614,57 @@ test_that("mirai teardown reuses an expired absolute deadline", {
   )
 })
 
+test_that("mirai teardown waits for stopped workers before resetting", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  skip_if(nzchar(Sys.getenv("R_COVR")), "mirai workers interfere with covr")
+
+  profile <- dsprrr:::new_dsprrr_mirai_profile()
+  real_daemons <- mirai::daemons
+  real_daemons(1L, dispatcher = TRUE, .compute = profile)
+  withr::defer(real_daemons(0L, .compute = profile))
+  executing <- function() {
+    mirai::status(.compute = profile)$mirai[["executing"]]
+  }
+
+  # mirai drops a stop request that arrives before evaluation begins, so wait
+  # for the task itself to report that it is running.
+  marker <- withr::local_tempfile()
+  task <- mirai::mirai(
+    {
+      file.create(marker)
+      Sys.sleep(30)
+    },
+    marker = marker,
+    .compute = profile
+  )
+  started_by <- Sys.time() + 30
+  while (!file.exists(marker) && Sys.time() < started_by) {
+    Sys.sleep(0.01)
+  }
+  expect_true(file.exists(marker))
+  expect_identical(executing(), 1L)
+
+  # Resetting while a worker is replying can deadlock in native code, so record
+  # whether any task was still executing when the reset was requested.
+  executing_at_reset <- NULL
+  testthat::local_mocked_bindings(
+    daemons = function(...) {
+      executing_at_reset <<- executing()
+      real_daemons(...)
+    },
+    .package = "mirai"
+  )
+
+  # An expired deadline must not skip the wait.
+  expect_true(dsprrr:::shutdown_dsprrr_mirai_profile(
+    profile,
+    tasks = list(task),
+    deadline = dsprrr:::concurrency_elapsed() - 1
+  ))
+  expect_identical(executing_at_reset, 0L)
+})
+
 test_that("expired mirai batch deadlines launch no worker tasks", {
   skip_on_cran()
   launches <- 0L
