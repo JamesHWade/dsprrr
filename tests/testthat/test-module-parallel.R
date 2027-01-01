@@ -876,9 +876,11 @@ test_that("parallel() reports branches still queued when the total timeout passe
 test_that("parallel() counts worker startup towards the total timeout", {
   skip_on_cran()
   skip_if_not_installed("mirai")
-  profile <- withr::local_tempfile()
-  writeLines("Sys.sleep(20)", profile)
-  withr::local_envvar(R_PROFILE_USER = profile)
+  # The pool opens, but no worker ever connects to it.
+  testthat::local_mocked_bindings(
+    launch_local = function(n, ...) invisible(n),
+    .package = "mirai"
+  )
   started <- concurrency_elapsed()
 
   expect_warning(

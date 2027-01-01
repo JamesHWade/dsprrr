@@ -702,17 +702,14 @@ test_that("mirai teardown ends a worker that missed its stop request", {
   expect_false(file.exists(finished))
 })
 
-# Workers read this file when they start. Theirs is the only R that does.
-local_worker_startup <- function(code, env = parent.frame()) {
-  path <- withr::local_tempfile(.local_envir = env)
-  writeLines(code, path)
-  withr::local_envvar(R_PROFILE_USER = path, .local_envir = env)
-}
-
-test_that("workers that die while starting are an error", {
+test_that("workers that never connect are an error", {
   skip_on_cran()
   skip_if_not_installed("mirai")
-  local_worker_startup("quit(status = 1)")
+  # The pool opens, but no worker ever connects to it.
+  testthat::local_mocked_bindings(
+    launch_local = function(n, ...) invisible(n),
+    .package = "mirai"
+  )
   withr::local_options(dsprrr.mirai_startup_timeout = 1)
   profile <- dsprrr:::new_dsprrr_mirai_profile()
 
@@ -763,7 +760,11 @@ test_that("waiting for workers allows for each one that connects", {
 test_that("a total timeout also ends the wait for workers", {
   skip_on_cran()
   skip_if_not_installed("mirai")
-  local_worker_startup("Sys.sleep(20)")
+  # The pool opens, but no worker ever connects to it.
+  testthat::local_mocked_bindings(
+    launch_local = function(n, ...) invisible(n),
+    .package = "mirai"
+  )
 
   mod <- module(signature("text -> answer"))
   mod$chat <- concurrency_test_chat()
