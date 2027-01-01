@@ -72,6 +72,18 @@ jobs:
       - uses: r-lib/actions/check-r-package@v2
         env:
           _R_CHECK_FORCE_SUGGESTS_: false
+          # Ubuntu release runs on every pull request, including middle stack
+          # layers. It does the full check: vignettes are built and rebuilt,
+          # and examples run with and without \donttest code. The other jobs
+          # skip vignettes and run every example once. Of the vignettes, only
+          # calibrated-decisions runs code in a check (see eval_vignette()).
+          FULL_CHECK: ${{ matrix.os == 'ubuntu-latest' && matrix.r == 'release' }}
         with:
           upload-snapshots: true
-          build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
+          args: >-
+            c("--no-manual", "--as-cran",
+            if (Sys.getenv("FULL_CHECK") != "true")
+            c("--ignore-vignettes", "--run-donttest"))
+          build_args: >-
+            c("--no-manual",
+            if (Sys.getenv("FULL_CHECK") != "true") "--no-build-vignettes")
