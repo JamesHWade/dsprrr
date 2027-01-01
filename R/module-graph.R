@@ -1285,7 +1285,7 @@ module_graph_tibble <- function(rows) {
     character(1)
   )
 
-  tibble::tibble(
+  columns <- list(
     path = vapply(rows, `[[`, character(1), "path"),
     parent_path = vapply(rows, `[[`, character(1), "parent_path"),
     depth = vapply(rows, `[[`, integer(1), "depth"),
@@ -1300,6 +1300,8 @@ module_graph_tibble <- function(rows) {
     boundary = boundary,
     module = lapply(rows, `[[`, "module")
   )
+  # The columns are known to be equal in length, so skip recycling and repair.
+  tibble::new_tibble(columns, nrow = length(rows))
 }
 
 module_graph_is_parameter <- function(module) {
