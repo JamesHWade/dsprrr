@@ -874,7 +874,16 @@ ParallelModule <- R6::R6Class(
 
       profile <- new_dsprrr_mirai_profile()
       tasks <- vector("list", n_branches)
-      mirai::daemons(n = n_workers, dispatcher = TRUE, .compute = profile)
+      deadline <- if (is.finite(concurrency$total_timeout)) {
+        concurrency_elapsed() + concurrency$total_timeout
+      } else {
+        Inf
+      }
+      start_dsprrr_mirai_profile(
+        profile,
+        workers = n_workers,
+        deadline = deadline
+      )
       on.exit(
         shutdown_dsprrr_mirai_profile(
           profile = profile,
@@ -883,12 +892,6 @@ ParallelModule <- R6::R6Class(
         ),
         add = TRUE
       )
-
-      deadline <- if (is.finite(concurrency$total_timeout)) {
-        concurrency_elapsed() + concurrency$total_timeout
-      } else {
-        Inf
-      }
 
       raw_results <- vector("list", n_branches)
       branch_status <- rep("pending", n_branches)

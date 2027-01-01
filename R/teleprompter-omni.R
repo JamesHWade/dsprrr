@@ -671,12 +671,12 @@ omni_compile_explorers_parallel <- function(
   )
   sync <- isTRUE(getOption("dsprrr.omni_parallel_sync", FALSE))
 
-  mirai::daemons(
-    n = workers,
-    seed = if (is.null(seed)) NULL else as.integer(seed),
-    sync = sync,
-    .compute = profile
-  )
+  seed <- if (is.null(seed)) NULL else as.integer(seed)
+  if (sync) {
+    mirai::daemons(n = workers, seed = seed, sync = TRUE, .compute = profile)
+  } else {
+    start_dsprrr_mirai_profile(profile, workers = workers, seed = seed)
+  }
   on.exit(mirai::daemons(0L, .compute = profile), add = TRUE)
 
   jobs <- lapply(

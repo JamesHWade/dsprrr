@@ -1077,6 +1077,14 @@ test_that("run_async cleans an owned profile when task submission fails", {
   events <- list()
   testthat::local_mocked_bindings(
     new_dsprrr_mirai_profile = function(...) profile,
+    start_dsprrr_mirai_profile = function(profile, workers, ...) {
+      events[[length(events) + 1L]] <<- list(
+        operation = "start",
+        workers = workers,
+        profile = profile
+      )
+      TRUE
+    },
     shutdown_dsprrr_mirai_profile = function(
       profile,
       tasks,
@@ -1094,15 +1102,6 @@ test_that("run_async cleans an owned profile when task submission fails", {
     .package = "dsprrr"
   )
   testthat::local_mocked_bindings(
-    daemons = function(n, dispatcher, .compute, ...) {
-      events[[length(events) + 1L]] <<- list(
-        operation = "start",
-        n = n,
-        dispatcher = dispatcher,
-        profile = .compute
-      )
-      invisible(TRUE)
-    },
     mirai = function(...) stop("forced submission failure"),
     .package = "mirai"
   )
@@ -1120,8 +1119,7 @@ test_that("run_async cleans an owned profile when task submission fails", {
     lapply(events, `[[`, "operation"),
     list("start", "shutdown")
   )
-  expect_identical(events[[1L]]$n, 1L)
-  expect_true(events[[1L]]$dispatcher)
+  expect_identical(events[[1L]]$workers, 1L)
   expect_identical(events[[1L]]$profile, profile)
   expect_identical(events[[2L]]$profile, profile)
   expect_length(events[[2L]]$tasks, 0L)
@@ -1251,11 +1249,11 @@ test_that("factory RLM mirai batches restore ordered canonical traces", {
 
   testthat::local_mocked_bindings(
     new_dsprrr_mirai_profile = function() "rlm-trace-test",
+    start_dsprrr_mirai_profile = function(...) TRUE,
     shutdown_dsprrr_mirai_profile = function(...) TRUE,
     .package = "dsprrr"
   )
   testthat::local_mocked_bindings(
-    daemons = function(...) invisible(TRUE),
     mirai_map = function(.x, .f, .args, ...) {
       lapply(.x, function(input_set) {
         package_state <- get(".dsprrr_env", envir = asNamespace("dsprrr"))
@@ -1404,11 +1402,11 @@ test_that("factory RLM mirai workers preserve explicit cache control", {
       list(answer = "done")
     },
     new_dsprrr_mirai_profile = function() "rlm-cache-test",
+    start_dsprrr_mirai_profile = function(...) TRUE,
     shutdown_dsprrr_mirai_profile = function(...) TRUE,
     .package = "dsprrr"
   )
   testthat::local_mocked_bindings(
-    daemons = function(...) invisible(TRUE),
     mirai_map = function(.x, .f, .args, ...) {
       worker_cache[[length(worker_cache) + 1L]] <<- .args$cache
       lapply(.x, function(input_set) {

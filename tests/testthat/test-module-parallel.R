@@ -873,6 +873,33 @@ test_that("parallel() reports branches still queued when the total timeout passe
   expect_match(res$metadata$branch_errors[["queued"]], "total timeout")
 })
 
+test_that("parallel() counts worker startup towards the total timeout", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  # The pool opens, but no worker ever connects to it.
+  testthat::local_mocked_bindings(
+    launch_local = function(n, ...) invisible(n),
+    .package = "mirai"
+  )
+  started <- concurrency_elapsed()
+
+  expect_warning(
+    res <- run(
+      parallel(
+        only = module_fn("x -> out", function(x) list(out = x)),
+        .on_error = "null"
+      ),
+      x = "hi",
+      .return_format = "structured",
+      .concurrency = concurrency_control(backend = "mirai", total_timeout = 0.5)
+    ),
+    class = "dsprrr_parallel_branch_warning"
+  )
+
+  expect_lt(concurrency_elapsed() - started, 15)
+  expect_match(res$metadata$branch_errors[["only"]], "total timeout")
+})
+
 test_that("a parallel() branch that missed its cancellation does not start", {
   skip_on_cran()
   skip_if_not_installed("mirai")
