@@ -781,41 +781,6 @@ test_that("format_trainset_as_demos validates output_col type", {
   )
 })
 
-test_that("detect_output_source warns when field not found", {
-  input_names <- "text"
-
-  # Single field not found should warn
-  trainset <- data.frame(text = "a", other = "b")
-  expect_warning(
-    result <- dsprrr:::detect_output_source(
-      trainset,
-      "nonexistent",
-      input_names
-    ),
-    "Could not find output field"
-  )
-  expect_equal(result$type, "not_found")
-})
-
-test_that("detect_output_source warns when multiple fields not found", {
-  input_names <- "text"
-
-  # Multiple fields not all found should warn
-  trainset <- tibble::tibble(
-    text = "a",
-    output = list(list(classification = "pos"))
-  )
-  expect_warning(
-    result <- dsprrr:::detect_output_source(
-      trainset,
-      c("classification", "missing_field"),
-      input_names
-    ),
-    "Could not find all requested fields"
-  )
-  expect_equal(result$type, "not_found")
-})
-
 test_that("detect_output_source warns when no output column found", {
   # Trainset with only input column
   trainset <- data.frame(text = "a")

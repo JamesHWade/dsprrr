@@ -188,22 +188,16 @@ test_that("apply_best_config creates fresh copy when target is NULL", {
 
 # ---- top_trials() tests ----
 
-test_that("top_trials returns top k trials for maximize", {
+test_that("top_trials returns the top k trials for each objective", {
   mod <- create_test_module(compiled = TRUE)
+
   top <- top_trials(mod, k = 2, objective = "maximize")
+  expect_equal(top$trial_id, c(2, 3))
+  expect_equal(top$score, c(0.85, 0.75))
 
-  expect_equal(nrow(top), 2)
-  expect_equal(top$trial_id[1], 2) # Highest score first
-  expect_equal(top$score[1], 0.85)
-})
-
-test_that("top_trials returns top k trials for minimize", {
-  mod <- create_test_module(compiled = TRUE)
   top <- top_trials(mod, k = 2, objective = "minimize")
-
-  expect_equal(nrow(top), 2)
-  expect_equal(top$trial_id[1], 1) # Lowest score first
-  expect_equal(top$score[1], 0.6)
+  expect_equal(top$trial_id, c(1, 3))
+  expect_equal(top$score, c(0.6, 0.75))
 })
 
 test_that("top_trials warns when no trials exist", {
@@ -282,18 +276,14 @@ test_that("export_module_code generates valid R code", {
   expect_no_error(parse(text = code))
 })
 
-test_that("export_module_code includes demos when requested", {
+test_that("export_module_code includes demos only when requested", {
   mod <- create_test_module(compiled = TRUE, with_demos = TRUE)
   code <- export_module_code(mod, include_demos = TRUE)
 
   expect_true(grepl("demos = list", code, fixed = TRUE))
   expect_true(grepl("Great product!", code, fixed = TRUE))
-})
 
-test_that("export_module_code excludes demos when not requested", {
-  mod <- create_test_module(compiled = TRUE, with_demos = TRUE)
   code <- export_module_code(mod, include_demos = FALSE)
-
   expect_false(grepl("Great product!", code, fixed = TRUE))
 })
 
@@ -324,6 +314,9 @@ test_that("optimization_summary returns correct structure", {
   expect_equal(summary$best_score, 0.85)
   expect_equal(summary$best_trial, 2)
   expect_true(summary$compiled)
+
+  # First score was 0.6, best is 0.85
+  expect_equal(summary$improvement, 0.25)
 })
 
 test_that("optimization_summary handles empty trials", {
@@ -333,14 +326,6 @@ test_that("optimization_summary handles empty trials", {
   expect_equal(summary$n_trials, 0)
   expect_true(is.na(summary$best_score))
   expect_false(summary$compiled)
-})
-
-test_that("optimization_summary calculates improvement", {
-  mod <- create_test_module(compiled = TRUE)
-  summary <- optimization_summary(mod)
-
-  # First score was 0.6, best is 0.85
-  expect_equal(summary$improvement, 0.25)
 })
 
 test_that("optimization_summary preserves known and unknown trial costs", {

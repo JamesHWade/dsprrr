@@ -87,6 +87,13 @@ test_that("MIPROv2 validates properties", {
   expect_true(MIPROv2(propose_instructions = TRUE)@propose_instructions)
   expect_error(MIPROv2(prompt_model = list(chat = identity)), "ellmer Chat")
   expect_error(MIPROv2(propose_instructions = "yes"), "TRUE, FALSE, or NULL")
+
+  expect_error(MIPROv2(max_bootstrapped_demos = -1L), "non-negative")
+  expect_error(MIPROv2(max_labeled_demos = -1L), "non-negative")
+  expect_error(MIPROv2(num_threads = 0L), "at least 1")
+  expect_error(MIPROv2(seed = c(1, 2)), "single numeric")
+  expect_error(MIPROv2(track_stats = c(TRUE, FALSE)), "single logical")
+  expect_error(MIPROv2(log_dir = 123), "character string")
 })
 
 test_that("MIPROv2 generates LLM-grounded instruction candidates with prompt_model and falls back cleanly", {
@@ -497,41 +504,28 @@ test_that("MIPROv2 print method works", {
   expect_identical(print(tp), tp)
 })
 
-test_that("MIPROv2 validates additional properties", {
-  expect_error(MIPROv2(max_bootstrapped_demos = -1L), "non-negative")
-  expect_error(MIPROv2(max_labeled_demos = -1L), "non-negative")
-  expect_error(MIPROv2(num_threads = 0L), "at least 1")
-  expect_error(MIPROv2(seed = c(1, 2)), "single numeric")
-  expect_error(MIPROv2(track_stats = c(TRUE, FALSE)), "single logical")
-  expect_error(MIPROv2(log_dir = 123), "character string")
-})
-
 # Tests for resolve_mipro_settings
-test_that("resolve_mipro_settings returns correct light settings", {
-  settings <- dsprrr:::resolve_mipro_settings("light", NULL, 100)
-  expect_equal(settings$trials, 20L)
-  expect_equal(settings$minibatch_size, 5L)
-  expect_equal(settings$full_eval_every, 5L)
-  expect_equal(settings$demo_candidates, 3L)
-  expect_equal(settings$instruction_candidates, 5L)
-})
-
-test_that("resolve_mipro_settings returns correct medium settings", {
-  settings <- dsprrr:::resolve_mipro_settings("medium", NULL, 100)
-  expect_equal(settings$trials, 50L)
-  expect_equal(settings$minibatch_size, 10L)
-  expect_equal(settings$full_eval_every, 10L)
-  expect_equal(settings$demo_candidates, 5L)
-  expect_equal(settings$instruction_candidates, 8L)
-})
-
-test_that("resolve_mipro_settings returns correct heavy settings", {
-  settings <- dsprrr:::resolve_mipro_settings("heavy", NULL, 100)
-  expect_equal(settings$trials, 100L)
-  expect_equal(settings$minibatch_size, 20L)
-  expect_equal(settings$full_eval_every, 20L)
-  expect_equal(settings$demo_candidates, 7L)
-  expect_equal(settings$instruction_candidates, 12L)
+test_that("resolve_mipro_settings returns the settings for each auto level", {
+  expected <- list(
+    light = c(20L, 5L, 5L, 3L, 5L),
+    medium = c(50L, 10L, 10L, 5L, 8L),
+    heavy = c(100L, 20L, 20L, 7L, 12L)
+  )
+  fields <- c(
+    "trials",
+    "minibatch_size",
+    "full_eval_every",
+    "demo_candidates",
+    "instruction_candidates"
+  )
+  for (auto in names(expected)) {
+    settings <- dsprrr:::resolve_mipro_settings(auto, NULL, 100)
+    expect_equal(
+      unlist(settings[fields]),
+      stats::setNames(expected[[auto]], fields),
+      info = auto
+    )
+  }
 })
 
 test_that("resolve_mipro_settings respects num_candidates override", {

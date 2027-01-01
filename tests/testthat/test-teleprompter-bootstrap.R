@@ -341,6 +341,7 @@ test_that("BootstrapFewShot compile adds labeled demos from trainset", {
 
   expect_true(inherits(result, "Module"))
   expect_true(result$config$compiled)
+  expect_true(result$is_compiled())
   expect_equal(result$config$teleprompter, "BootstrapFewShot")
 
   # Should have labeled demos (up to max_labeled_demos)
@@ -679,38 +680,6 @@ test_that("BootstrapFewShot respects metric_threshold", {
 
   result_low <- compile(mod, tp_low_threshold, trainset, .llm = mock_llm)
   expect_equal(bootstrap_test_metadata(result_low)$n_bootstrapped_demos, 2)
-})
-
-test_that("compile works with BootstrapFewShot", {
-  sig <- Signature(
-    inputs = list(input(name = "text", type = "string")),
-    output_type = ellmer::type_string(),
-    instructions = "Summarize"
-  )
-  mod <- module(signature = sig)
-
-  trainset <- data.frame(
-    text = c("Hello world", "Goodbye world"),
-    summary = c("greeting", "farewell")
-  )
-
-  mock_llm <- new_test_chat(
-    chat_structured = function(prompt, type, ...) {
-      list(summary = "mocked")
-    }
-  )
-
-  tp <- BootstrapFewShot(
-    metric = function(pred, exp) 0.5,
-    max_labeled_demos = 1L,
-    max_bootstrapped_demos = 1L
-  )
-
-  result <- compile(mod, tp, trainset, .llm = mock_llm)
-
-  expect_true(inherits(result, "Module"))
-  expect_true(result$is_compiled())
-  expect_equal(result$config$teleprompter, "BootstrapFewShot")
 })
 
 test_that("BootstrapFewShot harvests demos with field-aware metrics (dsprrr-s3b)", {

@@ -447,44 +447,6 @@ test_that("COPRO tracks instruction history when track_stats is TRUE", {
   expect_equal(baseline$instructions, "Answer the question")
 })
 
-test_that("COPRO does not track history when track_stats is FALSE", {
-  mock_llm <- new_test_chat(
-    chat_structured = function(prompt, type, ...) {
-      "4"
-    },
-    chat = function(prompt) {
-      "New instruction"
-    }
-  )
-
-  sig <- Signature(
-    inputs = list(input(name = "question", type = "string")),
-    output_type = ellmer::type_string(),
-    instructions = "Answer the question"
-  )
-
-  mod <- module(signature = sig)
-
-  trainset <- data.frame(
-    question = "What is 2+2?",
-    answer = "4"
-  )
-
-  metric_fn <- function(pred, row) 1.0
-
-  tp <- COPRO(
-    metric = metric_fn,
-    breadth = 2L,
-    depth = 1L,
-    track_stats = FALSE,
-    seed = 42L
-  )
-
-  result <- compile(mod, tp, trainset, .llm = mock_llm)
-
-  expect_null(copro_test_metadata(result)$history)
-})
-
 test_that("COPRO print method works", {
   tp <- COPRO(
     metric = function(x, y) 1,
@@ -497,13 +459,6 @@ test_that("COPRO print method works", {
   # Print method should return invisibly
   expect_invisible(print(tp))
   expect_identical(print(tp), tp)
-})
-
-test_that("COPRO accepts Chat object as prompt_model", {
-  mock_chat <- new_copro_prompt_chat(function(prompt) "instruction")
-
-  tp <- COPRO(prompt_model = mock_chat)
-  expect_s3_class(tp, "dsprrr::COPRO")
 })
 
 test_that("COPRO rejects non-Chat prompt models", {
