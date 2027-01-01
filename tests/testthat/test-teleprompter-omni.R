@@ -319,6 +319,87 @@ test_that("Omni supports mirai exploration without a shared chat object", {
   expect_equal(optimization_result(compiled)$extensions$omni$parallel, TRUE)
 })
 
+test_that("Omni runs explorers on mirai workers and closes the pool", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  skip_if(nzchar(Sys.getenv("R_COVR")), "mirai workers interfere with covr")
+  used_profile <- NULL
+  start <- start_dsprrr_mirai_profile
+  # The workers need no installed dsprrr for functions without its namespace.
+  compile_fn <- function(program, ...) list(pid = Sys.getpid())
+  worker_chat_fn <- function() NULL
+  environment(compile_fn) <- environment(worker_chat_fn) <- baseenv()
+  testthat::local_mocked_bindings(
+    start_dsprrr_mirai_profile = function(profile, ...) {
+      used_profile <<- profile
+      start(profile, ...)
+    },
+    copy_module = identity,
+    compile = compile_fn,
+    omni_worker_chat = worker_chat_fn,
+    .package = "dsprrr"
+  )
+
+  results <- omni_compile_explorers_parallel(
+    explorers = list(a = "a", b = "b"),
+    program = "program",
+    trainset = NULL,
+    valset = NULL,
+    explorer_compile_args = list(),
+    num_workers = 2L,
+    seed = 1L
+  )
+
+  expect_length(results, 2L)
+  for (result in results) {
+    expect_identical(result$error, NA_character_)
+    expect_false(result$program$pid == Sys.getpid())
+  }
+  expect_true(mirai_profile_is_unoccupied(used_profile))
+})
+
+test_that("an interrupted Omni run stops its workers' tasks", {
+  skip_if_not_installed("mirai")
+  interrupt <- structure(
+    class = c("interrupt", "condition"),
+    list(message = "", call = NULL)
+  )
+  stopped <- NULL
+  testthat::local_mocked_bindings(
+    start_dsprrr_mirai_profile = function(...) TRUE,
+    shutdown_dsprrr_mirai_profile = function(profile, tasks, ...) {
+      stopped <<- tasks
+      TRUE
+    },
+    copy_module = identity,
+    .package = "dsprrr"
+  )
+  testthat::local_mocked_bindings(
+    mirai_map = function(...) {
+      structure(list("task a", "task b"), class = "interrupted_map")
+    },
+    .package = "mirai"
+  )
+  # Collecting the results is where a user's interrupt arrives.
+  registerS3method("[", "interrupted_map", function(x, ...) stop(interrupt))
+
+  caught <- tryCatch(
+    omni_compile_explorers_parallel(
+      explorers = list(a = "a", b = "b"),
+      program = "program",
+      trainset = NULL,
+      valset = NULL,
+      explorer_compile_args = list(),
+      num_workers = 2L,
+      seed = NULL
+    ),
+    interrupt = identity
+  )
+
+  expect_s3_class(caught, "interrupt")
+  expect_identical(stopped, list("task a", "task b"))
+})
+
 test_that("Omni requires worker-visible credentials for parallel exploration", {
   withr::local_envvar(c(
     OPENAI_API_KEY = NA,

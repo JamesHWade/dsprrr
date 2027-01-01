@@ -4,6 +4,8 @@
   of waiting forever. `total_timeout` now includes the time workers take to
   start, and applies while they do. `options(dsprrr.mirai_startup_timeout = )`
   sets how long to wait for each worker, 60 seconds by default (#372).
+* Interrupting a parallel `Omni()` run stops its workers before closing the
+  worker pool, which makes it less likely to hang the R session (#374).
 * A batch row or parallel branch that runs out of time no longer calls the
   model afterwards. mirai sometimes lost the cancellation, so the call went
   ahead and its answer was thrown away (#367).

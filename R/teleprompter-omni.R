@@ -677,7 +677,15 @@ omni_compile_explorers_parallel <- function(
   } else {
     start_dsprrr_mirai_profile(profile, workers = workers, seed = seed)
   }
-  on.exit(mirai::daemons(0L, .compute = profile), add = TRUE)
+  tasks <- list()
+  on.exit(
+    shutdown_dsprrr_mirai_profile(
+      profile,
+      tasks = unclass(tasks),
+      strict = FALSE
+    ),
+    add = TRUE
+  )
 
   jobs <- lapply(
     names(explorers),
@@ -693,7 +701,7 @@ omni_compile_explorers_parallel <- function(
     }
   )
 
-  mapped <- mirai::mirai_map(
+  tasks <- mirai::mirai_map(
     jobs,
     function(job, compile_fn, worker_chat_fn) {
       tryCatch(
@@ -725,10 +733,10 @@ omni_compile_explorers_parallel <- function(
       worker_chat_fn = omni_worker_chat
     ),
     .compute = profile
-  )[]
+  )
 
   lapply(
-    mapped,
+    tasks[],
     function(result) {
       if (mirai::is_error_value(result)) {
         message <- result$message %||% "Unknown mirai worker failure"
