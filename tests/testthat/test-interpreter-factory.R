@@ -1167,9 +1167,11 @@ test_that("factory-backed batches support isolated mirai concurrency", {
   skip_if_not_installed("mirai")
   skip_if(nzchar(Sys.getenv("R_COVR")), "mirai workers interfere with covr")
 
-  log_path <- withr::local_tempfile()
-  file.create(log_path)
+  # Each worker logs to its own file: on Windows, two processes appending to one
+  # file at the same moment can overwrite each other's line.
+  log_dir <- withr::local_tempdir()
   factory <- function() {
+    log_path <- file.path(log_dir, Sys.getpid())
     list(
       start = function() cat("start\n", file = log_path, append = TRUE),
       execute = function(code, context = list()) {
@@ -1205,7 +1207,7 @@ test_that("factory-backed batches support isolated mirai concurrency", {
     lapply(result, `[[`, "answer"),
     list("first", "second")
   )
-  events <- readLines(log_path)
+  events <- unlist(lapply(list.files(log_dir, full.names = TRUE), readLines))
   expect_identical(sum(events == "start"), 2L)
   expect_identical(sum(events == "shutdown"), 2L)
   expect_length(module$get_executions(), 2L)
