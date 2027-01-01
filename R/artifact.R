@@ -256,7 +256,7 @@ artifact_metadata <- function() {
   packages <- c("dsprrr", "ellmer", "R6", "S7")
   versions <- lapply(packages, function(package) {
     tryCatch(
-      as.character(utils::packageVersion(package)),
+      as.character(loaded_package_version(package)),
       error = function(e) NA_character_
     )
   })
@@ -381,7 +381,7 @@ artifact_validate_dependencies <- function(metadata) {
   }
   for (package in names(metadata$packages)) {
     required <- metadata$packages[[package]]
-    if (!rlang::is_installed(package)) {
+    if (!isNamespaceLoaded(package) && !rlang::is_installed(package)) {
       cli::cli_abort(
         c(
           "Program artifact dependency is unavailable",
@@ -391,7 +391,7 @@ artifact_validate_dependencies <- function(metadata) {
       )
     }
     installed <- tryCatch(
-      utils::packageVersion(package),
+      loaded_package_version(package),
       error = function(e) NULL
     )
     required_version <- tryCatch(

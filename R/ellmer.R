@@ -481,7 +481,9 @@ ellmer_chat_private_state <- function(
   fail <- function(detail) {
     ellmer_compatibility_abort(operation, detail, extra_class = extra_class)
   }
-  version <- tryCatch(utils::packageVersion("ellmer"), error = function(e) NULL)
+  version <- tryCatch(loaded_package_version("ellmer"), error = function(e) {
+    NULL
+  })
   if (is.null(version) || version < "0.5.0") {
     fail("This operation requires ellmer 0.5.0 or newer.")
   }
