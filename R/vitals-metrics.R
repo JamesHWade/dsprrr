@@ -129,6 +129,44 @@ as_dsprrr_metric <- function(
   }
 }
 
+#' Wrap a built-in vitals scorer
+#'
+#' The built-in scorers only read columns called `input`, `target` and `result`,
+#' so give the sample those names whatever the data calls them.
+#' @noRd
+builtin_vitals_metric <- function(
+  scorer,
+  input_column,
+  target_column,
+  result_column
+) {
+  as_dsprrr_metric(
+    function(samples) {
+      names(samples) <- c("input", "target", "result")
+      scorer(samples)
+    },
+    input_column = input_column,
+    target_column = target_column,
+    result_column = result_column
+  )
+}
+
+#' Require a grader for model-graded metrics
+#'
+#' vitals falls back on the solver's Chat, which only exists inside a Task.
+#' @noRd
+check_scorer_chat <- function(scorer_chat, call = rlang::caller_env()) {
+  if (is.null(scorer_chat)) {
+    cli::cli_abort(
+      c(
+        "{.arg scorer_chat} is required",
+        "i" = "Supply the Chat that grades, such as {.code ellmer::chat_openai()}."
+      ),
+      call = call
+    )
+  }
+}
+
 #' Metrics built on vitals scorers
 #'
 #' @description
@@ -141,11 +179,10 @@ as_dsprrr_metric <- function(
 #'   `metric_detect_pattern()` compare strings without a model.
 #'
 #' @details
-#' The underlying vitals scorers read the expected answer from a `target`
-#' column, and the graded metrics also show the grader the question from an
-#' `input` column. Add those columns to your data, for example
-#' `transform(data, input = question, target = answer)`, and keep the default
-#' column arguments; see [as_dsprrr_metric()].
+#' The expected answer comes from the data's `target` column, and the graded
+#' metrics also show the grader the question from its `input` column. If your
+#' data uses other names, pass them, for example
+#' `metric_detect_includes(target_column = "answer")`.
 #'
 #' The graded metrics need `scorer_chat`: outside a vitals `Task`, there is no
 #' solver chat for vitals to fall back on.
@@ -160,8 +197,10 @@ as_dsprrr_metric <- function(
 #' @param partial_credit Whether the grader may award partial credit (0.5).
 #' @param scorer_chat The ellmer Chat that grades, such as
 #'   `ellmer::chat_openai(model = "gpt-6-luna")`. Required; see Details.
-#' @param input_column,target_column,result_column Column names passed to
-#'   [as_dsprrr_metric()]. Keep the defaults for vitals scorers.
+#' @param input_column,target_column Names of the data columns that hold the
+#'   question and the expected answer.
+#' @param result_column Has no effect on the score. The prediction is always
+#'   passed to the scorer as `result`.
 #'
 #' @return A metric function `function(prediction, expected_row)`.
 #' @family metrics
@@ -210,6 +249,7 @@ metric_model_graded_qa <- function(
   result_column = "result"
 ) {
   rlang::check_installed("vitals", reason = "for model_graded_qa scorer")
+  check_scorer_chat(scorer_chat)
 
   scorer <- vitals::model_graded_qa(
     template = template,
@@ -219,7 +259,7 @@ metric_model_graded_qa <- function(
     scorer_chat = scorer_chat
   )
 
-  as_dsprrr_metric(
+  builtin_vitals_metric(
     scorer,
     input_column = input_column,
     target_column = target_column,
@@ -240,6 +280,7 @@ metric_model_graded_fact <- function(
   result_column = "result"
 ) {
   rlang::check_installed("vitals", reason = "for model_graded_fact scorer")
+  check_scorer_chat(scorer_chat)
 
   scorer <- vitals::model_graded_fact(
     template = template,
@@ -249,7 +290,7 @@ metric_model_graded_fact <- function(
     scorer_chat = scorer_chat
   )
 
-  as_dsprrr_metric(
+  builtin_vitals_metric(
     scorer,
     input_column = input_column,
     target_column = target_column,
@@ -277,7 +318,7 @@ metric_detect_match <- function(
     case_sensitive = case_sensitive
   )
 
-  as_dsprrr_metric(
+  builtin_vitals_metric(
     scorer,
     input_column = input_column,
     target_column = target_column,
@@ -297,7 +338,7 @@ metric_detect_includes <- function(
 
   scorer <- vitals::detect_includes(case_sensitive = case_sensitive)
 
-  as_dsprrr_metric(
+  builtin_vitals_metric(
     scorer,
     input_column = input_column,
     target_column = target_column,
@@ -327,7 +368,7 @@ metric_detect_pattern <- function(
     all = all
   )
 
-  as_dsprrr_metric(
+  builtin_vitals_metric(
     scorer,
     input_column = input_column,
     target_column = target_column,

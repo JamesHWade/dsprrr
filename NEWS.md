@@ -51,6 +51,10 @@
 * `program_of_thought()` and `code_act()` now record a trace for each run and
   report its tokens, cost and model calls. `summarize_traces()`,
   `session_cost()` and optimizer usage caps therefore include them.
+* `metric_detect_*()` and `metric_model_graded_*()` now work when
+  `input_column` or `target_column` names another data column. The graded
+  metrics also ask for `scorer_chat` when it is missing, instead of failing
+  later with "attempt to apply non-function" (#369).
 * `run_stream()` delivers completed fields for adapters. Raw streams
   reject adapters before contacting the model (#316).
 * Added `GRPO()` (Group Relative Policy Optimization) teleprompter and a

@@ -70,8 +70,11 @@ grader's reply.}
 \item{scorer_chat}{The ellmer Chat that grades, such as
 \code{ellmer::chat_openai(model = "gpt-6-luna")}. Required; see Details.}
 
-\item{input_column, target_column, result_column}{Column names passed to
-\code{\link[=as_dsprrr_metric]{as_dsprrr_metric()}}. Keep the defaults for vitals scorers.}
+\item{input_column, target_column}{Names of the data columns that hold the
+question and the expected answer.}
+
+\item{result_column}{Has no effect on the score. The prediction is always
+passed to the scorer as \code{result}.}
 
 \item{location}{Where to look for the target in the result: \code{"end"} (the
 default), \code{"begin"}, \code{"any"} or \code{"exact"}.}
@@ -98,11 +101,10 @@ grade the answer against the target.
 }
 }
 \details{
-The underlying vitals scorers read the expected answer from a \code{target}
-column, and the graded metrics also show the grader the question from an
-\code{input} column. Add those columns to your data, for example
-\code{transform(data, input = question, target = answer)}, and keep the default
-column arguments; see \code{\link[=as_dsprrr_metric]{as_dsprrr_metric()}}.
+The expected answer comes from the data's \code{target} column, and the graded
+metrics also show the grader the question from its \code{input} column. If your
+data uses other names, pass them, for example
+\code{metric_detect_includes(target_column = "answer")}.
 
 The graded metrics need \code{scorer_chat}: outside a vitals \code{Task}, there is no
 solver chat for vitals to fall back on.
