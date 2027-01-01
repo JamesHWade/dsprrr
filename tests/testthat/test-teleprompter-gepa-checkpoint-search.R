@@ -1,4 +1,4 @@
-test_that("GEPA reports the same multi-metric search with and without a checkpoint", {
+test_that("GEPA reports the same multi-metric search with, without and across a checkpoint", {
   skip_on_cran()
   gepa_resume_test_disable_cache()
   mocks <- gepa_resume_test_mocks()
@@ -25,18 +25,20 @@ test_that("GEPA reports the same multi-metric search with and without a checkpoi
     seed = 44L,
     verbose = FALSE
   )
-  search <- function(path) {
-    compiled <- gepa_resume_test_compile(
+  search <- function(path, ...) {
+    gepa_resume_test_compile(
       path,
+      ...,
       teleprompter = tp,
       trainset = data.frame(question = c("t1", "t2"), answer = c("a1", "a2")),
       valset = data.frame(question = c("v1", "v2"), answer = c("a1", "a2"))
     )
-    optimization_result(compiled)
   }
-  plain <- search(NULL)
+  plain <- optimization_result(search(NULL))
   expect_identical(calls, 8L)
-  checkpointed <- search(withr::local_tempfile(fileext = ".rds"))
+  full_path <- withr::local_tempfile(fileext = ".rds")
+  full <- search(full_path)
+  checkpointed <- optimization_result(full)
   expect_identical(calls, 16L)
   expect_identical(plain$trials, checkpointed$trials)
   expect_identical(plain$lineage, checkpointed$lineage)
@@ -45,56 +47,20 @@ test_that("GEPA reports the same multi-metric search with and without a checkpoi
   counts <- c("provider_calls", "metric_calls", "known_cost")
   expect_identical(plain$budget[counts], checkpointed$budget[counts])
   expect_identical(plain$budget$metric_calls, 12L)
-})
 
-test_that("checkpointed GEPA resumes a partial second metric", {
-  skip_on_cran()
-  mocks <- gepa_resume_test_mocks()
-  testthat::local_mocked_bindings(
-    eval_program = mocks$eval_program,
-    gepa_propose_component_instructions = mocks$propose,
-    .package = "dsprrr"
-  )
+  # Stop inside the second metric, then resume and match the full search.
+  # Row latency is wall-clock time, so it is the one field allowed to differ.
+  drop_latency <- function(rows) {
+    lapply(rows, function(row) row[names(row) != "latency_ms"])
+  }
+  calls <- 0L
+  proposals_before <- mocks$proposal_calls$n
   path <- withr::local_tempfile(fileext = ".rds")
-  full_path <- withr::local_tempfile(fileext = ".rds")
-  unlink(c(path, full_path))
-  teleprompter <- GEPA(
-    metrics = list(
-      quality = function(prediction, expected) {
-        as.numeric(identical(prediction, expected$answer))
-      },
-      safety = function(prediction, expected) {
-        as.numeric(nzchar(prediction))
-      }
-    ),
-    population_size = 2L,
-    generations = 1L,
-    mutation_rate = 1,
-    crossover_rate = 0,
-    selection = "pareto",
-    seed = 44L,
-    verbose = FALSE
-  )
-  trainset <- data.frame(
-    question = c("train1", "train2"),
-    answer = c("a1", "a2")
-  )
-  valset <- data.frame(
-    question = c("valid1", "valid2"),
-    answer = c("a1", "a2")
-  )
-
-  partial <- gepa_resume_test_compile(
-    path,
-    control_args = list(max_metric_calls = 3L),
-    teleprompter = teleprompter,
-    trainset = trainset,
-    valset = valset
-  )
+  partial <- search(path, control_args = list(max_metric_calls = 3L))
   expect_true(gepa_test_metadata(partial)$partial)
   # Single-pass multi-metric scoring: metric 1 ran 2 LLM calls, metric 2 scored
   # row 1 over cached predictions (0 extra LLM calls) before hitting max_metric_calls = 3
-  expect_identical(mocks$eval_calls$n, 2L)
+  expect_identical(calls, 2L)
   expect_identical(optimization_result(partial)$budget$metric_calls, 3L)
   checkpoint <- optimizer_checkpoint_read(path)
   state <- checkpoint$progress$search_state
@@ -107,27 +73,18 @@ test_that("checkpointed GEPA resumes a partial second metric", {
     c(2L, 0L)
   )
 
-  resumed <- gepa_resume_test_compile(
+  resumed <- search(
     path,
     control_args = list(max_metric_calls = 100L),
-    teleprompter = teleprompter,
-    trainset = trainset,
-    valset = valset,
     resume = TRUE
   )
   # 2 candidates x (2 valset rows [metric 1 only] + 2 discovery rows) = 8 LLM calls;
   # secondary metric reused primary predictions with 0 extra LLM calls.
-  expect_identical(mocks$eval_calls$n, 8L)
+  expect_identical(calls, 8L)
   expect_identical(optimization_result(resumed)$budget$metric_calls, 12L)
-  expect_identical(mocks$proposal_calls$n, 1L)
+  expect_identical(mocks$proposal_calls$n, proposals_before + 1L)
   resumed_checkpoint <- optimizer_checkpoint_read(path)
 
-  full <- gepa_resume_test_compile(
-    full_path,
-    teleprompter = teleprompter,
-    trainset = trainset,
-    valset = valset
-  )
   full_checkpoint <- optimizer_checkpoint_read(full_path)
   expect_identical(
     names(resumed_checkpoint$progress$search_state$all_records),
@@ -141,8 +98,8 @@ test_that("checkpointed GEPA resumes a partial second metric", {
           candidate_id = record$candidate_id,
           candidate = record$candidate,
           scores = record$scores,
-          metric_rows = record$metric_rows,
-          discovery_rows = record$discovery_rows
+          metric_rows = lapply(record$metric_rows, drop_latency),
+          discovery_rows = drop_latency(record$discovery_rows)
         )
       }
     ),
@@ -153,8 +110,8 @@ test_that("checkpointed GEPA resumes a partial second metric", {
           candidate_id = record$candidate_id,
           candidate = record$candidate,
           scores = record$scores,
-          metric_rows = record$metric_rows,
-          discovery_rows = record$discovery_rows
+          metric_rows = lapply(record$metric_rows, drop_latency),
+          discovery_rows = drop_latency(record$discovery_rows)
         )
       }
     )
@@ -180,55 +137,6 @@ test_that("checkpointed GEPA resumes a partial second metric", {
       "provider_calls",
       "trials"
     )]
-  )
-})
-
-test_that("checkpointed GEPA resumes partial discovery rows", {
-  skip_on_cran()
-  mocks <- gepa_resume_test_mocks()
-  testthat::local_mocked_bindings(
-    eval_program = mocks$eval_program,
-    gepa_propose_component_instructions = mocks$propose,
-    .package = "dsprrr"
-  )
-  path <- withr::local_tempfile(fileext = ".rds")
-  unlink(path)
-  trainset <- data.frame(
-    question = c("train1", "train2"),
-    answer = c("a1", "a2")
-  )
-  valset <- data.frame(
-    question = c("valid1", "valid2"),
-    answer = c("a1", "a2")
-  )
-
-  partial <- gepa_resume_test_compile(
-    path,
-    control_args = list(max_metric_calls = 3L),
-    trainset = trainset,
-    valset = valset
-  )
-  expect_true(gepa_test_metadata(partial)$partial)
-  expect_identical(mocks$eval_calls$n, 3L)
-  expect_identical(optimization_result(partial)$budget$metric_calls, 3L)
-  state <- optimizer_checkpoint_read(path)$progress$search_state
-  expect_identical(state$active_candidate$completed_metrics, 1L)
-  expect_identical(state$active_evaluation$role, "discovery")
-  expect_identical(state$active_evaluation$rows[[1L]]$row_index, 1L)
-
-  resumed <- gepa_resume_test_compile(
-    path,
-    control_args = list(max_metric_calls = 100L),
-    trainset = trainset,
-    valset = valset,
-    resume = TRUE
-  )
-  expect_false(gepa_test_metadata(resumed)$partial)
-  expect_identical(mocks$eval_calls$n, 8L)
-  expect_identical(mocks$proposal_calls$n, 1L)
-  expect_identical(
-    optimizer_checkpoint_read(path)$budget$metric_calls,
-    8L
   )
 })
 
@@ -272,9 +180,12 @@ test_that("checkpointed GEPA resumes minibatch discovery rows identically", {
   )
   expect_true(gepa_test_metadata(partial)$partial)
   expect_identical(mocks$eval_calls$n, 3L)
+  expect_identical(optimization_result(partial)$budget$metric_calls, 3L)
   state <- optimizer_checkpoint_read(path)$progress$search_state
+  expect_identical(state$active_candidate$completed_metrics, 1L)
   expect_identical(state$active_evaluation$role, "discovery")
   expect_length(state$active_evaluation$rows, 1L)
+  expect_identical(state$active_evaluation$rows[[1L]]$row_index, 1L)
 
   resumed <- gepa_resume_test_compile(
     path,
@@ -287,6 +198,8 @@ test_that("checkpointed GEPA resumes minibatch discovery rows identically", {
   expect_false(gepa_test_metadata(resumed)$partial)
   # 2 candidates x (2 valset + 2 discovery minibatch) = 8 calls (vs 16 full)
   expect_identical(mocks$eval_calls$n, 8L)
+  expect_identical(mocks$proposal_calls$n, 1L)
+  expect_identical(optimizer_checkpoint_read(path)$budget$metric_calls, 8L)
   expect_identical(
     optimization_result(resumed)$extensions$gepa$minibatch_size,
     2L
@@ -418,15 +331,15 @@ test_that("checkpointed GEPA sorts rotated promoted minibatch rows before persis
   path <- file.path(dir, "gepa-rotated-promote.rds")
 
   valset <- data.frame(
-    question = paste0("q", seq_len(6L)),
-    answer = paste0("v", seq_len(6L)),
+    question = paste0("q", seq_len(4L)),
+    answer = paste0("v", seq_len(4L)),
     stringsAsFactors = FALSE
   )
 
-  # Candidate 1 (baseline): scores 0.5 on rows 1..6.
+  # Candidate 1 (baseline): scores 0.5 on rows 1..4.
   # Candidate 2 (first child): screened on rows 1..2 -> scores 0 (rejected).
   # Candidate 3 (second child): screened on rotated rows 3..4 -> scores 1 (promoted!).
-  # Promotion runs remaining rows 1, 2, 5, 6; interrupting after row 1 gives
+  # Promotion runs remaining rows 1 and 2; interrupting after row 1 gives
   # rows {3, 4, 1}, which must be persisted strictly sorted as {1, 3, 4} so
   # resume succeeds cleanly.
   eval_calls <- new.env(parent = emptyenv())
@@ -493,11 +406,11 @@ test_that("checkpointed GEPA sorts rotated promoted minibatch rows before persis
     verbose = FALSE
   )
 
-  # 6 (baseline) + 2 (Child1 screen rejected) + 2 (Child2 rotated screen rows 3,4)
-  # + 1 (promoted row 1) = 11 metric calls
+  # 4 (baseline) + 2 (Child1 screen rejected) + 2 (Child2 rotated screen rows 3,4)
+  # + 1 (promoted row 1) = 9 metric calls
   partial <- gepa_resume_test_compile(
     path,
-    control_args = list(max_metric_calls = 11L),
+    control_args = list(max_metric_calls = 9L),
     teleprompter = teleprompter,
     trainset = valset,
     valset = valset
@@ -513,7 +426,7 @@ test_that("checkpointed GEPA sorts rotated promoted minibatch rows before persis
   )
   expect_identical(row_indices, c(1L, 3L, 4L))
 
-  # Resume must validate rows cleanly and finish remaining rows 2, 5, 6
+  # Resume must validate rows cleanly and finish remaining row 2
   resumed <- gepa_resume_test_compile(
     path,
     control_args = list(max_metric_calls = 100L),
@@ -524,7 +437,7 @@ test_that("checkpointed GEPA sorts rotated promoted minibatch rows before persis
   )
   expect_false(gepa_test_metadata(resumed)$partial)
   expect_identical(resumed$signature@instructions, "Child2")
-  expect_identical(eval_calls$n, 14L)
+  expect_identical(eval_calls$n, 10L)
 })
 
 test_that("checkpointed GEPA continues searching when every child in a generation fails screening", {

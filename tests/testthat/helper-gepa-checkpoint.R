@@ -197,3 +197,44 @@ gepa_resume_test_disable_cache <- function() {
   clear_cache()
   invisible(NULL)
 }
+
+gepa_resume_test_two_generations <- function() {
+  GEPA(
+    metrics = gepa_resume_test_metrics(),
+    population_size = 2L,
+    generations = 2L,
+    mutation_rate = 1,
+    crossover_rate = 0,
+    selection = "current_best",
+    seed = 86L,
+    verbose = FALSE,
+    track_stats = TRUE
+  )
+}
+
+# The uninterrupted two-generation search that resumed searches must match.
+# Built on first use, then shared by the tests that compare against it.
+gepa_resume_test_full_run <- local({
+  cached <- NULL
+  function() {
+    if (is.null(cached)) {
+      mocks <- gepa_resume_test_mocks()
+      testthat::local_mocked_bindings(
+        eval_program = mocks$eval_program,
+        gepa_propose_component_instructions = mocks$propose,
+        .package = "dsprrr"
+      )
+      path <- withr::local_tempfile(fileext = ".rds")
+      compiled <- gepa_resume_test_compile(
+        path,
+        teleprompter = gepa_resume_test_two_generations()
+      )
+      cached <<- list(
+        compiled = compiled,
+        checkpoint = optimizer_checkpoint_read(path),
+        calls = c(mocks$eval_calls$n, mocks$proposal_calls$n)
+      )
+    }
+    cached
+  }
+})

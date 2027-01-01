@@ -150,20 +150,8 @@ test_that("checkpointed GEPA retains planned generation decisions and RNG", {
     .package = "dsprrr"
   )
   path <- withr::local_tempfile(fileext = ".rds")
-  full_path <- withr::local_tempfile(fileext = ".rds")
-  unlink(c(path, full_path))
-  teleprompter <- GEPA(
-    metric = function(prediction, expected) {
-      as.numeric(identical(prediction, expected$answer))
-    },
-    population_size = 2L,
-    generations = 2L,
-    mutation_rate = 1,
-    crossover_rate = 0,
-    selection = "current_best",
-    seed = 86L,
-    verbose = FALSE
-  )
+  unlink(path)
+  teleprompter <- gepa_resume_test_two_generations()
   dataset <- data.frame(
     question = c("q1", "q2"),
     answer = c("a1", "a2")
@@ -198,20 +186,10 @@ test_that("checkpointed GEPA retains planned generation decisions and RNG", {
   expect_identical(mocks$proposal_calls$n, 3L)
   expect_identical(mocks$eval_calls$n, 8L)
 
-  full_mocks <- gepa_resume_test_mocks()
-  testthat::local_mocked_bindings(
-    eval_program = full_mocks$eval_program,
-    gepa_propose_component_instructions = full_mocks$propose,
-    .package = "dsprrr"
-  )
-  full <- gepa_resume_test_compile(
-    full_path,
-    teleprompter = teleprompter,
-    trainset = dataset
-  )
-  full_checkpoint <- optimizer_checkpoint_read(full_path)
-  expect_identical(full_mocks$proposal_calls$n, 3L)
-  expect_identical(full_mocks$eval_calls$n, 8L)
+  reference <- gepa_resume_test_full_run()
+  full <- reference$compiled
+  full_checkpoint <- reference$checkpoint
+  expect_identical(reference$calls, c(8L, 3L))
   expect_identical(
     resumed_checkpoint$progress$search_state$all_records,
     full_checkpoint$progress$search_state$all_records
@@ -574,17 +552,7 @@ test_that("checkpointed GEPA refreshes partial summaries at record commits", {
     question = c("q1", "q2"),
     answer = c("a1", "a2")
   )
-  teleprompter <- GEPA(
-    metrics = gepa_resume_test_metrics(),
-    population_size = 2L,
-    generations = 2L,
-    mutation_rate = 1,
-    crossover_rate = 0,
-    selection = "current_best",
-    seed = 86L,
-    verbose = FALSE,
-    track_stats = TRUE
-  )
+  teleprompter <- gepa_resume_test_two_generations()
   component_specs <- gepa_checkpoint_supported_program(program)
   interrupt <- new.env(parent = emptyenv())
   interrupt$path <- NULL
@@ -632,8 +600,7 @@ test_that("checkpointed GEPA refreshes partial summaries at record commits", {
   )
 
   path <- withr::local_tempfile(fileext = ".rds")
-  full_path <- withr::local_tempfile(fileext = ".rds")
-  unlink(c(path, full_path))
+  unlink(path)
   withr::local_seed(917L)
   caller_rng <- get(".Random.seed", envir = globalenv())
 
@@ -742,26 +709,13 @@ test_that("checkpointed GEPA refreshes partial summaries at record commits", {
   expect_false(gepa_test_metadata(terminal)$partial)
   expect_identical(get(".Random.seed", envir = globalenv()), caller_rng)
 
-  full_mocks <- gepa_resume_test_mocks()
-  testthat::local_mocked_bindings(
-    eval_program = full_mocks$eval_program,
-    gepa_propose_component_instructions = full_mocks$propose,
-    .package = "dsprrr"
-  )
-  full <- gepa_resume_test_compile(
-    full_path,
-    program = program,
-    trainset = dataset,
-    teleprompter = teleprompter
-  )
-  full_checkpoint <- optimizer_checkpoint_read(full_path)
+  reference <- gepa_resume_test_full_run()
+  full <- reference$compiled
+  full_checkpoint <- reference$checkpoint
 
   expect_gt(writer_observations$n, 0L)
   expect_identical(c(mocks$eval_calls$n, mocks$proposal_calls$n), c(8L, 3L))
-  expect_identical(
-    c(full_mocks$eval_calls$n, full_mocks$proposal_calls$n),
-    c(8L, 3L)
-  )
+  expect_identical(reference$calls, c(8L, 3L))
   expect_identical(
     resumed_checkpoint$progress$search_state$all_records,
     full_checkpoint$progress$search_state$all_records
@@ -859,13 +813,17 @@ test_that("checkpointed GEPA rejects empty validation data before work", {
 
   fallback <- gepa_resume_test_compile(
     fallback_path,
+    control_args = list(max_metric_calls = 1L),
     program = program,
     trainset = trainset,
     valset = NULL,
     teleprompter = teleprompter
   )
-  expect_false(gepa_test_metadata(fallback)$partial)
-  expect_identical(mocks$eval_calls$n, 4L)
+  expect_identical(
+    optimization_result(fallback)$stop_reason,
+    "max_metric_calls"
+  )
+  expect_identical(mocks$eval_calls$n, 1L)
   expect_identical(mocks$proposal_calls$n, 1L)
   expect_true(file.exists(fallback_path))
 

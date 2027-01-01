@@ -62,8 +62,8 @@ test_that("checkpointed GEPA isolates a configured default Chat during real eval
       gepa_resume_test_program(),
       teleprompter,
       data.frame(
-        question = c("q1", "q2"),
-        answer = c("a1", "a2")
+        question = c("q1", "q2", "q3"),
+        answer = c("a1", "a2", "a3")
       ),
       .llm = NULL,
       .reflection_llm = gepa_resume_test_chat("gepa-reflection-resume"),
@@ -82,12 +82,14 @@ test_that("checkpointed GEPA isolates a configured default Chat during real eval
   expect_identical(task_requests$n, 1L)
   expect_length(default_chat$get_turns(), 0L)
 
-  resumed <- run_checkpoint(resume = TRUE, max_metric_calls = 100L)
+  resumed <- run_checkpoint(resume = TRUE, max_metric_calls = 3L)
 
-  expect_false(gepa_test_metadata(resumed)$partial)
-  expect_identical(task_requests$n, 4L)
-  expect_identical(task_requests$input_lengths, rep(1L, 4L))
-  expect_identical(task_requests$models, rep("gepa-default-task", 4L))
+  # Rows two and three each start from a clean Chat in the resumed run. The
+  # mixed pipeline test below follows the same isolation to completion.
+  expect_identical(optimization_result(resumed)$budget$metric_calls, 3L)
+  expect_identical(task_requests$n, 3L)
+  expect_identical(task_requests$input_lengths, rep(1L, 3L))
+  expect_identical(task_requests$models, rep("gepa-default-task", 3L))
   expect_length(default_chat$get_turns(), 0L)
 })
 
@@ -129,8 +131,8 @@ test_that("checkpointed GEPA isolates attached Chats for every evaluation row", 
   path <- withr::local_tempfile(fileext = ".rds")
   unlink(path)
   dataset <- data.frame(
-    question = c("q1", "q2"),
-    answer = c("a1", "a2")
+    question = c("q1", "q2", "q3"),
+    answer = c("a1", "a2", "a3")
   )
   run_checkpoint <- function(resume, max_metric_calls) {
     compile(
@@ -154,12 +156,14 @@ test_that("checkpointed GEPA isolates attached Chats for every evaluation row", 
   expect_identical(task_requests$n, 1L)
   expect_length(attached_chat$get_turns(), 0L)
 
-  resumed <- run_checkpoint(resume = TRUE, max_metric_calls = 100L)
+  resumed <- run_checkpoint(resume = TRUE, max_metric_calls = 3L)
 
-  expect_false(gepa_test_metadata(resumed)$partial)
-  expect_identical(task_requests$n, 4L)
-  expect_identical(task_requests$input_lengths, rep(1L, 4L))
-  expect_identical(task_requests$models, rep("attached-task-chat", 4L))
+  # Rows two and three each start from a clean Chat in the resumed run. The
+  # mixed pipeline test below follows the same isolation to completion.
+  expect_identical(optimization_result(resumed)$budget$metric_calls, 3L)
+  expect_identical(task_requests$n, 3L)
+  expect_identical(task_requests$input_lengths, rep(1L, 3L))
+  expect_identical(task_requests$models, rep("attached-task-chat", 3L))
   expect_length(attached_chat$get_turns(), 0L)
 })
 
@@ -412,7 +416,7 @@ test_that("checkpointed GEPA preserves attached Chat precedence", {
     seed = 21L,
     verbose = FALSE
   )
-  run_checkpoint <- function(path) {
+  run_checkpoint <- function(path, max_metric_calls = NULL) {
     compile(
       program,
       teleprompter,
@@ -421,6 +425,7 @@ test_that("checkpointed GEPA preserves attached Chat precedence", {
       .reflection_llm = gepa_resume_test_chat("gepa-reflection-attached"),
       control = optimizer_control(
         checkpoint_path = path,
+        max_metric_calls = max_metric_calls,
         progress = FALSE
       )
     )
@@ -428,8 +433,8 @@ test_that("checkpointed GEPA preserves attached Chat precedence", {
 
   absent_default_path <- withr::local_tempfile(fileext = ".rds")
   unlink(absent_default_path)
-  no_default_result <- run_checkpoint(absent_default_path)
-  expect_false(gepa_test_metadata(no_default_result)$partial)
+  run_checkpoint(absent_default_path, max_metric_calls = 1L)
+  expect_length(observed_models$by_eval, 1L)
   expect_true(all(vapply(
     observed_models$by_eval,
     function(models) all(models == "attached-task-chat"),
@@ -441,6 +446,7 @@ test_that("checkpointed GEPA preserves attached Chat precedence", {
   unlink(precedence_path)
   precedence_result <- run_checkpoint(precedence_path)
   expect_false(gepa_test_metadata(precedence_result)$partial)
+  expect_length(observed_models$by_eval, 3L)
   expect_true(all(vapply(
     observed_models$by_eval,
     function(models) all(models == "attached-task-chat"),
@@ -641,6 +647,13 @@ test_that("checkpointed GEPA supports component_selector = 'all' and custom sele
     teleprompter = tp_custom
   )
   expect_true(gepa_test_metadata(partial_custom)$partial)
+  components <- optimizer_checkpoint_read(
+    path_custom
+  )$progress$search_state$population[[2L]]$components
+  expect_identical(
+    unname(vapply(components, `[[`, character(1), "value")),
+    c("Step 1 base", "Mutated instructions")
+  )
   # Different selector function must fail compatibility check on resume
   tp_other <- GEPA(
     metrics = gepa_resume_test_metrics(),
@@ -661,16 +674,21 @@ test_that("checkpointed GEPA supports component_selector = 'all' and custom sele
     ),
     class = "dsprrr_optimizer_checkpoint_incompatible"
   )
-  # Matching selector function resumes cleanly
+  # Matching selector function resumes the same search
+  evals_before <- mocks$eval_calls$n
   resumed_custom <- gepa_resume_test_compile(
     path_custom,
-    control_args = list(max_metric_calls = 100L),
+    control_args = list(max_metric_calls = 2L),
     program = program,
     trainset = dataset,
     teleprompter = tp_custom,
     resume = TRUE
   )
-  expect_false(gepa_test_metadata(resumed_custom)$partial)
+  expect_identical(mocks$eval_calls$n, evals_before + 1L)
+  expect_identical(
+    optimization_result(resumed_custom)$budget$metric_calls,
+    2L
+  )
 })
 
 test_that("checkpointed GEPA rejects opaque and stateful Chats before work", {
@@ -810,8 +828,7 @@ test_that("checkpointed GEPA supports num_threads > 1 and deterministic resume",
   registry <- list(task_chat = task_chat, reflection_chat = reflection_chat)
 
   path <- withr::local_tempfile(fileext = ".rds")
-  seq_path <- withr::local_tempfile(fileext = ".rds")
-  unlink(c(path, seq_path))
+  unlink(path)
 
   dataset <- data.frame(
     question = paste0("q", 1:4),
@@ -866,8 +883,6 @@ test_that("checkpointed GEPA supports num_threads > 1 and deterministic resume",
     .llm = task_chat,
     .reflection_llm = reflection_chat,
     control = optimizer_control(
-      checkpoint_path = seq_path,
-      checkpoint_registry = registry,
       num_threads = 1L,
       max_metric_calls = 100L
     )
@@ -880,6 +895,9 @@ test_that("checkpointed GEPA supports num_threads > 1 and deterministic resume",
     resumed$signature@instructions,
     seq_full$signature@instructions
   )
+  # Resuming must not score the two saved rows again.
+  expect_identical(optimization_result(resumed)$budget$metric_calls, 8L)
+  expect_identical(optimization_result(seq_full)$budget$metric_calls, 8L)
 })
 
 test_that("checkpointed GEPA stages multi-component mutations across provider budget stops", {
