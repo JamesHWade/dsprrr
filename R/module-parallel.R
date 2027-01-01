@@ -802,8 +802,13 @@ ParallelModule <- R6::R6Class(
         cache,
         ns_path,
         collect_events,
-        include_payloads
+        include_payloads,
+        expires_at
       ) {
+        # See mirai_time_limit(): a dropped cancellation must not start a branch
+        if (is.finite(expires_at) && nanonext::mclock() >= expires_at) {
+          return(structure(5L, class = c("errorValue", "try-error")))
+        }
         if (
           file.exists(file.path(ns_path, "R", "module-base.R")) &&
             rlang::is_installed("pkgload")
@@ -916,11 +921,7 @@ ParallelModule <- R6::R6Class(
           } else {
             concurrency$task_timeout
           }
-          iter_timeout_ms <- if (is.finite(iter_timeout)) {
-            max(1, ceiling(iter_timeout * 1000))
-          } else {
-            NULL
-          }
+          limit <- mirai_time_limit(iter_timeout)
           tasks[[idx]] <<- mirai::mirai(
             .expr = worker_fn(
               branch,
@@ -930,7 +931,8 @@ ParallelModule <- R6::R6Class(
               cache,
               ns_path,
               collect_events,
-              include_payloads
+              include_payloads,
+              expires_at
             ),
             .args = list(
               worker_fn = worker_fn,
@@ -941,9 +943,10 @@ ParallelModule <- R6::R6Class(
               cache = cache,
               ns_path = namespace_path,
               collect_events = collect_events,
-              include_payloads = include_payloads
+              include_payloads = include_payloads,
+              expires_at = limit$expires_at
             ),
-            .timeout = iter_timeout_ms,
+            .timeout = limit$ms,
             .compute = profile
           )
           active <<- c(active, idx)
