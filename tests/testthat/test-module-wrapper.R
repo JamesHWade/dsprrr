@@ -571,7 +571,7 @@ test_that("BestOfN with NA scores selects first successful attempt", {
   # Should return first attempt since no scores are valid
   # (best_score stays -Inf, so first result with non-NA would win,
   # but all NA means we fall back to first successful)
-  expect_s3_class(result, "tbl_df")
+  expect_equal(result$output[[1]]$answer, "first")
 })
 
 test_that("BestOfN and Refine select attempts with feedback metrics", {

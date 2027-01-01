@@ -130,7 +130,7 @@ test_that("flex baseline is canonical, bounded, and read-only", {
   expect_identical(program$module_src, expected)
   expect_identical(program$max_predictor_calls, 100L)
   expect_true(program$graph_is_parameter())
-  expect_identical(named_parameters(program)[["$"]], program)
+  expect_true(identical(named_parameters(program)[["$"]], program))
   expect_error(
     program$module_src <- "{}",
     class = "dsprrr_flex_read_only_error"
@@ -581,7 +581,7 @@ test_that("flex binding and optimizer updates are transactional", {
   expect_identical(program$module_src, baseline)
 
   candidate <- flex_two_step_source()
-  expect_identical(program$bind(candidate), program)
+  expect_true(identical(program$bind(candidate), program))
   canonical_candidate <- program$module_src
   expect_false(identical(canonical_candidate, baseline))
 
@@ -1037,7 +1037,7 @@ test_that("flex resolves runtime Chat parameters exactly once", {
 
   expect_identical(clone_count, 1L)
   expect_identical(call_ids, c(1L, 1L))
-  expect_identical(result$chat[[1L]], get("1", envir = clones))
+  expect_true(identical(result$chat[[1L]], get("1", envir = clones)))
   expect_identical(result$metadata[[1L]]$model, "clone-1")
   expect_identical(program$config$custom, "preserved")
 })

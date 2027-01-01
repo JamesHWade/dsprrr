@@ -421,7 +421,7 @@ test_that("managed setup kills only its process after partial startup", {
   expect_identical(kills, 1L)
   expect_identical(preexisting_kills, 0L)
   expect_length(registry$server_processes, 1L)
-  expect_identical(registry$server_processes[[1L]], preexisting)
+  expect_true(identical(registry$server_processes[[1L]], preexisting))
 })
 
 test_that("best-effort cleanup refuses ambiguous new processes", {

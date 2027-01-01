@@ -422,7 +422,7 @@ test_that("RAG reset copies keep strict retrieval and start with no traces", {
   expect_s3_class(copy, "RAGModule")
   expect_false(identical(copy, rag))
   expect_identical(copy$signature, rag$signature)
-  expect_identical(copy$retriever, rag$retriever)
+  expect_true(identical(copy$retriever, rag$retriever))
   expect_identical(copy$k, 2L)
   expect_identical(copy$context_format, "evidence")
   expect_length(rag$state$traces, 1L)

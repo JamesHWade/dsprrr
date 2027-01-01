@@ -460,7 +460,7 @@ test_that("AssertModule handles empty assertions list with warning", {
 })
 
 test_that("AssertModule returns best result on max retries exceeded", {
-  # Create module where second response is "better" (fewer failures)
+  # The first response passes one more assertion than the second
   mock_mod <- R6::R6Class(
     "MockModuleBestOfBad",
     inherit = Module,
@@ -474,8 +474,7 @@ test_that("AssertModule returns best result on max retries exceeded", {
       },
       forward = function(batch, .llm = NULL, trace = TRUE, ...) {
         self$call_count <- self$call_count + 1
-        # All fail the >100 check, but second is longer (better)
-        answer <- if (self$call_count == 1) "short" else "a bit longer"
+        answer <- if (self$call_count == 1) "a bit longer" else "short"
 
         tibble::tibble(
           output = list(list(answer = answer)),
@@ -488,7 +487,8 @@ test_that("AssertModule returns best result on max retries exceeded", {
   )$new()
 
   assertions <- list(
-    assert_output(~ nchar(.x$answer) > 100, "Must be very long")
+    assert_output(~ nchar(.x$answer) > 100, "Must be very long"),
+    assert_output(~ nchar(.x$answer) > 10, "Must be a bit longer")
   )
 
   assert_mod <- with_assertions(
@@ -503,8 +503,7 @@ test_that("AssertModule returns best result on max retries exceeded", {
     "Assertions failed"
   )
 
-  # Should return best attempt (all same # of failures, but tracking works)
-  expect_true(is.list(result$output[[1]]))
+  expect_equal(result$output[[1]]$answer, "a bit longer")
 })
 
 # Test apply_optimization_params

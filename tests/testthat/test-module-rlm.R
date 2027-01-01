@@ -1223,7 +1223,7 @@ test_that("rlm_module() constructs its module", {
   expect_identical(rlm$max_iterations, 20L)
   expect_identical(rlm$max_llm_calls, 50L)
   expect_identical(rlm$max_output_chars, 10000L)
-  expect_identical(rlm$runner, runner)
+  expect_true(identical(rlm$runner, runner))
   expect_false(rlm$verbose)
   expect_null(rlm$sub_lm)
   expect_identical(rlm$get_repl_history(), list())

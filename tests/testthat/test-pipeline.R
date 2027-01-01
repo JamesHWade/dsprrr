@@ -382,9 +382,11 @@ test_that("PipelineModule print method works", {
 
   pipeline <- PipelineModule$new(steps = list(mod1, mod2))
 
-  output <- capture.output(print(pipeline), type = "message")
-  expect_true(any(grepl("PipelineModule", output, fixed = TRUE)))
-  expect_true(any(grepl("Steps", output, fixed = TRUE)))
+  output <- cli::cli_fmt(print(pipeline))
+  expect_match(output, "PipelineModule", fixed = TRUE, all = FALSE)
+  expect_match(output, "Steps (2)", fixed = TRUE, all = FALSE)
+  expect_match(output, "question -> answer", fixed = TRUE, all = FALSE)
+  expect_match(output, "answer -> formatted", fixed = TRUE, all = FALSE)
 })
 
 # ============================================================================

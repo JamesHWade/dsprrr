@@ -497,7 +497,7 @@ test_that("ReactModule add_tool returns self invisibly", {
 
   # Should be chainable
   result <- mod$add_tool(test_tool)
-  expect_identical(result, mod)
+  expect_true(identical(result, mod))
 })
 
 test_that("ReactModule rejects non-ToolDef in constructor", {
@@ -586,8 +586,8 @@ test_that("ReactModule add_tool rejects a taken name unless replace = TRUE", {
   mod$add_tool(second, replace = TRUE)
 
   expect_identical(mod$list_tools(), c("lookup", "other"))
-  expect_identical(mod$tools[[1L]], second)
-  expect_identical(chat$get_tools()$lookup, second)
+  expect_true(identical(mod$tools[[1L]], second))
+  expect_true(identical(chat$get_tools()$lookup, second))
 })
 
 test_that("ReactModule forward refuses duplicates assigned to its tools field", {

@@ -349,8 +349,8 @@ test_that("composite rows isolate child Chats and fall back to the root Chat", {
   }
   single <- predict_rows("one")
   expect_identical(single$.metadata[[1]]$models, c("root", child$get_model()))
-  expect_identical(program$chat, root)
-  expect_identical(program$steps[[2]]@module$chat, child)
+  expect_true(identical(program$chat, root))
+  expect_true(identical(program$steps[[2]]@module$chat, child))
   expect_identical(child$get_turns(), baseline)
   expect_identical(get_default_chat()$get_model(), "default")
 })

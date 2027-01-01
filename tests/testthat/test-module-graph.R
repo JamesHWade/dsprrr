@@ -127,8 +127,8 @@ test_that("custom hooks support named and unnamed lists and replacement", {
   )
 
   result <- replace_module(program, "$/unnamed/2", replacement)
-  expect_identical(result, program)
-  expect_identical(program$children$unnamed[[2]], replacement)
+  expect_true(identical(result, program))
+  expect_true(identical(program$children$unnamed[[2]], replacement))
   expect_identical(program$refreshes, 1L)
 
   custom_parameter <- GraphTestProgram$new(parameter = TRUE)
@@ -160,8 +160,8 @@ test_that("mapping transforms shared children once and preserves sharing", {
   )
 
   expect_identical(calls, 1L)
-  expect_identical(result$children$left, replacement)
-  expect_identical(result$children$right, replacement)
+  expect_true(identical(result$children$left, replacement))
+  expect_true(identical(result$children$right, replacement))
   expect_identical(result$refreshes, 1L)
 })
 
@@ -181,8 +181,8 @@ test_that("shared replacement preflights every writable alias", {
     }),
     error = TRUE
   )
-  expect_identical(writable$modules[[1]], shared)
-  expect_identical(read_only$children$alias, shared)
+  expect_true(identical(writable$modules[[1]], shared))
+  expect_true(identical(read_only$children$alias, shared))
   expect_identical(program$refreshes, 0L)
 
   expect_snapshot(
@@ -194,8 +194,8 @@ test_that("shared replacement preflights every writable alias", {
     ),
     error = TRUE
   )
-  expect_identical(writable$modules[[1]], shared)
-  expect_identical(read_only$children$alias, shared)
+  expect_true(identical(writable$modules[[1]], shared))
+  expect_true(identical(read_only$children$alias, shared))
 })
 
 test_that("incompatible composite replacement is atomic", {
@@ -208,7 +208,7 @@ test_that("incompatible composite replacement is atomic", {
     replace_module(program, "$/modules/left", incompatible),
     error = TRUE
   )
-  expect_identical(program$modules$left, left)
+  expect_true(identical(program$modules$left, left))
   expect_identical(
     vapply(program$signature@inputs, function(input) input$name, character(1)),
     "text"
@@ -221,7 +221,7 @@ test_that("incompatible composite replacement is atomic", {
     replace_module(nested, "$/modules/left/module", incompatible),
     error = TRUE
   )
-  expect_identical(wrapped_left$module, left)
+  expect_true(identical(wrapped_left$module, left))
   expect_identical(
     vapply(nested$signature@inputs, function(input) input$name, character(1)),
     "text"
@@ -247,8 +247,8 @@ test_that("mapping rolls back earlier structural replacements on failure", {
     }),
     error = TRUE
   )
-  expect_identical(program$modules$left, left)
-  expect_identical(program$modules$right, right)
+  expect_true(identical(program$modules$left, left))
+  expect_true(identical(program$modules$right, right))
 })
 
 test_that("path and identity replacement have deterministic shared semantics", {
@@ -258,8 +258,8 @@ test_that("path and identity replacement have deterministic shared semantics", {
   program <- ensemble(list(left = shared, right = shared))
 
   replace_module(program, "$/modules/left", path_replacement)
-  expect_identical(program$modules$left, path_replacement)
-  expect_identical(program$modules$right, shared)
+  expect_true(identical(program$modules$left, path_replacement))
+  expect_true(identical(program$modules$right, shared))
 
   program <- ensemble(list(left = shared, right = shared))
   replace_module(
@@ -268,8 +268,8 @@ test_that("path and identity replacement have deterministic shared semantics", {
     all_replacement,
     shared = "all"
   )
-  expect_identical(program$modules$left, all_replacement)
-  expect_identical(program$modules$right, all_replacement)
+  expect_true(identical(program$modules$left, all_replacement))
+  expect_true(identical(program$modules$right, all_replacement))
 })
 
 test_that("frozen and compiled modules form deterministic boundaries", {
@@ -382,9 +382,9 @@ test_that("runtime LM propagation can cross or respect graph boundaries", {
   expect_null(leaf$chat)
 
   set_module_lm(outer, chat, boundaries = "cross", clone = FALSE)
-  expect_identical(outer$chat, chat)
-  expect_identical(compiled$chat, chat)
-  expect_identical(leaf$chat, chat)
+  expect_true(identical(outer$chat, chat))
+  expect_true(identical(compiled$chat, chat))
+  expect_true(identical(leaf$chat, chat))
 })
 
 test_that("copy_module preserves graph identity and isolates mutable state", {
@@ -406,7 +406,7 @@ test_that("copy_module preserves graph identity and isolates mutable state", {
   expect_false(identical(copied, program))
   expect_false(identical(copied$children$left, shared))
   expect_null(copied$children$nested[[1]])
-  expect_identical(copied$children$left, copied$children$nested[[2]])
+  expect_true(identical(copied$children$left, copied$children$nested[[2]]))
   expect_true(is_module_frozen(copied$children$left))
 
   copied$children$left$chat$set_turns(list())
@@ -418,7 +418,7 @@ test_that("copy_module preserves graph identity and isolates mutable state", {
   cyclic <- GraphTestProgram$new()
   cyclic$children <- list(self = cyclic, null = NULL)
   copied_cycle <- dsprrr:::copy_module(cyclic)
-  expect_identical(copied_cycle$children$self, copied_cycle)
+  expect_true(identical(copied_cycle$children$self, copied_cycle))
   expect_named(copied_cycle$children, c("self", "null"))
   expect_null(copied_cycle$children$null)
   expect_error(
@@ -444,7 +444,7 @@ test_that("copy_module retains concrete leaf module subclasses", {
   copied <- dsprrr:::copy_module(rag)
 
   expect_s3_class(copied, "RAGModule")
-  expect_identical(copied$retriever, retriever)
+  expect_true(identical(copied$retriever, retriever))
   expect_identical(copied$supplied_inputs(), "relevant_context")
   expect_error(
     run(copied, question = "outage", .cache = FALSE),
@@ -488,7 +488,7 @@ test_that("copying a graph isolates mutable fields alongside direct cycles", {
   program <- CountingProgram$new()
   for (copy in list(copy_module, gepa_clone_component_program)) {
     copied <- copy(program)
-    expect_identical(copied$child, copied)
+    expect_true(identical(copied$child, copied))
     copied$counter$n <- 1L
     expect_identical(program$counter$n, 0L)
   }
@@ -515,7 +515,7 @@ test_that("copying a custom program rewires only its own child storage", {
   program <- StoredProgram$new(leaf)
   for (copy in list(copy_module, gepa_clone_component_program)) {
     copied <- copy(program)
-    expect_identical(module_children(program)$leaf, leaf)
+    expect_true(identical(module_children(program)$leaf, leaf))
     expect_false(identical(module_children(copied)$leaf, leaf))
   }
 })

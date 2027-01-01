@@ -27,10 +27,10 @@ test_that("Flex accepts ellmer ToolDefs but rejects the bare class", {
   expect_invisible(
     dsprrr:::flex_validate_host_tools(list(current = current_tool))
   )
-  expect_identical(
+  expect_true(identical(
     dsprrr:::flex_tool_function(current_tool, "current"),
     current_tool
-  )
+  ))
   validation_condition <- rlang::catch_cnd(
     dsprrr:::flex_validate_host_tools(list(bare = bare_tool))
   )
@@ -459,7 +459,7 @@ test_that("executable Flex resolves outer runtime parameters exactly once", {
   expect_identical(result$output[[1L]], list(answer = "final"))
   expect_identical(clone_count, 1L)
   expect_identical(call_ids, c(1L, 1L))
-  expect_identical(result$chat[[1L]], get("1", envir = chats))
+  expect_true(identical(result$chat[[1L]], get("1", envir = chats)))
   expect_identical(result$metadata[[1L]]$model, "clone-1")
 })
 
@@ -599,7 +599,7 @@ test_that("the generic module factory exposes executable Flex", {
 
   expect_s3_class(program, "FlexModule")
   expect_identical(program$source_format, "r")
-  expect_identical(program$interpreter_factory, r_code_runner)
+  expect_true(identical(program$interpreter_factory, r_code_runner))
 })
 
 test_that("concurrent executable Flex fails before creating a runner", {

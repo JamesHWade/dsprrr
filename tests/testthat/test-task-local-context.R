@@ -202,9 +202,9 @@ test_that("with_lm and local_lm clean up automatically on error without manual r
 
   expect_error(
     with_lm(mock_outer, {
-      expect_identical(dsprrr:::get_scoped_lm(), mock_outer)
+      expect_true(identical(dsprrr:::get_scoped_lm(), mock_outer))
       with_lm(mock_inner, {
-        expect_identical(dsprrr:::get_scoped_lm(), mock_inner)
+        expect_true(identical(dsprrr:::get_scoped_lm(), mock_inner))
         stop("inner boom")
       })
     }),
@@ -214,13 +214,13 @@ test_that("with_lm and local_lm clean up automatically on error without manual r
 
   boom_fn <- function() {
     local_lm(mock_inner)
-    expect_identical(dsprrr:::get_scoped_lm(), mock_inner)
+    expect_true(identical(dsprrr:::get_scoped_lm(), mock_inner))
     stop("local boom")
   }
 
   with_lm(mock_outer, {
     expect_error(boom_fn(), "local boom")
-    expect_identical(dsprrr:::get_scoped_lm(), mock_outer)
+    expect_true(identical(dsprrr:::get_scoped_lm(), mock_outer))
   })
   expect_null(dsprrr:::get_scoped_lm())
 })
@@ -236,16 +236,19 @@ test_that("out-of-order context teardown pops only its own binding", {
   )
   on.exit(dsprrr:::dsprrr_context_pop(token_hist), add = TRUE)
 
-  expect_identical(dsprrr:::get_scoped_lm(), chat_a)
-  expect_identical(dsprrr:::active_prompt_history_store(), scoped_store)
+  expect_true(identical(dsprrr:::get_scoped_lm(), chat_a))
+  expect_true(identical(dsprrr:::active_prompt_history_store(), scoped_store))
 
   # Pop the earlier binding first; the prompt history binding must survive
   dsprrr:::dsprrr_context_pop(token_lm)
   expect_null(dsprrr:::get_scoped_lm())
-  expect_identical(dsprrr:::active_prompt_history_store(), scoped_store)
+  expect_true(identical(dsprrr:::active_prompt_history_store(), scoped_store))
 
   dsprrr:::dsprrr_context_pop(token_hist)
-  expect_identical(dsprrr:::active_prompt_history_store(), dsprrr:::.dsprrr_env)
+  expect_true(identical(
+    dsprrr:::active_prompt_history_store(),
+    dsprrr:::.dsprrr_env
+  ))
 })
 
 test_that("local_lm and local_prompt_history are captured by run_async after frame exit", {
@@ -269,7 +272,10 @@ test_that("local_lm and local_prompt_history are captured by run_async after fra
   p <- launch()
   # Both local_lm and local_prompt_history have exited synchronously
   expect_null(dsprrr:::get_scoped_lm())
-  expect_identical(dsprrr:::active_prompt_history_store(), dsprrr:::.dsprrr_env)
+  expect_true(identical(
+    dsprrr:::active_prompt_history_store(),
+    dsprrr:::.dsprrr_env
+  ))
 
   resolved <- NULL
   p |>

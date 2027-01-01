@@ -692,8 +692,11 @@ test_that("RLM predictors are visible through named_modules", {
     names(children),
     c("$/generate_action", "$/extract")
   )
-  expect_identical(children[["$/generate_action"]], module$generate_action)
-  expect_identical(children[["$/extract"]], module$extract)
+  expect_true(identical(
+    children[["$/generate_action"]],
+    module$generate_action
+  ))
+  expect_true(identical(children[["$/extract"]], module$extract))
 })
 
 test_that("RLM prompts carry the task, output contract, and bounded head and tail", {

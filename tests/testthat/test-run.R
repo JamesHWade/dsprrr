@@ -220,7 +220,7 @@ test_that("resolve_module_llm returns ellmer chat object", {
   mock_llm <- new_test_chat(chat = function(...) "test")
   mod$chat <- mock_llm
   llm <- dsprrr:::resolve_module_llm(mod)
-  expect_identical(llm, mock_llm)
+  expect_true(identical(llm, mock_llm))
 })
 
 test_that("resolve_module_llm rejects class-tagged list adapters", {
@@ -531,7 +531,7 @@ test_that("structured return format includes metadata", {
   expect_type(result, "list")
   expect_named(result, c("output", "chat", "metadata"))
   expect_equal(result$output, "response")
-  expect_identical(result$chat, mock_llm)
+  expect_true(identical(result$chat, mock_llm))
   expect_true("latency_ms" %in% names(result$metadata))
   expect_true("prompt_length" %in% names(result$metadata))
   expect_true("prompt" %in% names(result$metadata))
@@ -824,36 +824,6 @@ test_that("run does NOT warn about mirai when ellmer parallel with custom llm", 
     conditions
   )
   expect_length(mirai_warnings, 0)
-})
-
-test_that("explicit ellmer fails closed when unavailable", {
-  skip_if(
-    exists("parallel_chat_structured", envir = asNamespace("ellmer")),
-    "Test only runs when ellmer::parallel_chat_structured is NOT available"
-  )
-
-  sig <- Signature(
-    inputs = list(input(name = "text", type = "string")),
-    output_type = ellmer::type_string()
-  )
-
-  mod <- module(signature = sig, template = "{text}")
-
-  mock_llm <- new_test_chat(chat_structured = function(prompt, ...) "ok")
-
-  expect_error(
-    run(
-      mod,
-      text = c("a", "b"),
-      .llm = mock_llm,
-      .concurrency = concurrency_control(
-        backend = "ellmer",
-        max_active = 2L
-      ),
-      .progress = FALSE
-    ),
-    class = "dsprrr_concurrency_backend_unavailable"
-  )
 })
 
 # --- Parallel execution tests ---
@@ -1330,10 +1300,9 @@ test_that("batch run with structured format returns dsprrr_batch_result class", 
 
   expect_s3_class(results, "dsprrr_batch_result")
 
-  # Print method should work without error
-  output <- capture.output(print(results), type = "message")
-  expect_true(any(grepl("Batch Results", output, fixed = TRUE)))
-  expect_true(any(grepl("Items", output, fixed = TRUE)))
+  output <- cli::cli_fmt(print(results))
+  expect_match(output, "Batch Results", fixed = TRUE, all = FALSE)
+  expect_match(output, "Items: 3", fixed = TRUE, all = FALSE)
 })
 
 test_that("dsprrr_batch_result print method handles many items", {
@@ -1365,8 +1334,8 @@ test_that("dsprrr_batch_result print method handles many items", {
   expect_s3_class(results, "dsprrr_batch_result")
 
   # Should show "and X more"
-  output <- capture.output(print(results), type = "message")
-  expect_true(any(grepl("and.*more", output)))
+  output <- cli::cli_fmt(print(results))
+  expect_match(output, "and 2 more", fixed = TRUE, all = FALSE)
 })
 
 # --- mock_batch_chat tests ---

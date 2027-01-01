@@ -508,7 +508,7 @@ test_that("EnsembleModule apply_optimization_params forwards to all modules", {
   result <- ens$apply_optimization_params(params)
 
   # Should return self invisibly
-  expect_identical(result, ens)
+  expect_true(identical(result, ens))
 
   # All child modules should have received all the params
   for (mod in ens$modules) {
@@ -558,37 +558,28 @@ test_that("EnsembleModule forward handles dataframe batch input", {
 })
 
 test_that("EnsembleModule forward processes only first row of multi-row dataframe", {
-  # EnsembleModule processes one example at a time (via run_dataset loop)
-  # When given a multi-row dataframe, it takes only the first row
-  captured_inputs <- list()
-
-  mod1 <- create_mock_module("a")
-  orig_forward <- mod1$forward
-  mod1$forward <- function(batch, .llm = NULL, trace = TRUE, ...) {
-    captured_inputs <<- append(captured_inputs, list(batch))
-    orig_forward(batch, .llm, trace, ...)
-  }
-
-  ens <- ensemble(list(mod1))
-
-  # Multi-row dataframe
-  batch_df <- data.frame(
-    question = c("q1", "q2", "q3"),
-    stringsAsFactors = FALSE
+  prompts <- character()
+  chat <- new_test_chat(
+    chat_structured = function(prompt, ...) {
+      prompts <<- c(prompts, as.character(prompt))
+      list(answer = "a")
+    }
+  )
+  members <- list(
+    module(signature("question -> answer")),
+    module(signature("question -> answer"))
   )
 
-  result <- ens$forward(batch_df)
+  result <- ensemble(members)$forward(
+    data.frame(question = c("q1", "q2", "q3")),
+    .llm = chat,
+    .cache = FALSE
+  )
 
-  # Should return single result (first row only)
   expect_length(result$output, 1)
-
-  # Module should have received only the first row's data
-  expect_true(length(captured_inputs) > 0)
-  first_input <- captured_inputs[[1]]
-
-  # The input should contain only the first question
-  # (dataframe row converted to list)
-  expect_true("question" %in% names(first_input))
+  expect_length(prompts, 2)
+  expect_match(prompts, "question: q1", fixed = TRUE)
+  expect_no_match(prompts, "q2|q3")
 })
 
 test_that("EnsembleModule print method works", {
@@ -641,12 +632,12 @@ test_that("reduce_majority handles ties with first", {
   reducer <- reduce_majority(tie_breaker = "first")
 
   outputs <- list(
-    list(answer = "a"),
-    list(answer = "b")
+    list(answer = "b"),
+    list(answer = "a")
   )
 
   result <- reducer(outputs)
-  expect_true(result$answer %in% c("a", "b"))
+  expect_equal(result$answer, "b")
 })
 
 test_that("reduce_majority uses specified field", {

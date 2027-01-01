@@ -77,13 +77,27 @@ test_that("forward() records the receipt in its metadata and trace", {
 })
 
 test_that("each batch row records the run that answered it", {
-  chat <- AgentRuntimeTestChat$new()
+  # Rows run on separate copies of the chat, so name each run after its question.
+  PromptRunChat <- R6::R6Class(
+    "PromptRunChat",
+    inherit = AgentRuntimeTestChat,
+    public = list(
+      chat_structured = function(prompt, ...) {
+        self$fixed_run_id <- sub(".*question: ", "", as.character(prompt))
+        list(answer = "4")
+      },
+      last_run = function() {
+        if (!is.null(self$fixed_run_id)) list(run_id = self$fixed_run_id)
+      }
+    ),
+    lock_objects = FALSE
+  )
   program <- module(signature("question -> answer"))
 
   results <- run(
     program,
-    question = c("2 + 2?", "3 + 3?"),
-    .llm = chat,
+    question = c("first", "second"),
+    .llm = PromptRunChat$new(),
     .return_format = "structured",
     .progress = FALSE
   )
@@ -93,7 +107,7 @@ test_that("each batch row records the run that answered it", {
     function(row) row$metadata$agent_run$run_id %||% NA_character_,
     character(1)
   )
-  expect_false(anyNA(run_ids))
+  expect_identical(run_ids, c("first", "second"))
 })
 
 test_that("asynchronous calls pass the trace fields too", {

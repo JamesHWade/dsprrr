@@ -71,7 +71,7 @@ test_that("multi_chain_comparison accepts custom inner module", {
     inner_module = inner
   )
 
-  expect_identical(mcc$inner_module, inner)
+  expect_true(identical(mcc$inner_module, inner))
 })
 
 test_that("MultiChainComparisonModule get_attempts returns tibble", {
@@ -211,7 +211,7 @@ test_that("MultiChainComparisonModule works with chain_of_thought inner module",
   )
 
   expect_s3_class(mcc, "MultiChainComparisonModule")
-  expect_identical(mcc$inner_module, cot)
+  expect_true(identical(mcc$inner_module, cot))
 })
 
 test_that("MultiChainComparisonModule signature matches inner", {
