@@ -669,36 +669,57 @@ render_content_summary <- function(
 #' Extract token metrics from a trace entry
 #' @noRd
 trace_tokens <- function(trace) {
-  if (is.list(trace$tokens)) {
-    return(list(
-      input_tokens = as.integer(trace$tokens$input_tokens %||% NA_integer_),
-      output_tokens = as.integer(trace$tokens$output_tokens %||% NA_integer_),
-      cached_input_tokens = as.integer(
-        trace$tokens$cached_input_tokens %||% NA_integer_
-      ),
-      total_tokens = as.integer(trace$tokens$total_tokens %||% NA_integer_)
+  tokens <- if (is.list(trace$tokens)) {
+    trace$tokens
+  } else if (
+    !is.null(trace$assistant_turn) && !is.null(trace$assistant_turn@tokens)
+  ) {
+    as.list(rlang::set_names(
+      trace$assistant_turn@tokens[1:3],
+      c("input_tokens", "output_tokens", "cached_input_tokens")
     ))
+  } else {
+    trace
+  }
+  tokens <- lapply(rlang::set_names(token_usage_fields), function(field) {
+    as.integer(tokens[[field]] %||% NA_integer_)
+  })
+  if (is.na(tokens$total_tokens)) {
+    tokens$total_tokens <- tokens$input_tokens + tokens$output_tokens
   }
 
-  assistant_turn <- trace$assistant_turn
-  if (!is.null(assistant_turn) && !is.null(assistant_turn@tokens)) {
-    tokens <- assistant_turn@tokens
-    return(list(
-      input_tokens = as.integer(tokens[1] %||% NA_integer_),
-      output_tokens = as.integer(tokens[2] %||% NA_integer_),
-      cached_input_tokens = as.integer(tokens[3] %||% NA_integer_),
-      total_tokens = as.integer(sum(tokens[1:2], na.rm = TRUE))
-    ))
+  if (used_no_provider(trace) || used_no_provider(trace$metadata)) {
+    tokens <- fill_unused_tokens(c(tokens, provider_calls = 0L))
   }
+  tokens[token_usage_fields]
+}
 
-  list(
-    input_tokens = as.integer(trace$input_tokens %||% NA_integer_),
-    output_tokens = as.integer(trace$output_tokens %||% NA_integer_),
-    cached_input_tokens = as.integer(
-      trace$cached_input_tokens %||% NA_integer_
-    ),
-    total_tokens = as.integer(trace$total_tokens %||% NA_integer_)
-  )
+token_usage_fields <- c(
+  "input_tokens",
+  "output_tokens",
+  "cached_input_tokens",
+  "total_tokens"
+)
+
+#' Check for a call that provably never reached a provider
+#' @noRd
+used_no_provider <- function(metadata) {
+  is.list(metadata) &&
+    (identical(metadata[["cache"]], "hit") ||
+      isTRUE(metadata[["provider_calls"]] == 0))
+}
+
+#' Count missing tokens as zero when no provider was called
+#' @noRd
+fill_unused_tokens <- function(metadata) {
+  if (used_no_provider(metadata)) {
+    for (field in token_usage_fields) {
+      if (isTRUE(is.na(metadata[[field]] %||% NA))) {
+        metadata[[field]] <- 0L
+      }
+    }
+  }
+  metadata
 }
 
 #' Extract cost from a trace entry

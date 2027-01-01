@@ -222,6 +222,7 @@ MultiChainComparisonModule <- R6::R6Class(
         provider_calls = usage$provider_calls,
         input_tokens = usage$input_tokens,
         output_tokens = usage$output_tokens,
+        cached_input_tokens = usage$cached_input_tokens,
         total_tokens = usage$total_tokens,
         cost = usage$cost,
         latency_ms = latency_ms
@@ -243,11 +244,7 @@ MultiChainComparisonModule <- R6::R6Class(
           assistant_turn = comparison_metadata$assistant_turn %||% NULL,
           turns = comparison_metadata$turns %||% list(),
           latency_ms = latency_ms,
-          tokens = list(
-            input_tokens = usage$input_tokens,
-            output_tokens = usage$output_tokens,
-            total_tokens = usage$total_tokens
-          ),
+          tokens = usage[token_usage_fields],
           cost = usage$cost,
           model = comparison_metadata$model
         )

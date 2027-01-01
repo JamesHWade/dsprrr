@@ -95,6 +95,11 @@ export_traces <- function(
 #' tokens, cost and latency, and the calls per model. Printing the result
 #' gives a short report.
 #'
+#' Token totals count each traced model call once, including calls that ensembles,
+#' pipelines and other composite modules make. A total is `NA` if any trace's
+#' count is unknown. A trace without a model call, such as a cached response,
+#' counts as zero. The average per request uses only traces with a known count.
+#'
 #' Total row latency is `NA` if any row lacks a measurement. The average
 #' uses only measured rows and is `NA` if there are none. Concurrent calls
 #' can overlap, so the sum of row latencies can exceed elapsed time.
@@ -152,17 +157,16 @@ summarize_traces <- function(module) {
       )
     }
 
-    summary$avg_latency_ms <- mean_trace_latency(traces_df$latency_ms)
-    summary$avg_tokens_per_request <- mean(traces_df$total_tokens, na.rm = TRUE)
+    summary$avg_latency_ms <- mean_known(traces_df$latency_ms)
+    summary$avg_tokens_per_request <- mean_known(traces_df$total_tokens)
 
     summary$token_breakdown <- list(
       input = summary$total_input_tokens,
       output = summary$total_output_tokens,
-      ratio = if (summary$total_input_tokens > 0) {
-        round(summary$total_output_tokens / summary$total_input_tokens, 2)
-      } else {
-        NA
-      }
+      ratio = token_ratio(
+        summary$total_input_tokens,
+        summary$total_output_tokens
+      )
     )
   }
 
@@ -170,11 +174,19 @@ summarize_traces <- function(module) {
   summary
 }
 
-mean_trace_latency <- function(latency_ms) {
-  if (all(is.na(latency_ms))) {
+mean_known <- function(x) {
+  if (all(is.na(x))) {
     return(NA_real_)
   }
-  mean(latency_ms, na.rm = TRUE)
+  mean(x, na.rm = TRUE)
+}
+
+token_ratio <- function(input, output) {
+  if (isTRUE(input > 0)) round(output / input, 2) else NA
+}
+
+format_trace_tokens <- function(tokens) {
+  if (is.na(tokens)) "unknown" else tokens
 }
 
 format_trace_latency <- function(ms, seconds = FALSE) {
@@ -203,11 +215,17 @@ print.dsprrr_trace_summary <- function(x, ...) {
     paste0("$", format(x$total_cost, digits = 4))
   }
 
+  ratio <- if (anyNA(x$token_breakdown[c("input", "output")])) {
+    "unknown"
+  } else {
+    x$token_breakdown$ratio %||% "N/A"
+  }
+
   cli::cli_h3("Usage Metrics")
   cli::cli_bullets(c(
     "*" = "{x$n_traces} request{?s}",
-    "*" = "{x$total_tokens} total tokens",
-    "*" = "Input/Output ratio: {x$token_breakdown$ratio %||% 'N/A'}",
+    "*" = "{format_trace_tokens(x$total_tokens)} total tokens",
+    "*" = "Input/Output ratio: {ratio}",
     "*" = "Total cost: {cost_str}"
   ))
 
@@ -215,7 +233,7 @@ print.dsprrr_trace_summary <- function(x, ...) {
   cli::cli_bullets(c(
     "*" = "Average measured row latency: {format_trace_latency(x$avg_latency_ms)}",
     "*" = "Total row latency: {format_trace_latency(x$total_latency_ms, seconds = TRUE)}",
-    "*" = "Tokens/request: {round(x$avg_tokens_per_request, 1)}"
+    "*" = "Tokens/request: {format_trace_tokens(round(x$avg_tokens_per_request, 1))}"
   ))
 
   if (!is.null(x$model_usage) && nrow(x$model_usage) > 0) {

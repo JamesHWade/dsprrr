@@ -543,6 +543,7 @@ ParallelModule <- R6::R6Class(
         backend = if (use_mirai) "mirai" else "sequential",
         input_tokens = usage$input_tokens,
         output_tokens = usage$output_tokens,
+        cached_input_tokens = usage$cached_input_tokens,
         total_tokens = usage$total_tokens,
         provider_calls = usage$provider_calls,
         cost = usage$cost,
@@ -563,7 +564,9 @@ ParallelModule <- R6::R6Class(
           branch_outputs = branch_outputs,
           branch_metadata = branch_metadata,
           branch_errors = branch_errors,
-          metadata = aggregated_metadata
+          metadata = aggregated_metadata,
+          tokens = usage[token_usage_fields],
+          cost = usage$cost
         )
         self$state$traces <- append(self$state$traces, list(trace_entry))
       }
@@ -1534,6 +1537,7 @@ parallel_run_async <- function(
             backend = "async",
             input_tokens = usage$input_tokens,
             output_tokens = usage$output_tokens,
+            cached_input_tokens = usage$cached_input_tokens,
             total_tokens = usage$total_tokens,
             provider_calls = usage$provider_calls,
             cost = usage$cost,
@@ -1552,7 +1556,9 @@ parallel_run_async <- function(
             branch_outputs = branch_outputs,
             branch_metadata = branch_metadata,
             branch_errors = branch_errors,
-            metadata = aggregated_metadata
+            metadata = aggregated_metadata,
+            tokens = usage[token_usage_fields],
+            cost = usage$cost
           )
           module$state$traces <- append(module$state$traces, list(trace_entry))
 

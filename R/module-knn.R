@@ -181,6 +181,7 @@ KNNFewShotModule <- R6::R6Class(
         execution_time <- as.numeric(
           difftime(Sys.time(), start_time, units = "secs")
         )
+        usage <- aggregate_module_usage_metadata(result$metadata)
         # Module trace stores are list-of-events everywhere else in dsprrr.
         # Keeping that invariant matters because run_dataset() patches each
         # newly appended event with row metadata and trace-aware metrics slice
@@ -190,6 +191,8 @@ KNNFewShotModule <- R6::R6Class(
           module = "KNNFewShotModule",
           operation = "forward",
           execution_time = execution_time,
+          tokens = usage[token_usage_fields],
+          cost = usage$cost,
           metadata = list()
         )
         self$state$traces <- append(

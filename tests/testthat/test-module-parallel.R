@@ -378,6 +378,17 @@ test_that("run_async() executes ParallelModule branches concurrently on the even
   expect_identical(settled$output$length$n, 5L)
   expect_identical(settled$metadata$backend, "async")
   expect_identical(settled$metadata$n_succeeded, 3L)
+  # The fake Chats report no usage, so the recorded trace must not claim zero.
+  expect_identical(
+    par_mod$state$traces[[1L]]$tokens,
+    settled$metadata[c(
+      "input_tokens",
+      "output_tokens",
+      "cached_input_tokens",
+      "total_tokens"
+    )]
+  )
+  expect_identical(par_mod$trace_summary()$total_tokens, NA_real_)
   expect_gt(length(contexts), 0L)
   expect_identical(unique(contexts), "async")
 })

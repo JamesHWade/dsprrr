@@ -24,8 +24,8 @@ vitals convention; vitals also uses \code{"scorer"}).}
 }
 \value{
 A tibble with columns \code{source}, \code{provider} (guessed from the model
-name), \code{model}, \code{input} and \code{output} (token counts), and \code{price} (text
-such as \code{"$0.01"}).
+name), \code{model}, \code{input} and \code{output} (token counts, \code{NA} when unknown),
+and \code{price} (text such as \code{"$0.01"}).
 }
 \description{
 \code{as_vitals_cost()} converts dsprrr cost information into the tibble that a

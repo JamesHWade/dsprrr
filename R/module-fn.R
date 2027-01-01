@@ -162,11 +162,15 @@ FnModule <- R6::R6Class(
         "cost",
         names(telemetry$tokens)
       )
-      if (is.null(llm) && !any(provider_fields %in% names(metadata))) {
+      reports_provider <- any(provider_fields %in% names(metadata))
+      receives_chat <- !is.null(llm) &&
+        fn_module_accepts_chat(private$.forward_fn)
+      if (!is.null(llm) || reports_provider) {
+        metadata$model <- telemetry$model
+      }
+      if (!receives_chat && !reports_provider) {
         # Pipelines sum explicit counts, including zero for ordinary R steps.
         metadata$provider_calls <- 0L
-      } else {
-        metadata$model <- telemetry$model
       }
       metadata$input_tokens <- telemetry$tokens$input_tokens
       metadata$output_tokens <- telemetry$tokens$output_tokens
@@ -357,14 +361,19 @@ fn_module_model_name <- function(llm) {
   )
 }
 
+#' Check whether a user function can receive the module's Chat
+#' @noRd
+fn_module_accepts_chat <- function(forward) {
+  any(c(".llm", "...") %in% names(formals(forward)))
+}
+
 #' Call a function-backed module's user function
 #' @noRd
 call_fn_module_forward <- function(forward, inputs, .llm = NULL, ...) {
-  fn_formals <- names(formals(forward))
-  accepts_dots <- "..." %in% fn_formals
+  accepts_dots <- "..." %in% names(formals(forward))
 
   args <- inputs
-  if (".llm" %in% fn_formals || accepts_dots) {
+  if (fn_module_accepts_chat(forward)) {
     args$.llm <- .llm
   }
   if (accepts_dots) {

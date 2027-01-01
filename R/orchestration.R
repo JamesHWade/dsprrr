@@ -270,7 +270,7 @@ pin_trace <- function(
 
   cli::cli_inform(c(
     "v" = "Pinned {nrow(traces_df)} trace{?s}: {.val {name}}",
-    "i" = "Total tokens: {trace_data$summary$total_tokens}"
+    "i" = "Total tokens: {format_trace_tokens(trace_data$summary$total_tokens)}"
   ))
 
   invisible(name)
