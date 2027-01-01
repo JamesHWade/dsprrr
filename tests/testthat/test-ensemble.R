@@ -557,29 +557,30 @@ test_that("EnsembleModule forward handles dataframe batch input", {
   expect_true("context" %in% names(first_input))
 })
 
-test_that("EnsembleModule forward processes only first row of multi-row dataframe", {
-  prompts <- character()
+test_that("EnsembleModule forward rejects a data frame without exactly one row", {
+  calls <- 0L
   chat <- new_test_chat(
-    chat_structured = function(prompt, ...) {
-      prompts <<- c(prompts, as.character(prompt))
+    chat_structured = function(...) {
+      calls <<- calls + 1L
       list(answer = "a")
     }
   )
-  members <- list(
+  mod <- ensemble(list(
     module(signature("question -> answer")),
     module(signature("question -> answer"))
-  )
+  ))
+  questions <- data.frame(question = c("q1", "q2", "q3"))
 
-  result <- ensemble(members)$forward(
-    data.frame(question = c("q1", "q2", "q3")),
-    .llm = chat,
-    .cache = FALSE
+  expect_error(mod$forward(questions, .llm = chat), "single row")
+  expect_error(
+    mod$forward(questions[0, , drop = FALSE], .llm = chat),
+    "single row"
   )
+  expect_identical(calls, 0L)
 
-  expect_length(result$output, 1)
-  expect_length(prompts, 2)
-  expect_match(prompts, "question: q1", fixed = TRUE)
-  expect_no_match(prompts, "q2|q3")
+  results <- run_dataset(mod, questions, .llm = chat, .cache = FALSE)
+  expect_identical(nrow(results), 3L)
+  expect_identical(calls, 6L)
 })
 
 test_that("EnsembleModule print method works", {

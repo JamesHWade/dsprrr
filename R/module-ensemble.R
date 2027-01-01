@@ -210,7 +210,7 @@ EnsembleModule <- R6::R6Class(
     #' @description
     #' Execute all modules and combine their outputs
     #'
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param ... Additional arguments passed to wrapped modules
@@ -219,15 +219,13 @@ EnsembleModule <- R6::R6Class(
       field <- ensemble_expected_field(self)
       has_expected <- !is.null(field) && field %in% names(batch)
       member_inputs <- batch
+      inputs <- single_row_forward_inputs(batch, self)
       if (has_expected) {
-        inputs <- single_row_forward_inputs(batch, self)
         expected <- inputs[[field]]
         if (is.data.frame(batch) && is.list(expected)) {
           expected <- expected[[1L]]
         }
         member_inputs[[field]] <- NULL
-      } else {
-        inputs <- normalize_forward_batch(batch)
       }
 
       start_time <- Sys.time()

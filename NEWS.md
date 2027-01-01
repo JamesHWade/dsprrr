@@ -43,6 +43,9 @@
 * `get_tokens()` works on batches and evaluations of ensembles and other
   composite modules, and `summarize_traces_df()` reports an unknown cost as
   `NA` instead of 0.
+* The `$forward()` method of an `ensemble()` now rejects a data frame that does
+  not have exactly one row. It used to answer the first row and ignore the
+  rest. Use `run_dataset()` for several rows (#368).
 * `module_fn()` now checks required fields inside returned objects and
   arrays without coercing their values (#330).
 * Predict renders templates once and records the prompts and request counts
