@@ -49,10 +49,10 @@ task <- as_vitals_task(
 
 task$eval()
 #> ℹ Solving
-#> ✔ Solving [1.8s]
+#> ✔ Solving [1.2s]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [71ms]
+#> ✔ Scoring [45ms]
 #> 
 task$get_samples()
 #> # A tibble: 2 × 9
@@ -123,10 +123,10 @@ test_task <- as_vitals_task(
 
 test_task$eval()
 #> ℹ Solving
-#> ✔ Solving [760ms]
+#> ✔ Solving [461ms]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [67ms]
+#> ✔ Scoring [33ms]
 #> 
 
 test_task$get_samples()[c("target", "result", "score")]
@@ -186,10 +186,10 @@ task <- as_vitals_task(
 
 task$eval()
 #> ℹ Solving
-#> ✔ Solving [769ms]
+#> ✔ Solving [464ms]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [227ms]
+#> ✔ Scoring [161ms]
 #> 
 task$get_samples()
 #> # A tibble: 2 × 10
@@ -227,10 +227,10 @@ task <- as_vitals_task(
 
 task$eval()
 #> ℹ Solving
-#> ✔ Solving [802ms]
+#> ✔ Solving [450ms]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [66ms]
+#> ✔ Scoring [34ms]
 #> 
 task$get_samples()
 #> # A tibble: 2 × 9
@@ -276,10 +276,10 @@ task <- as_vitals_task(
 
 task$eval()
 #> ℹ Solving
-#> ✔ Solving [1.8s]
+#> ✔ Solving [1.1s]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [110ms]
+#> ✔ Scoring [58ms]
 #> 
 
 samples <- task$get_samples()
@@ -344,16 +344,16 @@ for (name in c("basic", "cot")) {
   results[[name]] <- mean(task$get_samples()$score == "C")
 }
 #> ℹ Solving
-#> ✔ Solving [691ms]
+#> ✔ Solving [459ms]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [229ms]
+#> ✔ Scoring [185ms]
 #> 
 #> ℹ Solving
-#> ✔ Solving [807ms]
+#> ✔ Solving [466ms]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [217ms]
+#> ✔ Scoring [154ms]
 #> 
 
 tibble(variant = names(results), accuracy = unlist(results))
@@ -405,10 +405,10 @@ task <- as_vitals_task(
 
 task$eval()
 #> ℹ Solving
-#> ✔ Solving [3.1s]
+#> ✔ Solving [1.9s]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [165ms]
+#> ✔ Scoring [100ms]
 #> 
 
 scores <- task$get_samples()
