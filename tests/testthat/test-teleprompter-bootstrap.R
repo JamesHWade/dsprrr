@@ -825,3 +825,41 @@ test_that("BootstrapFewShot supplies execution traces to trace metrics", {
   expect_true("total_tokens" %in% names(seen[[1L]]$metadata))
   expect_gt(seen[[1L]]$metadata$prompt_length, 0L)
 })
+
+test_that("usage caps count each bootstrap call", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  calls <- new.env(parent = emptyenv())
+  local_cache_openai_backend(calls, response = list(answer = "yes"))
+  trainset <- data.frame(question = paste0("q", 1:6), answer = "yes")
+  bootstrap <- function(...) {
+    calls$n <- 0L
+    compiled <- compile(
+      module(signature("question -> answer")),
+      BootstrapFewShot(
+        metric = metric_exact_match(field = "answer"),
+        max_labeled_demos = 0L,
+        max_bootstrapped_demos = 6L,
+        max_rounds = 1L
+      ),
+      trainset,
+      .llm = cache_real_chat(),
+      control = optimizer_control(progress = FALSE, ...)
+    )
+    bootstrap_test_metadata(compiled)$budget_summary
+  }
+
+  budget <- bootstrap(max_provider_calls = 40L)
+  expect_identical(calls$n, 6L)
+  expect_identical(budget$provider_calls, 6L)
+  expect_equal(budget$total_tokens, 60)
+  expect_false(budget$stopped)
+
+  budget <- bootstrap(max_total_tokens = 5000L)
+  expect_identical(calls$n, 6L)
+  expect_false(budget$stopped)
+
+  budget <- bootstrap(max_provider_calls = 3L)
+  expect_identical(calls$n, 3L)
+  expect_identical(budget$stop_reason$code, "max_provider_calls")
+})

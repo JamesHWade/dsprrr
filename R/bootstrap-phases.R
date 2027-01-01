@@ -862,13 +862,24 @@ bootstrap_module_execute <- function(plan) {
       },
       before_run = function(teacher) evaluation_trace_cursor(teacher),
       run_teacher = function(teacher, example_inputs) {
-        do.call(
+        result <- do.call(
           run,
           c(
             list(teacher),
             example_inputs,
-            list(.llm = bootstrap_teacher_chat(plan))
+            list(
+              .llm = bootstrap_teacher_chat(plan),
+              .return_format = "structured"
+            )
           )
+        )
+        if (is.null(result$output)) {
+          return(NULL)
+        }
+        # Keep the metadata: usage caps stop when a call's usage is unknown.
+        tibble::tibble(
+          output = list(result$output),
+          metadata = list(result$metadata %||% list())
         )
       },
       extract = function(teacher, result, trace_count_before, idx, round) {
