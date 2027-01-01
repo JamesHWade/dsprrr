@@ -2,7 +2,7 @@
 
 * A batch row or parallel branch that runs out of time no longer calls the
   model afterwards. mirai sometimes lost the cancellation, so the call went
-  ahead and its answer was thrown away.
+  ahead and its answer was thrown away (#367).
 * Stopping parallel work after a timeout, an error limit or an interrupt is
   much less likely to hang the R session. Cancelled mirai workers now get a
   moment to send their last reply before the worker pool is closed.
