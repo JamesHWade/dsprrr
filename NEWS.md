@@ -1,5 +1,8 @@
 # dsprrr (development version)
 
+* Stopping parallel work after a timeout, an error limit or an interrupt is
+  much less likely to hang the R session. Cancelled mirai workers now get a
+  moment to send their last reply before the worker pool is closed.
 * Changing a runtime setting on a module that already has one, such as
   `mod$config$temperature <- 0.8`, now takes effect. The new value was
   ignored if the setting came from `module()` or an optimizer (#201).
