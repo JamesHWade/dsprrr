@@ -166,3 +166,25 @@ test_that("a journal altered after publication is rejected", {
     class = "dsprrr_trial_log_append_error"
   )
 })
+
+test_that("installed journal bytes are compared after the staged file parsed", {
+  path <- file.path(local_private_storage_dir(), "trials.jsonl")
+  original <- trial_log_read_raw
+  reads <- 0L
+  local_mocked_bindings(
+    trial_log_read_raw = function(path, guard, ...) {
+      reads <<- reads + 1L
+      bytes <- original(path, guard, ...)
+      if (reads == 2L) {
+        # Still a valid journal, but not the one that was written.
+        bytes <- charToRaw(sub("third", "other", rawToChar(bytes)))
+      }
+      bytes
+    }
+  )
+  expect_error(
+    write_trials_jsonl(list(create_trial("search", trial_id = "third")), path),
+    class = "dsprrr_trial_log_verification_error"
+  )
+  expect_identical(reads, 2L)
+})
