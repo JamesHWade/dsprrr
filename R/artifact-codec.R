@@ -646,8 +646,51 @@ artifact_normalize_field_name <- function(name) {
   gsub("^_+|_+$", "", normalized)
 }
 
-# Check sibling fields together so each pattern is compiled once per group.
+# Verdicts by field name. Programs, checkpoints and traces repeat a small
+# vocabulary of field names, and every save checks all of them.
+.secret_name_verdicts <- new.env(parent = emptyenv())
+.secret_name_verdicts$locale <- NULL
+.secret_name_verdicts$known <- new.env(parent = emptyenv())
+
+# The verdict depends only on the name and the locale (through case folding),
+# so remembering it cannot hide a credential: names are always looked up, and
+# the values stored under them are never remembered. Only short printable ASCII
+# names are kept, and the table is emptied when it grows large.
 artifact_is_secret_name <- function(name) {
+  if (!is.character(name) || length(name) == 0L) {
+    return(artifact_match_secret_name(name))
+  }
+  locale <- Sys.getlocale()
+  if (
+    !identical(locale, .secret_name_verdicts$locale) ||
+      length(.secret_name_verdicts$known) > 5000L
+  ) {
+    .secret_name_verdicts$locale <- locale
+    .secret_name_verdicts$known <- new.env(parent = emptyenv())
+  }
+  known <- .secret_name_verdicts$known
+
+  verdict <- rep(NA, length(name))
+  keep <- !is.na(name) &
+    grepl("^[ -~]{1,128}$", name, perl = TRUE, useBytes = TRUE)
+  if (any(keep)) {
+    verdict[keep] <- unlist(
+      mget(name[keep], envir = known, ifnotfound = NA),
+      use.names = FALSE
+    )
+  }
+  missing <- is.na(verdict)
+  if (any(missing)) {
+    verdict[missing] <- artifact_match_secret_name(name[missing])
+    for (index in which(missing & keep)) {
+      assign(name[[index]], verdict[[index]], envir = known)
+    }
+  }
+  verdict
+}
+
+# Check sibling fields together so each pattern is compiled once per group.
+artifact_match_secret_name <- function(name) {
   normalized <- artifact_normalize_field_name(name)
   compact <- gsub("[^a-z0-9]+", "", tolower(name))
   boundary_match <- grepl(
