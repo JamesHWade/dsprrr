@@ -1,5 +1,7 @@
 # dsprrr (development version)
 
+* Optimizer checkpoints, trial logs and program artifacts are written much
+  faster, most of all on macOS. File formats and safety checks are the same.
 * Changing a runtime setting on a module that already has one, such as
   `mod$config$temperature <- 0.8`, now takes effect. The new value was
   ignored if the setting came from `module()` or an optimizer (#201).
