@@ -612,10 +612,10 @@ dir.create(shared_dir)
 Sys.chmod(shared_dir, mode = "0755") # readable by other accounts
 configure_cache(disk_path = shared_dir)
 try(run(qa, question = "What is the capital of France?", .llm = chat))
-#> Warning: ! Disk caching is unavailable at /tmp/RtmpoL5JjW/shared-cache-bfc7178602c6
+#> Warning: ! Disk caching is unavailable at /tmp/Rtmp3jGLRs/shared-cache-bedf26db342b
 #> ✖ an existing private cache directory must have mode exactly 0700, but it is
 #>   755; restrict it yourself, then retry: chmod 700
-#>   '/tmp/RtmpoL5JjW/shared-cache-bfc7178602c6'
+#>   '/tmp/Rtmp3jGLRs/shared-cache-bedf26db342b'
 #> ℹ Falling back to memory-only caching for this session.
 #> This warning is displayed once per session.
 #> Error in openai_key() : Can't find env var `OPENAI_API_KEY`.

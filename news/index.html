@@ -105,6 +105,8 @@
 <li>
 <code><a href="../reference/run_async.html">run_async()</a></code> waits for text-mode ReAct tools to finish before recording their observations or requesting the next action (<a href="https://github.com/JamesHWade/dsprrr/issues/320" class="external-link">#320</a>).</li>
 <li>
+<code><a href="../reference/llm_predict.html">llm_predict()</a></code> now finds the outcome among several output fields, for example when <code>reasoning</code> comes before the label. It also warns when a predicted class is not a level of the outcome, instead of silently returning <code>NA</code>.</li>
+<li>
 <code><a href="../reference/system_one_module.html">system_one_module()</a></code> validates provider evidence before decoding and uses the current signature when running, copying and restoring (<a href="https://github.com/JamesHWade/dsprrr/issues/317" class="external-link">#317</a>, <a href="https://github.com/JamesHWade/dsprrr/issues/322" class="external-link">#322</a>).</li>
 <li>
 <code><a href="../reference/ChatAdapter.html">ChatAdapter()</a></code> and <code><a href="../reference/JSONAdapter.html">JSONAdapter()</a></code> preserve arrays in demonstrations and training examples. Nested errors name the offending field (<a href="https://github.com/JamesHWade/dsprrr/issues/323" class="external-link">#323</a>, <a href="https://github.com/JamesHWade/dsprrr/issues/330" class="external-link">#330</a>).</li>

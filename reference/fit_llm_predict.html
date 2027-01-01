@@ -6,7 +6,8 @@ outcome y. Without a signature, the inputs are the columns of x and
 the output is an enum of the outcome's levels (factor or character y)
 or a number.
 predict_llm_class() runs the module on new_data with the default chat
-and returns a tibble with a .pred_class factor column.
+and returns a tibble with a .pred_class factor column. Outputs that are
+not levels of the outcome become NA with a warning.
 predict_llm_numeric() does the same and returns a .pred column;
 outputs that cannot be converted to numbers become NA with a warning.
 
@@ -17,7 +18,8 @@ outcome y. Without a signature, the inputs are the columns of x and
 the output is an enum of the outcome's levels (factor or character y)
 or a number.
 predict_llm_class() runs the module on new_data with the default chat
-and returns a tibble with a .pred_class factor column.
+and returns a tibble with a .pred_class factor column. Outputs that are
+not levels of the outcome become NA with a warning.
 predict_llm_numeric() does the same and returns a .pred column;
 outputs that cannot be converted to numbers become NA with a warning.
 
@@ -119,7 +121,8 @@ outcome <code>y</code>. Without a <code>signature</code>, the inputs are the col
 the output is an enum of the outcome's levels (factor or character <code>y</code>)
 or a number.</p></li>
 <li><p><code>predict_llm_class()</code> runs the module on <code>new_data</code> with the default chat
-and returns a tibble with a <code>.pred_class</code> factor column.</p></li>
+and returns a tibble with a <code>.pred_class</code> factor column. Outputs that are
+not levels of the outcome become <code>NA</code> with a warning.</p></li>
 <li><p><code>predict_llm_numeric()</code> does the same and returns a <code>.pred</code> column;
 outputs that cannot be converted to numbers become <code>NA</code> with a warning.</p></li>
 </ul></div>

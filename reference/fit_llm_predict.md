@@ -11,7 +11,8 @@ use.
   character `y`) or a number.
 
 - `predict_llm_class()` runs the module on `new_data` with the default
-  chat and returns a tibble with a `.pred_class` factor column.
+  chat and returns a tibble with a `.pred_class` factor column. Outputs
+  that are not levels of the outcome become `NA` with a warning.
 
 - `predict_llm_numeric()` does the same and returns a `.pred` column;
   outputs that cannot be converted to numbers become `NA` with a

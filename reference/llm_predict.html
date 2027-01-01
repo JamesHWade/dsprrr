@@ -156,6 +156,12 @@ for classification, or a number for regression, unless you give a
 <code>signature</code>. Prediction runs the module on the new data with the default
 chat (see <code><a href="dsp_configure.html">dsp_configure()</a></code>); a fitted model makes no model calls until
 it predicts.</p>
+<p>If a <code>signature</code> has several output fields, such as
+<code>"text -&gt; reasoning, label: enum('a', 'b')"</code>, the prediction comes from the
+field named <code>output</code> if there is one. Otherwise it comes from the only field
+whose type fits the outcome: an enum that shares values with the outcome's
+levels, or a number for regression. If no field or more than one fits, the
+first field is used.</p>
 <p>Use <code><a href="https://generics.r-lib.org/reference/fit_xy.html" class="external-link">parsnip::fit_xy()</a></code> (or <code><a href="https://workflows.tidymodels.org/reference/add_variables.html" class="external-link">workflows::add_variables()</a></code>) rather than a
 formula when predictors are free-text character columns: R's formula
 interface converts character columns to factors with fixed training levels,

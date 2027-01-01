@@ -61,6 +61,13 @@ the module on the new data with the default chat (see
 [`dsp_configure()`](https://jameshwade.github.io/dsprrr/reference/dsp_configure.md));
 a fitted model makes no model calls until it predicts.
 
+If a `signature` has several output fields, such as
+`"text -> reasoning, label: enum('a', 'b')"`, the prediction comes from
+the field named `output` if there is one. Otherwise it comes from the
+only field whose type fits the outcome: an enum that shares values with
+the outcome's levels, or a number for regression. If no field or more
+than one fits, the first field is used.
+
 Use
 [`parsnip::fit_xy()`](https://generics.r-lib.org/reference/fit_xy.html)
 (or
