@@ -22,6 +22,12 @@
   report the trial that produced the selected program, even after a
   partial evaluation or with statistics off
   ([\#318](https://github.com/JamesHWade/dsprrr/issues/318)).
+- [`BootstrapFewShot()`](https://jameshwade.github.io/dsprrr/reference/BootstrapFewShot.md)
+  and
+  [`MIPROv2()`](https://jameshwade.github.io/dsprrr/reference/MIPROv2.md)
+  no longer stop after the first bootstrap call when
+  [`optimizer_control()`](https://jameshwade.github.io/dsprrr/reference/optimizer_control.md)
+  caps provider calls or tokens.
 - [`SIMBA()`](https://jameshwade.github.io/dsprrr/reference/SIMBA.md)
   records completed steps in ordinary and resumed searches
   ([\#327](https://github.com/JamesHWade/dsprrr/issues/327)).
@@ -31,6 +37,9 @@
   now publish complete files under distinct paths when a label or step
   number is reused
   ([\#319](https://github.com/JamesHWade/dsprrr/issues/319)).
+- [`metric_field_match()`](https://jameshwade.github.io/dsprrr/reference/metric_field_match.md)
+  compares factors by label and list-columns by the value they hold, so
+  correct answers in those columns no longer score 0.
 - [`KNNFewShot()`](https://jameshwade.github.io/dsprrr/reference/KNNFewShot.md)
   checks training and query embeddings for numeric, finite values and
   compatible dimensions before ranking or caching
@@ -56,6 +65,17 @@
   name the offending field
   ([\#323](https://github.com/JamesHWade/dsprrr/issues/323),
   [\#330](https://github.com/JamesHWade/dsprrr/issues/330)).
+- [`summarize_traces()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces.md)
+  and
+  [`export_traces()`](https://jameshwade.github.io/dsprrr/reference/export_traces.md)
+  now report the tokens and known cost of ensembles, pipelines and other
+  composite modules. Summaries previously showed 0 tokens. Unknown token
+  totals are `NA`, including in
+  [`summarize_traces_df()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces_df.md),
+  [`as_vitals_cost()`](https://jameshwade.github.io/dsprrr/reference/as_vitals_cost.md)
+  and multi-epoch evaluation. Runs that make no model call, such as
+  cache hits, count as zero tokens
+  ([\#355](https://github.com/JamesHWade/dsprrr/issues/355)).
 - [`module_fn()`](https://jameshwade.github.io/dsprrr/reference/module_fn.md)
   now checks required fields inside returned objects and arrays without
   coercing their values

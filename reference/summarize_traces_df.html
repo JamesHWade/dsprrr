@@ -3,12 +3,16 @@
 frame. It is the data frame version of summarize_traces(), which takes a
 module; use it for traces exported with export_traces() or converted from
 vitals with as_dsprrr_traces().
+A token total is NA if any row's count is unknown. The average per request
+uses only rows with a known count.
 Total row latency is NA if any row lacks a measurement. The average
 uses only measured rows and is NA if there are none. Concurrent calls
 can overlap, so the sum of row latencies can exceed elapsed time."><meta property="og:description" content="summarize_traces_df() totals tokens, cost and latency over a traces data
 frame. It is the data frame version of summarize_traces(), which takes a
 module; use it for traces exported with export_traces() or converted from
 vitals with as_dsprrr_traces().
+A token total is NA if any row's count is unknown. The average per request
+uses only rows with a known count.
 Total row latency is NA if any row lacks a measurement. The average
 uses only measured rows and is NA if there are none. Concurrent calls
 can overlap, so the sum of row latencies can exceed elapsed time."><meta property="og:image" content="https://jameshwade.github.io/dsprrr/logo.svg"></head><body>
@@ -107,6 +111,8 @@ can overlap, so the sum of row latencies can exceed elapsed time."><meta propert
 frame. It is the data frame version of <code><a href="summarize_traces.html">summarize_traces()</a></code>, which takes a
 module; use it for traces exported with <code><a href="export_traces.html">export_traces()</a></code> or converted from
 vitals with <code><a href="as_dsprrr_traces.html">as_dsprrr_traces()</a></code>.</p>
+<p>A token total is <code>NA</code> if any row's count is unknown. The average per request
+uses only rows with a known count.</p>
 <p>Total row latency is <code>NA</code> if any row lacks a measurement. The average
 uses only measured rows and is <code>NA</code> if there are none. Concurrent calls
 can overlap, so the sum of row latencies can exceed elapsed time.</p>

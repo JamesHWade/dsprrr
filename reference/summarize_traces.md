@@ -4,6 +4,12 @@
 tokens, cost and latency, and the calls per model. Printing the result
 gives a short report.
 
+Token totals count each traced model call once, including calls that
+ensembles, pipelines and other composite modules make. A total is `NA`
+if any trace's count is unknown. A trace without a model call, such as a
+cached response, counts as zero. The average per request uses only
+traces with a known count.
+
 Total row latency is `NA` if any row lacks a measurement. The average
 uses only measured rows and is `NA` if there are none. Concurrent calls
 can overlap, so the sum of row latencies can exceed elapsed time.
@@ -66,7 +72,7 @@ summarize_traces(shout)
 #> ── Performance 
 #> • Average measured row latency: 0ms
 #> • Total row latency: 0s
-#> • Tokens/request: NaN
+#> • Tokens/request: 0
 
 # \donttest{
 if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {

@@ -97,9 +97,13 @@
 <li>
 <code><a href="../reference/COPRO.html">COPRO()</a></code> and <code><a href="../reference/SIMBA.html">SIMBA()</a></code> report the trial that produced the selected program, even after a partial evaluation or with statistics off (<a href="https://github.com/JamesHWade/dsprrr/issues/318" class="external-link">#318</a>).</li>
 <li>
+<code><a href="../reference/BootstrapFewShot.html">BootstrapFewShot()</a></code> and <code><a href="../reference/MIPROv2.html">MIPROv2()</a></code> no longer stop after the first bootstrap call when <code><a href="../reference/optimizer_control.html">optimizer_control()</a></code> caps provider calls or tokens.</li>
+<li>
 <code><a href="../reference/SIMBA.html">SIMBA()</a></code> records completed steps in ordinary and resumed searches (<a href="https://github.com/JamesHWade/dsprrr/issues/327" class="external-link">#327</a>).</li>
 <li>
 <code><a href="../reference/finetune_backend.html">finetune_jsonl_backend()</a></code> and <code><a href="../reference/rl_training_backend.html">rl_jsonl_backend()</a></code> now publish complete files under distinct paths when a label or step number is reused (<a href="https://github.com/JamesHWade/dsprrr/issues/319" class="external-link">#319</a>).</li>
+<li>
+<code><a href="../reference/metric_field_match.html">metric_field_match()</a></code> compares factors by label and list-columns by the value they hold, so correct answers in those columns no longer score 0.</li>
 <li>
 <code><a href="../reference/KNNFewShot.html">KNNFewShot()</a></code> checks training and query embeddings for numeric, finite values and compatible dimensions before ranking or caching (<a href="https://github.com/JamesHWade/dsprrr/issues/321" class="external-link">#321</a>).</li>
 <li>
@@ -110,6 +114,8 @@
 <code><a href="../reference/system_one_module.html">system_one_module()</a></code> validates provider evidence before decoding and uses the current signature when running, copying and restoring (<a href="https://github.com/JamesHWade/dsprrr/issues/317" class="external-link">#317</a>, <a href="https://github.com/JamesHWade/dsprrr/issues/322" class="external-link">#322</a>).</li>
 <li>
 <code><a href="../reference/ChatAdapter.html">ChatAdapter()</a></code> and <code><a href="../reference/JSONAdapter.html">JSONAdapter()</a></code> preserve arrays in demonstrations and training examples. Nested errors name the offending field (<a href="https://github.com/JamesHWade/dsprrr/issues/323" class="external-link">#323</a>, <a href="https://github.com/JamesHWade/dsprrr/issues/330" class="external-link">#330</a>).</li>
+<li>
+<code><a href="../reference/summarize_traces.html">summarize_traces()</a></code> and <code><a href="../reference/export_traces.html">export_traces()</a></code> now report the tokens and known cost of ensembles, pipelines and other composite modules. Summaries previously showed 0 tokens. Unknown token totals are <code>NA</code>, including in <code><a href="../reference/summarize_traces_df.html">summarize_traces_df()</a></code>, <code><a href="../reference/as_vitals_cost.html">as_vitals_cost()</a></code> and multi-epoch evaluation. Runs that make no model call, such as cache hits, count as zero tokens (<a href="https://github.com/JamesHWade/dsprrr/issues/355" class="external-link">#355</a>).</li>
 <li>
 <code><a href="../reference/module_fn.html">module_fn()</a></code> now checks required fields inside returned objects and arrays without coercing their values (<a href="https://github.com/JamesHWade/dsprrr/issues/330" class="external-link">#330</a>).</li>
 <li>Predict renders templates once and records the prompts and request counts for adapter attempts, including retries and cache replays (<a href="https://github.com/JamesHWade/dsprrr/issues/314" class="external-link">#314</a>, <a href="https://github.com/JamesHWade/dsprrr/issues/315" class="external-link">#315</a>).</li>

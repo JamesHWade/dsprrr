@@ -8,6 +8,9 @@ which takes a module; use it for traces exported with
 or converted from vitals with
 [`as_dsprrr_traces()`](https://jameshwade.github.io/dsprrr/reference/as_dsprrr_traces.md).
 
+A token total is `NA` if any row's count is unknown. The average per
+request uses only rows with a known count.
+
 Total row latency is `NA` if any row lacks a measurement. The average
 uses only measured rows and is `NA` if there are none. Concurrent calls
 can overlap, so the sum of row latencies can exceed elapsed time.

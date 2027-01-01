@@ -45,8 +45,8 @@ as_vitals_cost(x, source = "solver", ...)
 ## Value
 
 A tibble with columns `source`, `provider` (guessed from the model
-name), `model`, `input` and `output` (token counts), and `price` (text
-such as `"$0.01"`).
+name), `model`, `input` and `output` (token counts, `NA` when unknown),
+and `price` (text such as `"$0.01"`).
 
 ## See also
 

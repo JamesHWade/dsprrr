@@ -82,7 +82,7 @@ run(shout, text = "hello")
 #> [1] "HELLO"
 #> 
 pin_trace(board, "shout-traces", shout, include_outputs = TRUE)
-#> Creating new version '20270101T023828Z-e9b65'
+#> Creating new version '20270101T031528Z-f9a1b'
 #> Writing to pin 'shout-traces'
 #> ✔ Pinned 1 trace: "shout-traces"
 #> ℹ Total tokens: 0
@@ -99,7 +99,7 @@ pins::pin_read(board, "shout-traces")$summary
 #> ── Performance 
 #> • Average measured row latency: 0ms
 #> • Total row latency: 0s
-#> • Tokens/request: NaN
+#> • Tokens/request: 0
 
 # \donttest{
 if (nzchar(Sys.getenv("OPENAI_API_KEY"))) {
