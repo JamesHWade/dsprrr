@@ -49,8 +49,49 @@ cran_files <- c(
   "utils"
 )
 
+# Test files run in parallel (see Config/testthat/parallel in DESCRIPTION), and
+# the check reporter prints nothing until every file is done. Log each file as
+# it starts and finishes, so a run stopped by a timeout shows which files were
+# still running: those with a "start" line and no "done" line.
+FileLogReporter <- R6::R6Class(
+  "FileLogReporter",
+  inherit = testthat::CheckReporter,
+  public = list(
+    current = NULL,
+    started = list(),
+    initialize = function(...) {
+      super$initialize(...)
+      # Ask testthat to send events as they happen, not when a file ends.
+      self$capabilities$parallel_updates <- TRUE
+    },
+    # With live events, testthat calls this before every event to say which
+    # file the event belongs to, so only the first call is a real start.
+    start_file = function(filename) {
+      self$current <- filename
+      if (is.null(self$started[[filename]])) {
+        self$started[[filename]] <- Sys.time()
+        private$log("start", filename)
+      }
+    },
+    end_file = function() {
+      elapsed <- difftime(
+        Sys.time(),
+        self$started[[self$current]],
+        units = "secs"
+      )
+      private$log("done ", self$current, sprintf(" (%.0fs)", elapsed))
+    }
+  ),
+  private = list(
+    log = function(event, filename, suffix = "") {
+      time <- format(Sys.time(), "%H:%M:%S")
+      self$cat_line("[", time, "] ", event, " ", filename, suffix)
+    }
+  )
+)
+
 if (isTRUE(as.logical(Sys.getenv("NOT_CRAN")))) {
-  test_check("dsprrr")
+  test_check("dsprrr", reporter = FileLogReporter$new())
 } else {
   # Anchor both ends so an integration suite with a related name does not
   # accidentally become part of the time-bounded tier.

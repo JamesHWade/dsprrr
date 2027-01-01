@@ -54,6 +54,10 @@ jobs:
       # testthat runs test files in parallel, one worker per core. Standard
       # runners for public repositories have 3 cores on macOS and 4 elsewhere.
       TESTTHAT_CPUS: ${{ matrix.os == 'macos-latest' && 3 || 4 }}
+      # Stop a hung test run well before the job timeout. R then reports a
+      # failed check, and the testthat log still shows which files had started
+      # but not finished.
+      _R_CHECK_ONE_TEST_ELAPSED_TIMEOUT_: ${{ matrix.os == 'ubuntu-latest' && '20m' || '30m' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -90,3 +94,19 @@ jobs:
           build_args: >-
             c("--no-manual",
             if (Sys.getenv("FULL_CHECK") != "true") "--no-build-vignettes")
+
+      - name: Show unfinished test files
+        if: failure()
+        shell: bash
+        run: |
+          # tests/testthat.R logs when each file starts and finishes.
+          find check -name 'testthat.Rout*' -exec awk '
+            { sub(/\r$/, "") }
+            /^\[[0-9:]+\] start / { started[$3] = $1 }
+            /^\[[0-9:]+\] done / { delete started[$3] }
+            END {
+              for (file in started) {
+                print "::error::" file " started at " started[file] " and did not finish"
+              }
+            }
+          ' {} \;

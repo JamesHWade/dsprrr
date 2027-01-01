@@ -33,6 +33,7 @@ jobs:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
       TESTTHAT_CPUS: 4
+      _R_CHECK_ONE_TEST_ELAPSED_TIMEOUT_: 30m
       MAKEFLAGS: ${{ matrix.config.os == 'ubuntu-latest' && '-j4' || '' }}
 
     steps:
@@ -68,6 +69,7 @@ jobs:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
       TESTTHAT_CPUS: 4
+      _R_CHECK_ONE_TEST_ELAPSED_TIMEOUT_: 30m
       MAKEFLAGS: -j4
 
     steps:

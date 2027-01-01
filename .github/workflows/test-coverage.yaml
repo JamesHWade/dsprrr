@@ -49,6 +49,8 @@ jobs:
           needs: coverage
 
       - name: Test coverage
+        # A hang stops here, so the later steps can still show the test log.
+        timeout-minutes: 30
         run: |
           temp <- normalizePath(Sys.getenv("RUNNER_TEMP"), winslash = "/")
           library_path <- file.path(temp, "package")
