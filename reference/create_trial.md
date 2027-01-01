@@ -73,9 +73,9 @@ trial <- create_trial(
 )
 trial
 #> 
-#> ── Trial: trial_20270101_122055_clpz0i 
+#> ── Trial: trial_20270101_124218_clpz0i 
 #> • Status: pending
 #> Optimizer: my-search
 #> Params: max_bootstrapped_demos, instructions
-#> Started: 2027-01-01 12:20:55
+#> Started: 2027-01-01 12:42:18
 ```
