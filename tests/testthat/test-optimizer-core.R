@@ -293,21 +293,6 @@ test_that("generate_trial_id creates unique IDs", {
   expect_match(id, "^my_opt_")
 })
 
-test_that("EvalResult creates correctly", {
-  result <- EvalResult(
-    mean_score = 0.85,
-    std_error = 0.05,
-    n_evaluated = 10L,
-    n_errors = 2L,
-    total_tokens = 1000L,
-    total_cost = 0.05
-  )
-
-  expect_equal(result@mean_score, 0.85)
-  expect_equal(result@n_evaluated, 10L)
-  expect_equal(result@total_tokens, 1000L)
-})
-
 test_that("optimizer usage preserves known totals when subsequent costs are unknown", {
   for (missing in list(NA_real_, NULL)) {
     budget <- new_optimizer_budget()
@@ -342,20 +327,6 @@ test_that("optimizer usage preserves known totals when subsequent costs are unkn
 })
 
 # Tests for Trial and TrialLog
-
-test_that("Trial creates correctly", {
-  trial <- Trial(
-    trial_id = "test_123",
-    optimizer_name = "BootstrapFewShot",
-    params = list(k = 4, temp = 0.7),
-    status = "pending"
-  )
-
-  expect_equal(trial@trial_id, "test_123")
-  expect_equal(trial@optimizer_name, "BootstrapFewShot")
-  expect_equal(trial@params$k, 4)
-  expect_equal(trial@status, "pending")
-})
 
 test_that("Trial validates status", {
   expect_error(

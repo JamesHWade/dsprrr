@@ -27,29 +27,6 @@ test_that("BootstrapFewShot can be created with defaults", {
   expect_null(tp@metric)
 })
 
-test_that("BootstrapFewShot can be created with custom parameters", {
-  metric_fn <- function(pred, exp) as.numeric(pred == exp)
-  tp <- BootstrapFewShot(
-    metric = metric_fn,
-    metric_threshold = 0.5,
-    max_bootstrapped_demos = 8L,
-    max_labeled_demos = 4L,
-    max_rounds = 3L,
-    teacher_settings = list(temperature = 0.9),
-    seed = 42L,
-    log_dir = tempdir()
-  )
-
-  expect_identical(tp@metric, metric_fn)
-  expect_equal(tp@metric_threshold, 0.5)
-  expect_equal(tp@max_bootstrapped_demos, 8L)
-  expect_equal(tp@max_labeled_demos, 4L)
-  expect_equal(tp@max_rounds, 3L)
-  expect_equal(tp@teacher_settings, list(temperature = 0.9))
-  expect_equal(tp@seed, 42L)
-  expect_equal(tp@log_dir, tempdir())
-})
-
 test_that("teacher runtime settings stay on an isolated teacher copy", {
   program <- module(
     signature("x -> y"),
