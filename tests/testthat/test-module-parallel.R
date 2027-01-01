@@ -873,6 +873,36 @@ test_that("parallel() reports branches still queued when the total timeout passe
   expect_match(res$metadata$branch_errors[["queued"]], "total timeout")
 })
 
+test_that("a parallel() branch that missed its cancellation does not start", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  skip_if(nzchar(Sys.getenv("R_COVR")), "mirai workers interfere with covr")
+  marker <- withr::local_tempfile()
+  branch <- module_fn("x -> out", function(x) {
+    file.create(marker)
+    list(out = "ran")
+  })
+  # Expire every task on arrival, without mirai timing it out first.
+  testthat::local_mocked_bindings(
+    mirai_time_limit = function(seconds) list(ms = NULL, expires_at = 0),
+    .package = "dsprrr"
+  )
+
+  expect_warning(
+    res <- run(
+      parallel(only = branch, .on_error = "null"),
+      x = "hi",
+      .return_format = "structured",
+      .concurrency = concurrency_control(backend = "mirai", task_timeout = 60)
+    ),
+    class = "dsprrr_parallel_branch_warning"
+  )
+
+  expect_false(file.exists(marker))
+  expect_null(res$output$only)
+  expect_identical(res$metadata$n_errors, 1L)
+})
+
 test_that("parallel() preserves reduce_best_by_metric() expected label for ensemble branches", {
   local_reset_cache()
 

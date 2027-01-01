@@ -943,6 +943,68 @@ test_that("mirai task timeouts halt work before return", {
   )))
 })
 
+test_that("a worker that missed its cancellation does not call the model", {
+  calls <- 0L
+  chat <- new_test_chat(
+    chat_structured = function(...) {
+      calls <<- calls + 1L
+      "answer"
+    }
+  )
+  work <- function(expires_at) {
+    dsprrr:::mirai_batch_worker(
+      i = 1L,
+      requests = list(list(payload = "hello")),
+      output_type = ellmer::type_string(),
+      llm_template = chat,
+      expires_at = expires_at
+    )
+  }
+
+  expired <- work(nanonext::mclock() - 1)
+  expect_true(dsprrr:::is_mirai_timeout_record(expired))
+  expect_identical(calls, 0L)
+
+  expect_true(work(nanonext::mclock() + 60000)$ok)
+  expect_true(work(Inf)$ok)
+})
+
+test_that("rows that expire in the worker are reported as timed out", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  skip_if(nzchar(Sys.getenv("R_COVR")), "mirai workers interfere with covr")
+  marker <- withr::local_tempfile()
+  mod <- module(signature("text -> answer"))
+  mod$chat <- concurrency_test_slow_chat(delay = 0, marker = marker)
+  # Expire every task on arrival, without mirai timing it out first.
+  testthat::local_mocked_bindings(
+    mirai_time_limit = function(seconds) list(ms = NULL, expires_at = 0),
+    .package = "dsprrr"
+  )
+
+  expect_warning(
+    result <- run(
+      mod,
+      text = c("a", "b"),
+      .concurrency = concurrency_control(
+        backend = "mirai",
+        max_active = 1L,
+        task_timeout = 60
+      ),
+      .return_format = "structured",
+      .progress = FALSE,
+      .cache = FALSE
+    ),
+    "timed out"
+  )
+
+  expect_false(file.exists(marker))
+  for (row in result) {
+    expect_identical(row$metadata$error_class, "dsprrr_mirai_timeout_error")
+    expect_identical(row$metadata$cancellation_reason, "task_timeout")
+  }
+})
+
 test_that("mirai total timeouts cancel active and quarantine queued work", {
   skip_on_cran()
   skip_if_not_installed("mirai")

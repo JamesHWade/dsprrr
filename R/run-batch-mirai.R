@@ -310,14 +310,36 @@ mirai_worker_result <- function(
   attach_run_trace(result, trace)
 }
 
+#' Time limit of one mirai task
+#'
+#' mirai drops a cancellation that reaches a worker while it is still unpacking
+#' the task, and the worker then starts the task anyway. The worker therefore
+#' checks `expires_at` itself before it calls the model. `expires_at` uses
+#' nanonext's clock, which every process on the machine shares.
+#' @param seconds Seconds allowed, or `Inf`.
+#' @return A list with `ms`, for mirai's `.timeout`, and `expires_at`.
+#' @noRd
+mirai_time_limit <- function(seconds) {
+  if (!is.finite(seconds)) {
+    return(list(ms = NULL, expires_at = Inf))
+  }
+  ms <- max(1, ceiling(seconds * 1000))
+  list(ms = ms, expires_at = nanonext::mclock() + ms)
+}
+
 #' Execute one mirai row in an isolated worker
 #' @noRd
 mirai_batch_worker <- function(
   i,
   requests,
   output_type,
-  llm_template
+  llm_template,
+  expires_at = Inf
 ) {
+  if (is.finite(expires_at) && nanonext::mclock() >= expires_at) {
+    # The same value that mirai gives a task that timed out
+    return(structure(5L, class = c("errorValue", "try-error")))
+  }
   started_at <- Sys.time()
   worker_llm <- tryCatch(
     unserialize(serialize(llm_template, connection = NULL, version = 2)),
@@ -584,26 +606,24 @@ schedule_mirai_batch <- function(
     }
   }
 
-  task_timeout_ms <- if (is.finite(.concurrency$task_timeout)) {
-    max(1, ceiling(.concurrency$task_timeout * 1000))
-  } else {
-    NULL
-  }
   launch_one <- function(index) {
     task_started_at[[index]] <<- Sys.time()
     task_started_elapsed[[index]] <<- concurrency_elapsed()
     output_type <- module$signature@output_type
     worker <- mirai_batch_worker
     row_requests <- list(requests[[index]])
+    limit <- mirai_time_limit(.concurrency$task_timeout)
+    expires_at <- limit$expires_at
     tasks[[index]] <<- mirai::mirai(
-      .expr = worker(1L, requests, output_type, llm_template),
+      .expr = worker(1L, requests, output_type, llm_template, expires_at),
       .args = list(
         worker = worker,
         requests = row_requests,
         output_type = output_type,
-        llm_template = llm_template
+        llm_template = llm_template,
+        expires_at = expires_at
       ),
-      .timeout = task_timeout_ms,
+      .timeout = limit$ms,
       .compute = compute_profile
     )
     active <<- c(active, index)
