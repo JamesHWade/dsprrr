@@ -19,7 +19,7 @@ NeedsCompilation: yes
 VignetteBuilder: knitr
 Config/testthat/edition: 3
 Config/testthat/parallel: true
-Config/testthat/start-first: teleprompter-gepa-checkpoint,
+Config/testthat/start-first: teleprompter-gepa-checkpoint*,
     teleprompter-mipro, teleprompter-simba, teleprompter-copro,
     optimizer-budget-checkpoint, optimizer-logging, module-parallel,
     module-rlm, teleprompter-gepa, history, concurrency-control,
