@@ -802,6 +802,10 @@ trace_response_html <- function(trace) {
   }
 }
 
+#' Turn a one-row data frame or a named list into a named list of inputs
+#'
+#' Aborts on any other number of rows, so that no row is silently ignored.
+#' @noRd
 single_row_forward_inputs <- function(batch, module, method = "forward") {
   if (is.data.frame(batch) && nrow(batch) != 1L) {
     cli::cli_abort(
@@ -813,17 +817,7 @@ single_row_forward_inputs <- function(batch, module, method = "forward") {
       call = rlang::caller_env()
     )
   }
-  normalize_forward_batch(batch)
-}
-
-#' Normalize a single-row data frame or named list batch into a named list
-#' @noRd
-normalize_forward_batch <- function(batch) {
-  if (is.data.frame(batch)) {
-    as.list(batch[1, , drop = FALSE])
-  } else {
-    batch
-  }
+  if (is.data.frame(batch)) as.list(batch) else batch
 }
 
 #' Coerce a signature string or Signature object to a Signature

@@ -141,7 +141,7 @@ ReactModule <- R6::R6Class(
 
     #' @description
     #' Execute the module with given inputs
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param .cache Logical or NULL for cache control. ReAct tool loops
@@ -173,7 +173,7 @@ ReactModule <- R6::R6Class(
           "ReactModule$forward()"
         )
       }
-      inputs <- normalize_forward_batch(batch)
+      inputs <- single_row_forward_inputs(batch, self)
 
       if (!is.null(.history)) {
         assert_explicit_history_scalar(

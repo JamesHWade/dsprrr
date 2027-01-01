@@ -112,7 +112,7 @@ MultiChainComparisonModule <- R6::R6Class(
     #' @description
     #' Execute the module with M reasoning chains
     #'
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param .cache Logical or NULL for cache control
@@ -127,7 +127,7 @@ MultiChainComparisonModule <- R6::R6Class(
       rollout_id = NULL,
       ...
     ) {
-      inputs <- normalize_forward_batch(batch)
+      inputs <- single_row_forward_inputs(batch, self)
 
       start_time <- Sys.time()
       attempts <- list()

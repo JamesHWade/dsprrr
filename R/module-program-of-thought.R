@@ -198,7 +198,7 @@ ProgramOfThoughtModule <- R6::R6Class(
     #' @description
     #' Execute the Program of Thought workflow
     #'
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param .cache Logical or NULL for cache control of structured
@@ -215,7 +215,7 @@ ProgramOfThoughtModule <- R6::R6Class(
       ...
     ) {
       validate_cache_arg(.cache)
-      inputs <- normalize_forward_batch(batch)
+      inputs <- single_row_forward_inputs(batch, self)
 
       # Get LLM - need to clone for fresh conversation
       base_llm <- resolve_module_llm(self, .llm = .llm)
