@@ -283,6 +283,8 @@ metric_custom <- function(fn, name = NULL) {
 #' `metric_field_match()` makes a metric that compares several fields of the
 #' prediction with the columns of the same names in the expected row.
 #' Values must be exactly equal (numbers may differ in storage type only).
+#' Factors are compared by their labels, and a list-column by the value it
+#' holds for the row.
 #'
 #' @param fields Names of the fields to compare.
 #' @param require_all If `TRUE` (the default), every field must match; if
@@ -309,8 +311,8 @@ metric_field_match <- function(fields, require_all = TRUE) {
     matches <- vapply(
       fields,
       function(field) {
-        pred_val <- extract_field(prediction, field)
-        exp_val <- extract_field(expected, field)
+        pred_val <- metric_field_value(prediction, field)
+        exp_val <- metric_field_value(expected, field)
         # Ignore integer-vs-double storage mode, but keep names, dimensions,
         # and values exact. Optimizer metrics must not silently accept nearby
         # numerics or differently labelled structures.
@@ -360,6 +362,22 @@ extract_field <- function(x, field) {
       class = "dsprrr_metric_field_error"
     )
   }
+}
+
+#' Extract a field in the form a model output has
+#'
+#' A data row holds labels as factors and arrays in list-columns, while an
+#' output holds plain strings and vectors.
+#' @noRd
+metric_field_value <- function(x, field) {
+  value <- extract_field(x, field)
+  if (is.data.frame(x) && nrow(x) == 1L && rlang::is_bare_list(value)) {
+    value <- value[[1L]]
+  }
+  if (is.factor(value)) {
+    value <- stats::setNames(as.character(value), names(value))
+  }
+  value
 }
 
 #' Resolve the values a field-aware metric compares

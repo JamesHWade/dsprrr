@@ -310,3 +310,48 @@ test_that("evaluate() scores built-in metrics without an explicit field", {
   expect_equal(result$scores, c(1, 0))
   expect_equal(result$n_errors, 0)
 })
+
+test_that("metric_field_match compares factor and list columns by value", {
+  matches <- function(prediction, expected) {
+    metric_field_match("x")(list(x = prediction), expected)
+  }
+
+  labels <- data.frame(x = factor(c("a", "b")))
+  expect_true(matches("a", labels[1, , drop = FALSE]))
+  expect_false(matches("a", labels[2, , drop = FALSE]))
+  expect_true(matches(factor("a"), data.frame(x = "a")))
+  expect_true(matches(
+    factor("b", levels = c("b", "z")),
+    labels[2, , drop = FALSE]
+  ))
+  expect_false(matches(1L, labels[1, , drop = FALSE]))
+
+  arrays <- tibble::tibble(x = list(c("p", "q"), "z"))
+  expect_true(matches(c("p", "q"), arrays[1, ]))
+  expect_false(matches(c("q", "p"), arrays[1, ]))
+  expect_false(matches(c("p", "q"), arrays[2, ]))
+  expect_true(matches(list(a = 1), tibble::tibble(x = list(list(a = 1)))))
+})
+
+test_that("evaluate scores factor and list columns with metric_field_match", {
+  data <- tibble::tibble(
+    text = c("x", "y"),
+    label = factor(c("a", "b")),
+    tags = list(c("p", "q"), "z")
+  )
+  program <- module(
+    signature("text -> label: enum('a', 'b'), tags: array(string)"),
+    chat = new_test_chat(
+      chat_structured = function(...) list(label = "a", tags = c("p", "q"))
+    )
+  )
+
+  result <- evaluate(
+    program,
+    data,
+    metric_field_match(c("label", "tags")),
+    .progress = FALSE,
+    .cache = FALSE
+  )
+  expect_equal(result$scores, c(1, 0))
+})
