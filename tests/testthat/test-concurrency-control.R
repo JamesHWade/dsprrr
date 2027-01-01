@@ -930,17 +930,15 @@ test_that("mirai task timeouts halt work before return", {
 
   Sys.sleep(1.6)
   expect_false(file.exists(marker))
-  expect_true(all(vapply(
-    result,
-    function(row) {
-      identical(row$metadata$error_class, "dsprrr_mirai_timeout_error") &&
-        identical(row$metadata$cancellation_reason, "task_timeout") &&
-        identical(row$metadata$effective_workers, 1L) &&
-        row$metadata$latency_ms >= 20 &&
-        row$metadata$latency_ms < 500
-    },
-    logical(1)
-  )))
+  expect_length(result, 2L)
+  for (row in result) {
+    expect_identical(row$metadata$error_class, "dsprrr_mirai_timeout_error")
+    expect_identical(row$metadata$cancellation_reason, "task_timeout")
+    expect_identical(row$metadata$effective_workers, 1L)
+    expect_gte(row$metadata$latency_ms, 20)
+    # Returned before the 1.5 second call could have finished
+    expect_lt(row$metadata$latency_ms, 1500)
+  }
 })
 
 test_that("mirai total timeouts cancel active and quarantine queued work", {
