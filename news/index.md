@@ -96,6 +96,13 @@
   [`run_dataset()`](https://jameshwade.github.io/dsprrr/reference/run_dataset.md)
   for several rows
   ([\#368](https://github.com/JamesHWade/dsprrr/issues/368)).
+- The `$forward()` methods of Predict, ReAct, RAG, CodeAct, Program of
+  Thought and multi-chain comparison modules also reject a data frame
+  that does not have exactly one row, instead of using only the first.
+  Use
+  [`run_dataset()`](https://jameshwade.github.io/dsprrr/reference/run_dataset.md)
+  for several rows
+  ([\#371](https://github.com/JamesHWade/dsprrr/issues/371)).
 - [`module_fn()`](https://jameshwade.github.io/dsprrr/reference/module_fn.md)
   now checks required fields inside returned objects and arrays without
   coercing their values
