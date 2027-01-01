@@ -243,14 +243,15 @@ trial_records_identical <- function(x, y) {
 }
 
 trial_log_merge_unique <- function(existing, incoming, source = "trial log") {
+  # Read each ID once: property access inside the loop is quadratic in the
+  # length of the log.
+  existing_ids <- lapply(existing, function(candidate) candidate@trial_id)
   for (trial in incoming) {
-    matches <- which(vapply(
-      existing,
-      function(candidate) identical(candidate@trial_id, trial@trial_id),
-      logical(1)
-    ))
+    trial_id <- trial@trial_id
+    matches <- which(vapply(existing_ids, identical, logical(1), trial_id))
     if (length(matches) == 0L) {
       existing <- append(existing, list(trial))
+      existing_ids <- append(existing_ids, list(trial_id))
       next
     }
 
@@ -353,7 +354,8 @@ trial_log_audit_parent_capability <- function(target) {
 }
 
 trial_log_directory_identity <- function(path) {
-  if (cache_path_is_symlink(path) || !dir.exists(path)) {
+  # A symbolic link fails the lstat type check below.
+  if (!dir.exists(path)) {
     return(NULL)
   }
   canonical <- tryCatch(
@@ -631,7 +633,8 @@ trial_log_file_identity <- function(path, guard) {
   if (!file.exists(path)) {
     return(list(ok = FALSE, missing = TRUE, reason = "the file is missing"))
   }
-  if (cache_path_is_symlink(path) || !cache_path_is_regular(path)) {
+  # One lstat answers both questions: a symbolic link is not a regular file.
+  if (!cache_path_is_regular(path)) {
     return(list(ok = FALSE, reason = "a trial log entry is not a regular file"))
   }
   if (cache_private_modes_supported()) {
@@ -988,6 +991,10 @@ trial_log_validate_raw_journal <- function(path, guard) {
 }
 
 trial_log_atomic_write_raw <- function(value, path, guard) {
+  # Publication verifies the staged file and then the installed file. Both are
+  # read back and compared with `value` byte for byte, so once those bytes have
+  # parsed as a valid journal, parsing them again cannot give another answer.
+  parsed <- FALSE
   trial_log_atomic_publish(
     path = path,
     what = "trial log journal",
@@ -1004,7 +1011,10 @@ trial_log_atomic_write_raw <- function(value, path, guard) {
           class = "dsprrr_trial_log_verification_error"
         )
       }
-      trial_log_validate_raw_bytes(actual, candidate)
+      if (!parsed) {
+        trial_log_validate_raw_bytes(actual, candidate)
+        parsed <<- TRUE
+      }
     }
   )
 }
@@ -1628,8 +1638,8 @@ trial_log_restore_runtime_refs <- function(persisted, runtime) {
     }
     candidate <- runtime[[matches[[1L]]]]
     if (
-      trial_records_identical(persisted[[i]], candidate) &&
-        !is.null(candidate@compiled_artifact_ref)
+      !is.null(candidate@compiled_artifact_ref) &&
+        trial_records_identical(persisted[[i]], candidate)
     ) {
       persisted[[i]] <- candidate
     }

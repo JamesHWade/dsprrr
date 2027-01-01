@@ -948,7 +948,8 @@ optimizer_checkpoint_file_identity <- function(path, guard) {
   if (!file.exists(path)) {
     return(list(ok = FALSE, missing = TRUE, reason = "the file is missing"))
   }
-  if (cache_path_is_symlink(path) || !cache_path_is_regular(path)) {
+  # One lstat answers both questions: a symbolic link is not a regular file.
+  if (!cache_path_is_regular(path)) {
     return(list(ok = FALSE, reason = "the checkpoint is not a regular file"))
   }
   parent <- tryCatch(

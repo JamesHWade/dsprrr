@@ -657,7 +657,7 @@ cache_chat_fingerprint <- function(llm) {
 
   list(
     version = cache_request_schema_version(),
-    ellmer_version = as.character(utils::packageVersion("ellmer")),
+    ellmer_version = as.character(loaded_package_version("ellmer")),
     provider = cache_provider_fingerprint(llm),
     system_prompt = cache_opaque_value(system_prompt),
     history = lapply(turns, cache_turn_fingerprint),

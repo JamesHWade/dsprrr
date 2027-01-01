@@ -951,3 +951,15 @@ decode_control_frames <- function(
     envelopes = envelopes
   )
 }
+
+#' Version of a package, without reading DESCRIPTION from disk when loaded
+#'
+#' A loaded namespace keeps its version for the life of the process, so it also
+#' describes the code that is actually running.
+#' @noRd
+loaded_package_version <- function(package) {
+  if (isNamespaceLoaded(package)) {
+    return(base::package_version(unname(getNamespaceVersion(package))))
+  }
+  utils::packageVersion(package)
+}

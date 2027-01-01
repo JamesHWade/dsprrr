@@ -64,7 +64,7 @@ gepa_checkpoint_chat_identity <- function(chat, path, registry = list()) {
     provider = cache_provider_fingerprint(chat),
     system_prompt = cache_opaque_value(system_prompt),
     tools = list(),
-    ellmer_version = as.character(utils::packageVersion("ellmer"))
+    ellmer_version = as.character(loaded_package_version("ellmer"))
   )
 }
 
