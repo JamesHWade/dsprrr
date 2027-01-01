@@ -1,4 +1,4 @@
-settle_promise <- function(promise, timeout = 10) {
+settle_promise <- function(promise, timeout = 60) {
   state <- new.env(parent = emptyenv())
   state$done <- FALSE
   state$value <- NULL

@@ -39,6 +39,7 @@ See our guide on [how to create a great issue](https://code-review.tidyverse.org
 
 *  We use [testthat](https://cran.r-project.org/package=testthat) for unit tests. 
    Contributions with test cases included are easier to accept.  
+   Test files run in parallel, so each file must pass on its own. Set the `TESTTHAT_CPUS` environment variable to choose the number of workers, or `TESTTHAT_PARALLEL=false` to run one file at a time.
 
 ## Code of Conduct
 

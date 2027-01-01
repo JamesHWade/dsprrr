@@ -34,6 +34,14 @@ From the package root, use `devtools::load_all()` to explore a change and
 `devtools::test(filter = "^module-rag$", stop_on_failure = TRUE)` to run one
 test file. Replace `module-rag` with the relevant test name.
 
+Test files run in parallel, each in one of several worker processes. testthat
+starts 2 workers by default. Set `TESTTHAT_CPUS` to use more, or
+`TESTTHAT_PARALLEL=false` to run one file at a time when debugging. An `Ncpus`
+option in your `.Rprofile` overrides `TESTTHAT_CPUS`. Files finish in any
+order, so each one must pass alone: don't rely on state left by another file,
+fixed ports, or paths outside `tempdir()`. When a new file takes more than about
+15 seconds, add it to `Config/testthat/start-first` in `DESCRIPTION`.
+
 Format edited files with Air. In a clean, isolated checkout
 you can run `air format .`. Before submitting package changes, run the checks
 below. Match the Jarl version pinned in `.github/workflows/jarl.yaml`
@@ -42,8 +50,8 @@ below. Match the Jarl version pinned in `.github/workflows/jarl.yaml`
 ```sh
 air format --check .
 jarl check R tests/testthat
-Rscript -e 'devtools::test(stop_on_failure = TRUE)'
-Rscript -e 'devtools::check(error_on = "warning")'
+TESTTHAT_CPUS=4 Rscript -e 'devtools::test(stop_on_failure = TRUE)'
+TESTTHAT_CPUS=4 Rscript -e 'devtools::check(error_on = "warning")'
 Rscript -e 'pkgdown::check_pkgdown()'
 Rscript -e 'pkgdown::build_site(preview = FALSE)'
 git diff --check

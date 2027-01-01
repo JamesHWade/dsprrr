@@ -361,7 +361,7 @@ test_that("async run handles carry context without adding it to prompts", {
       NULL
     }
   )
-  deadline <- Sys.time() + 10
+  deadline <- Sys.time() + 60
   while (!state$done && Sys.time() < deadline) {
     later::run_now(0.05)
   }

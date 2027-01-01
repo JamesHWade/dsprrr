@@ -1491,7 +1491,7 @@ test_that("hard abort immediately rejects pending async ReAct and runs on_abort 
   expect_identical(mod$state$traces[[1L]]$metadata$error_stage, "cancelled")
 
   # Let the detached late promise settle: Chat is released cleanly with no duplicate traces
-  deadline <- Sys.time() + 2
+  deadline <- Sys.time() + 60
   while (!later::loop_empty() && Sys.time() < deadline) {
     later::run_now(0.05)
   }
@@ -1778,7 +1778,7 @@ test_that("hard abort immediately rejects pending text-adapter async ReAct", {
   expect_length(mod$state$traces, 1L)
   expect_identical(mod$state$traces[[1L]]$metadata$error_stage, "cancelled")
 
-  deadline <- Sys.time() + 2
+  deadline <- Sys.time() + 60
   while (!later::loop_empty() && Sys.time() < deadline) {
     later::run_now(0.05)
   }
@@ -2020,7 +2020,7 @@ test_that("text ReAct waits for tool settlement and ignores late results after a
         .return_format = "structured"
       )
     )
-    deadline <- Sys.time() + 3
+    deadline <- Sys.time() + 60
     while (is.null(pending$finish) && Sys.time() < deadline) {
       later::run_now(0.01)
     }

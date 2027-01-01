@@ -21,7 +21,7 @@ make_delayed_async_chat <- function(model_name, delay_s = 0.01) {
   chat
 }
 
-settle_promises <- function(timeout_s = 5) {
+settle_promises <- function(timeout_s = 60) {
   deadline <- Sys.time() + timeout_s
   while (!later::loop_empty() && Sys.time() < deadline) {
     later::run_now(0.01)

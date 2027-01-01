@@ -51,6 +51,13 @@ jobs:
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
+      # testthat runs test files in parallel, one worker per core. Standard
+      # runners for public repositories have 3 cores on macOS and 4 elsewhere.
+      TESTTHAT_CPUS: ${{ matrix.os == 'macos-latest' && 3 || 4 }}
+      # Stop a hung test run well before the job timeout. R then reports a
+      # failed check, and the testthat log still shows which files had started
+      # but not finished.
+      _R_CHECK_ONE_TEST_ELAPSED_TIMEOUT_: ${{ matrix.os == 'ubuntu-latest' && '20m' || '30m' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -72,6 +79,46 @@ jobs:
       - uses: r-lib/actions/check-r-package@v2
         env:
           _R_CHECK_FORCE_SUGGESTS_: false
+          # Ubuntu release runs on every pull request, including middle stack
+          # layers. It does the full check: vignettes are built and rebuilt,
+          # and examples run with and without \donttest code. The other jobs
+          # skip vignettes and run every example once. Of the vignettes, only
+          # calibrated-decisions runs code in a check (see eval_vignette()).
+          FULL_CHECK: ${{ matrix.os == 'ubuntu-latest' && matrix.r == 'release' }}
         with:
           upload-snapshots: true
-          build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
+          args: >-
+            c("--no-manual", "--as-cran",
+            if (Sys.getenv("FULL_CHECK") != "true")
+            c("--ignore-vignettes", "--run-donttest"))
+          build_args: >-
+            c("--no-manual",
+            if (Sys.getenv("FULL_CHECK") != "true") "--no-build-vignettes")
+
+      - name: Show test worker count
+        if: always()
+        shell: bash
+        run: |
+          # tests/testthat.R logs how many test files really ran at once.
+          used=$(find check -name 'testthat.Rout*' -exec sed -n 's/^Test workers used: \([0-9]*\).*/\1/p' {} \; | tail -n 1 || true)
+          if [ "${used:-0}" -lt "$TESTTHAT_CPUS" ]; then
+            echo "::warning::Tests used ${used:-an unknown number of} workers, expected $TESTTHAT_CPUS"
+          else
+            echo "Tests used $used workers"
+          fi
+
+      - name: Show unfinished test files
+        if: failure()
+        shell: bash
+        run: |
+          # tests/testthat.R logs when each file starts and finishes.
+          find check -name 'testthat.Rout*' -exec awk '
+            { sub(/\r$/, "") }
+            /^\[[0-9:]+\] start / { started[$3] = $1 }
+            /^\[[0-9:]+\] done / { delete started[$3] }
+            END {
+              for (file in started) {
+                print "::error::" file " started at " started[file] " and did not finish"
+              }
+            }
+          ' {} \;

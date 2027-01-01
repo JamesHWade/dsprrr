@@ -481,7 +481,7 @@ test_that("suspended coroutines keep local listeners private", {
     promises::then(function(value) {
       done <<- TRUE
     })
-  deadline <- Sys.time() + 5
+  deadline <- Sys.time() + 60
   while (!done && Sys.time() < deadline) {
     later::run_now(0.01)
   }
@@ -539,7 +539,7 @@ test_that("async lifecycle listeners stay isolated and preserve parent-child nes
     promises::then(function(res) {
       done <<- TRUE
     })
-  deadline <- Sys.time() + 5
+  deadline <- Sys.time() + 60
   while (!later::loop_empty() && Sys.time() < deadline) {
     later::run_now(0.01)
   }
@@ -603,7 +603,7 @@ test_that("async adapter retries close each provider span under the same module"
     promises::then(pending, function(value) {
       result <<- value
     })
-    deadline <- Sys.time() + 5
+    deadline <- Sys.time() + 60
     while (is.null(result) && Sys.time() < deadline) {
       later::run_now(0.01)
     }
