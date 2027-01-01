@@ -1,5 +1,9 @@
 # dsprrr (development version)
 
+* Parallel runs stop with an error when a mirai worker does not start, instead
+  of waiting forever. `total_timeout` now includes the time workers take to
+  start, and applies while they do. `options(dsprrr.mirai_startup_timeout = )`
+  sets how long to wait for each worker, 60 seconds by default (#372).
 * A batch row or parallel branch that runs out of time no longer calls the
   model afterwards. mirai sometimes lost the cancellation, so the call went
   ahead and its answer was thrown away (#367).

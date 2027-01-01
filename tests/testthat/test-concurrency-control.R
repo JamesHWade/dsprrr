@@ -702,6 +702,93 @@ test_that("mirai teardown ends a worker that missed its stop request", {
   expect_false(file.exists(finished))
 })
 
+# Workers read this file when they start. Theirs is the only R that does.
+local_worker_startup <- function(code, env = parent.frame()) {
+  path <- withr::local_tempfile(.local_envir = env)
+  writeLines(code, path)
+  withr::local_envvar(R_PROFILE_USER = path, .local_envir = env)
+}
+
+test_that("workers that die while starting are an error", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  local_worker_startup("quit(status = 1)")
+  withr::local_options(dsprrr.mirai_startup_timeout = 1)
+  profile <- dsprrr:::new_dsprrr_mirai_profile()
+
+  expect_error(
+    dsprrr:::start_dsprrr_mirai_profile(profile, workers = 2L),
+    "0 of 2 workers connected",
+    class = "dsprrr_mirai_startup_error"
+  )
+  expect_true(dsprrr:::mirai_profile_is_unoccupied(profile))
+
+  mod <- module(signature("text -> answer"))
+  mod$chat <- concurrency_test_chat()
+  expect_error(
+    run(
+      mod,
+      text = c("a", "b"),
+      .concurrency = concurrency_control(backend = "mirai", max_active = 2L),
+      .progress = FALSE
+    ),
+    class = "dsprrr_concurrency_backend_error"
+  )
+})
+
+test_that("waiting for workers allows for each one that connects", {
+  clock <- 0
+  connections <- c(0L, 1L, 1L, 2L)
+  polls <- 0L
+  testthat::local_mocked_bindings(
+    concurrency_elapsed = function() clock,
+    .package = "dsprrr"
+  )
+  testthat::local_mocked_bindings(
+    daemons = function(...) invisible(TRUE),
+    launch_local = function(...) invisible(2L),
+    status = function(...) {
+      # Each worker takes 50 seconds, which is 100 in total.
+      polls <<- polls + 1L
+      clock <<- clock + 25
+      list(connections = connections[[polls]])
+    },
+    .package = "mirai"
+  )
+  expect_true(
+    dsprrr:::start_dsprrr_mirai_profile("scripted", workers = 2L, patience = 60)
+  )
+})
+
+test_that("a total timeout also ends the wait for workers", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  local_worker_startup("Sys.sleep(20)")
+
+  mod <- module(signature("text -> answer"))
+  mod$chat <- concurrency_test_chat()
+  started <- dsprrr:::concurrency_elapsed()
+  expect_warning(
+    result <- run(
+      mod,
+      text = c("a", "b"),
+      .concurrency = concurrency_control(
+        backend = "mirai",
+        max_active = 2L,
+        total_timeout = 0.5
+      ),
+      .return_format = "structured",
+      .progress = FALSE,
+      .cache = FALSE
+    ),
+    "timed out"
+  )
+  expect_lt(dsprrr:::concurrency_elapsed() - started, 15)
+  for (row in result) {
+    expect_identical(row$metadata$cancellation_reason, "total_timeout")
+  }
+})
+
 test_that("expired mirai batch deadlines launch no worker tasks", {
   skip_on_cran()
   launches <- 0L

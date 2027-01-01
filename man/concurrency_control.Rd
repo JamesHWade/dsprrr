@@ -29,8 +29,9 @@ an error before any request is made.}
 needs the mirai backend.}
 
 \item{total_timeout}{Seconds allowed for the whole batch, or \code{Inf}. A
-finite value needs the mirai backend. At the deadline, active work is
-stopped, which can add a short cleanup delay.}
+finite value needs the mirai backend. The time that workers take to start
+counts. At the deadline, active work is stopped, which can add a short
+cleanup delay.}
 
 \item{max_errors}{How many failed rows to tolerate before no new rows are
 started, or \code{Inf}. With \code{0}, work stops after the first failure. With
@@ -57,6 +58,10 @@ metadata reports \code{cache = "bypass"}); use the sequential backend when
 cached responses matter. Parallel backends are available for prediction
 modules from \code{\link[=module]{module()}} and \code{\link[=chain_of_thought]{chain_of_thought()}} and for some
 code-running modules; for other modules, a parallel backend is an error.
+
+A mirai run stops with an error if its background R processes do not start.
+It waits up to 60 seconds for each one to connect; change that with
+\code{options(dsprrr.mirai_startup_timeout = )}.
 }
 \examples{
 control <- concurrency_control(

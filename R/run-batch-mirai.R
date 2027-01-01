@@ -528,10 +528,10 @@ schedule_mirai_batch <- function(
   profile_owned <- FALSE
   tryCatch(
     {
-      mirai::daemons(
-        n = .concurrency$requested_workers,
-        dispatcher = TRUE,
-        .compute = compute_profile
+      start_dsprrr_mirai_profile(
+        compute_profile,
+        workers = .concurrency$requested_workers,
+        deadline = deadline
       )
       profile_owned <- TRUE
     },
@@ -1296,10 +1296,9 @@ run_factory_interpreter_batch <- function(
       },
       add = TRUE
     )
-    mirai::daemons(
-      n = .concurrency$effective_workers,
-      dispatcher = TRUE,
-      .compute = profile
+    start_dsprrr_mirai_profile(
+      profile,
+      workers = .concurrency$effective_workers
     )
     profile_owned <- TRUE
 

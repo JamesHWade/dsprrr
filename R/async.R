@@ -900,13 +900,9 @@ run_factory_interpreter_async <- function(module, inputs, .llm = NULL) {
     {
       # The profile name was allocated for this invocation. Mark ownership
       # before launch so a partially created pool is still torn down if
-      # `daemons()` signals after acquiring resources.
+      # starting it signals after acquiring resources.
       profile_owned <- TRUE
-      mirai::daemons(
-        n = 1L,
-        dispatcher = TRUE,
-        .compute = profile
-      )
+      start_dsprrr_mirai_profile(profile, workers = 1L)
       task <- mirai::mirai(
         worker(module, inputs, llm, namespace_path),
         .args = list(

@@ -18,8 +18,9 @@
 #' @param task_timeout Seconds allowed per row, or `Inf`. A finite value
 #'   needs the mirai backend.
 #' @param total_timeout Seconds allowed for the whole batch, or `Inf`. A
-#'   finite value needs the mirai backend. At the deadline, active work is
-#'   stopped, which can add a short cleanup delay.
+#'   finite value needs the mirai backend. The time that workers take to start
+#'   counts. At the deadline, active work is stopped, which can add a short
+#'   cleanup delay.
 #' @param max_errors How many failed rows to tolerate before no new rows are
 #'   started, or `Inf`. With `0`, work stops after the first failure. With
 #'   ellmer, a wave of up to `max_active` rows that has already started
@@ -35,6 +36,10 @@
 #' cached responses matter. Parallel backends are available for prediction
 #' modules from [module()] and [chain_of_thought()] and for some
 #' code-running modules; for other modules, a parallel backend is an error.
+#'
+#' A mirai run stops with an error if its background R processes do not start.
+#' It waits up to 60 seconds for each one to connect; change that with
+#' `options(dsprrr.mirai_startup_timeout = )`.
 #'
 #' @return A policy object of class `dsprrr_concurrency_control`.
 #' @export
@@ -448,6 +453,79 @@ wait_for_mirai_replies <- function(profile) {
     Sys.sleep(0.005)
   }
   invisible(NULL)
+}
+
+#' Start a worker pool without waiting forever
+#'
+#' `mirai::daemons(n)` waits in native code until every worker connects, so a
+#' worker that dies while starting hangs the session. This opens the pool first
+#' and then waits in R, where the wait has a limit and can be interrupted.
+#' @param profile Compute profile owned by the caller.
+#' @param workers Number of workers.
+#' @param deadline Time on `concurrency_elapsed()` at which to stop waiting.
+#' @param seed Passed to `mirai::daemons()`.
+#' @param patience Seconds to wait for another worker to connect.
+#' @return `TRUE` if the workers are ready, or `FALSE` if `deadline` passed
+#'   first. The caller must shut the profile down in both cases. An error or
+#'   interrupt shuts it down here.
+#' @noRd
+start_dsprrr_mirai_profile <- function(
+  profile,
+  workers,
+  deadline = Inf,
+  seed = NULL,
+  patience = getOption("dsprrr.mirai_startup_timeout", 60)
+) {
+  if (concurrency_elapsed() >= deadline) {
+    return(FALSE)
+  }
+  settled <- FALSE
+  on.exit(
+    if (!settled) {
+      shutdown_dsprrr_mirai_profile(profile, strict = FALSE)
+    },
+    add = TRUE
+  )
+  mirai::daemons(
+    url = mirai::local_url(),
+    dispatcher = TRUE,
+    seed = seed,
+    .compute = profile
+  )
+  mirai::launch_local(workers, .compute = profile)
+
+  connected <- 0L
+  last_progress <- concurrency_elapsed()
+  repeat {
+    connections <- mirai::status(.compute = profile)$connections
+    if (connections >= workers) {
+      settled <- TRUE
+      return(TRUE)
+    }
+    now <- concurrency_elapsed()
+    if (now >= deadline) {
+      settled <- TRUE
+      return(FALSE)
+    }
+    if (connections > connected) {
+      connected <- connections
+      last_progress <- now
+    } else if (now - last_progress >= patience) {
+      cli::cli_abort(
+        c(
+          "Parallel workers did not start",
+          "x" = "{connected} of {workers} worker{?s} connected, and no more did within {patience} seconds.",
+          "i" = "Check that {.code Rscript} starts normally. A startup file such as {.file .Rprofile} that fails or quits stops the workers.",
+          "i" = "If workers are only slow to start, raise {.code options(dsprrr.mirai_startup_timeout = )}."
+        ),
+        class = c(
+          "dsprrr_mirai_startup_error",
+          "dsprrr_concurrency_backend_error"
+        )
+      )
+    }
+    Sys.sleep(0.01)
+  }
 }
 
 #' Stop and verify a dsprrr-owned mirai profile
