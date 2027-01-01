@@ -260,19 +260,12 @@ test_that("MIPROv2 runs end-to-end with auto=light", {
     }
   )
 
-  log_dir <- tempfile("mipro-log-")
-  dir.create(log_dir, mode = "0700")
-  if (.Platform$OS.type == "unix") {
-    Sys.chmod(log_dir, mode = "0700", use_umask = FALSE)
-  }
-
   tp <- MIPROv2(
     metric = metric_exact_match(field = "answer"),
     auto = "light",
     max_bootstrapped_demos = 2L,
     max_labeled_demos = 2L,
-    seed = 1L,
-    log_dir = log_dir
+    seed = 1L
   )
 
   compiled <- compile(mod, tp, trainset, valset = trainset, .llm = mock_llm)
@@ -289,8 +282,33 @@ test_that("MIPROv2 runs end-to-end with auto=light", {
   expect_false(optimizer$budget_summary$stopped)
   expect_null(optimizer$stop_reason)
   expect_equal(optimizer$error_count, 0L)
+})
 
-  expect_true(file.exists(file.path(log_dir, "trials.jsonl")))
+test_that("MIPROv2 logs every trial to the optimizer log_dir", {
+  log_dir <- local_private_storage_dir()
+  tp <- MIPROv2(
+    metric = metric_exact_match(field = "answer"),
+    auto = NULL,
+    num_candidates = 2L,
+    max_bootstrapped_demos = 0L,
+    max_labeled_demos = 1L,
+    seed = 1L,
+    log_dir = log_dir
+  )
+  # Two trials never reach a scheduled full evaluation, hence the warning.
+  expect_warning(
+    compiled <- compile(
+      module(signature("question -> answer")),
+      tp,
+      data.frame(question = "Ready?", answer = "ok"),
+      .llm = new_test_chat(chat_structured = function(...) list(answer = "ok"))
+    ),
+    class = "dsprrr_mipro_fallback_warning"
+  )
+
+  logged <- read_trials_jsonl(file.path(log_dir, "trials.jsonl"))
+  expect_length(logged, 2L)
+  expect_identical(nrow(optimization_result(compiled)$trials), 2L)
 })
 
 test_that("MIPROv2 tunes nested predictor instructions as graph components", {
@@ -1236,17 +1254,21 @@ test_that("MIPROv2 checkpoints and resumes unfinished LLM instruction proposals 
 
   # Resume with larger budget: must NOT re-run summary or proposal 1,
   # must run proposals 2..4 and match the uninterrupted instruction candidate space.
-  mod_resumed <- compile(
-    module(sig),
-    tp,
-    trainset,
-    .llm = task_chat,
-    control = optimizer_control(
-      max_provider_calls = 100L,
-      checkpoint_path = ckpt_path,
-      checkpoint_registry = registry,
-      resume = TRUE
-    )
+  # Seven calls cover the five proposal calls and the first two-row trial.
+  expect_warning(
+    mod_resumed <- compile(
+      module(sig),
+      tp,
+      trainset,
+      .llm = task_chat,
+      control = optimizer_control(
+        max_provider_calls = 7L,
+        checkpoint_path = ckpt_path,
+        checkpoint_registry = registry,
+        resume = TRUE
+      )
+    ),
+    class = "dsprrr_mipro_fallback_warning"
   )
   expect_identical(length(seen_prompts), 5L)
   expect_match(seen_prompts[[3L]], "Guidance tip for candidate 2:")

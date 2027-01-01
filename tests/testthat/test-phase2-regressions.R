@@ -226,6 +226,20 @@ test_that("BootstrapFewShotWithRandomSearch and MIPROv2 accept numeric double se
     .llm = mock_llm,
     .cache = FALSE
   ))
+
+  tp_mipro <- MIPROv2(
+    metric = metric_exact_match(field = "a"),
+    auto = NULL,
+    num_candidates = 1L,
+    max_bootstrapped_demos = 0L,
+    max_labeled_demos = 1L,
+    seed = 42
+  )
+  # One trial never reaches a scheduled full evaluation, hence the warning.
+  expect_warning(
+    compile(mod, tp_mipro, train, .llm = mock_llm),
+    class = "dsprrr_mipro_fallback_warning"
+  )
 })
 
 test_that("GridSearchTeleprompter handles empty trainset gracefully", {

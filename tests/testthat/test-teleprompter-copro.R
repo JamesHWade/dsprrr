@@ -809,8 +809,8 @@ test_that("COPRO checkpoint resumes across failure scan, generation, and candida
   }
 
   dataset <- data.frame(
-    question = c("q1", "q2", "q3"),
-    answer = c("yes", "yes", "yes")
+    question = c("q1", "q2"),
+    answer = c("yes", "yes")
   )
   program <- module(signature("question -> answer", instructions = "Baseline"))
 
@@ -881,7 +881,7 @@ test_that("COPRO checkpoint resumes across failure scan, generation, and candida
   )
   tp_res <- make_optimizer(res_chats)
 
-  # Stage 1: stop mid-failure-scan (1 of 3 rows)
+  # Stage 1: stop mid-failure-scan (1 of 2 rows)
   p1 <- compile(
     program,
     tp_res,
@@ -897,7 +897,7 @@ test_that("COPRO checkpoint resumes across failure scan, generation, and candida
   expect_identical(res_chats$task_calls$n, 1L)
   expect_identical(res_chats$gen_calls$n, 0L)
 
-  # Stage 2: resume through failure scan (3) + baseline (3) + 1st generated candidate (provider call 7)
+  # Stage 2: resume through failure scan (2) + baseline (2) + 1st generated candidate (provider call 5)
   p2 <- compile(
     program,
     tp_res,
@@ -907,13 +907,13 @@ test_that("COPRO checkpoint resumes across failure scan, generation, and candida
       checkpoint_path = res_path,
       checkpoint_registry = res_registry,
       resume = TRUE,
-      max_provider_calls = 7L
+      max_provider_calls = 5L
     )
   )
   expect_identical(optimization_result(p2)$status, "partial")
   expect_identical(res_chats$gen_calls$n, 1L)
 
-  # Stage 3: resume into mid-candidate-1 evaluation (allow 2 more metric calls -> 8 total)
+  # Stage 3: resume into mid-candidate-1 evaluation (allow 1 more metric call -> 5 total)
   p3 <- compile(
     program,
     tp_res,
@@ -923,12 +923,12 @@ test_that("COPRO checkpoint resumes across failure scan, generation, and candida
       checkpoint_path = res_path,
       checkpoint_registry = res_registry,
       resume = TRUE,
-      max_metric_calls = 8L
+      max_metric_calls = 5L
     )
   )
   expect_identical(optimization_result(p3)$status, "partial")
   expect_identical(res_chats$gen_calls$n, 2L)
-  expect_identical(optimization_result(p3)$budget$metric_calls, 8L)
+  expect_identical(optimization_result(p3)$budget$metric_calls, 5L)
 
   # Stage 4: raise limits and finish
   resumed <- compile(
@@ -1132,7 +1132,7 @@ test_that("checkpointed COPRO preserves empty instructions on untouched composit
     instructions = ""
   ))
   pipe <- pipeline(step1, step2)
-  dataset <- tibble::tibble(x = c("a", "b"), answer = c("ok", "ok"))
+  dataset <- tibble::tibble(x = "a", answer = "ok")
 
   seen_step2_prompts <- character()
   make_task <- function() {
@@ -1191,6 +1191,7 @@ test_that("checkpointed COPRO preserves empty instructions on untouched composit
     "Extract key."
   )
   expect_identical(compiled$steps[[2L]]@module$signature@instructions, "")
+  expect_gt(length(seen_step2_prompts), 0L)
   # Candidate evaluation for step 1 must NOT inject fallback text into step 2
   expect_false(any(grepl(
     "Complete the task based on the given inputs.",
