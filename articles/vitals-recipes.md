@@ -49,10 +49,10 @@ task <- as_vitals_task(
 
 task$eval()
 #> ℹ Solving
-#> ✔ Solving [1.7s]
+#> ✔ Solving [1.8s]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [74ms]
+#> ✔ Scoring [71ms]
 #> 
 task$get_samples()
 #> # A tibble: 2 × 9
@@ -123,10 +123,10 @@ test_task <- as_vitals_task(
 
 test_task$eval()
 #> ℹ Solving
-#> ✔ Solving [813ms]
+#> ✔ Solving [760ms]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [57ms]
+#> ✔ Scoring [67ms]
 #> 
 
 test_task$get_samples()[c("target", "result", "score")]
@@ -186,10 +186,10 @@ task <- as_vitals_task(
 
 task$eval()
 #> ℹ Solving
-#> ✔ Solving [793ms]
+#> ✔ Solving [769ms]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [392ms]
+#> ✔ Scoring [227ms]
 #> 
 task$get_samples()
 #> # A tibble: 2 × 10
@@ -227,10 +227,10 @@ task <- as_vitals_task(
 
 task$eval()
 #> ℹ Solving
-#> ✔ Solving [782ms]
+#> ✔ Solving [802ms]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [63ms]
+#> ✔ Scoring [66ms]
 #> 
 task$get_samples()
 #> # A tibble: 2 × 9
@@ -279,7 +279,7 @@ task$eval()
 #> ✔ Solving [1.8s]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [98ms]
+#> ✔ Scoring [110ms]
 #> 
 
 samples <- task$get_samples()
@@ -344,16 +344,16 @@ for (name in c("basic", "cot")) {
   results[[name]] <- mean(task$get_samples()$score == "C")
 }
 #> ℹ Solving
-#> ✔ Solving [851ms]
+#> ✔ Solving [691ms]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [363ms]
+#> ✔ Scoring [229ms]
 #> 
 #> ℹ Solving
-#> ✔ Solving [798ms]
+#> ✔ Solving [807ms]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [387ms]
+#> ✔ Scoring [217ms]
 #> 
 
 tibble(variant = names(results), accuracy = unlist(results))
@@ -405,10 +405,10 @@ task <- as_vitals_task(
 
 task$eval()
 #> ℹ Solving
-#> ✔ Solving [3s]
+#> ✔ Solving [3.1s]
 #> 
 #> ℹ Scoring
-#> ✔ Scoring [154ms]
+#> ✔ Scoring [165ms]
 #> 
 
 scores <- task$get_samples()
@@ -472,8 +472,8 @@ wrap the matching vitals scorers as dsprrr metrics, so
 and
 [`compile()`](https://jameshwade.github.io/dsprrr/reference/compile.md)
 can use them. They take the expected answer from the data’s `target`
-column, return 1 or 0, and work with modules that have a single output
-field:
+column, or the one you name in `target_column`, return 1 or 0, and work
+with modules that have a single output field:
 
 ``` r
 
@@ -504,9 +504,9 @@ adapts other vitals-style scorers the same way.
 [`metric_model_graded_qa()`](https://jameshwade.github.io/dsprrr/reference/vitals_metrics.md)
 and
 [`metric_model_graded_fact()`](https://jameshwade.github.io/dsprrr/reference/vitals_metrics.md)
-exist too, but they currently show the grader the prediction as R list
-syntax and no question unless the data has an `input` column; for model
-grading, use
+exist too, but they show the grader the prediction as R list syntax, and
+no question unless `input_column` names the column that holds it; for
+model grading, use
 [`model_graded_qa()`](https://vitals.tidyverse.org/reference/scorer_model.html)
 in a vitals Task as shown above.
 

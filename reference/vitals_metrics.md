@@ -84,11 +84,15 @@ metric_detect_pattern(
   The ellmer Chat that grades, such as
   `ellmer::chat_openai(model = "gpt-6-luna")`. Required; see Details.
 
-- input_column, target_column, result_column:
+- input_column, target_column:
 
-  Column names passed to
-  [`as_dsprrr_metric()`](https://jameshwade.github.io/dsprrr/reference/as_dsprrr_metric.md).
-  Keep the defaults for vitals scorers.
+  Names of the data columns that hold the question and the expected
+  answer.
+
+- result_column:
+
+  Has no effect on the score. The prediction is always passed to the
+  scorer as `result`.
 
 - location:
 
@@ -115,12 +119,10 @@ A metric function `function(prediction, expected_row)`.
 
 ## Details
 
-The underlying vitals scorers read the expected answer from a `target`
-column, and the graded metrics also show the grader the question from an
-`input` column. Add those columns to your data, for example
-`transform(data, input = question, target = answer)`, and keep the
-default column arguments; see
-[`as_dsprrr_metric()`](https://jameshwade.github.io/dsprrr/reference/as_dsprrr_metric.md).
+The expected answer comes from the data's `target` column, and the
+graded metrics also show the grader the question from its `input`
+column. If your data uses other names, pass them, for example
+`metric_detect_includes(target_column = "answer")`.
 
 The graded metrics need `scorer_chat`: outside a vitals `Task`, there is
 no solver chat for vitals to fall back on.

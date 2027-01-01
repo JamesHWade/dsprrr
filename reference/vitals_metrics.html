@@ -189,9 +189,14 @@ grader's reply.</p></dd>
 <code>ellmer::chat_openai(model = "gpt-6-luna")</code>. Required; see Details.</p></dd>
 
 
-<dt id="arg-input-column-target-column-result-column">input_column, target_column, result_column<a class="anchor" aria-label="anchor" href="#arg-input-column-target-column-result-column"></a></dt>
-<dd><p>Column names passed to
-<code><a href="as_dsprrr_metric.html">as_dsprrr_metric()</a></code>. Keep the defaults for vitals scorers.</p></dd>
+<dt id="arg-input-column-target-column">input_column, target_column<a class="anchor" aria-label="anchor" href="#arg-input-column-target-column"></a></dt>
+<dd><p>Names of the data columns that hold the
+question and the expected answer.</p></dd>
+
+
+<dt id="arg-result-column">result_column<a class="anchor" aria-label="anchor" href="#arg-result-column"></a></dt>
+<dd><p>Has no effect on the score. The prediction is always
+passed to the scorer as <code>result</code>.</p></dd>
 
 
 <dt id="arg-location">location<a class="anchor" aria-label="anchor" href="#arg-location"></a></dt>
@@ -219,11 +224,10 @@ at least one (<code>FALSE</code>, the default).</p></dd>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>The underlying vitals scorers read the expected answer from a <code>target</code>
-column, and the graded metrics also show the grader the question from an
-<code>input</code> column. Add those columns to your data, for example
-<code>transform(data, input = question, target = answer)</code>, and keep the default
-column arguments; see <code><a href="as_dsprrr_metric.html">as_dsprrr_metric()</a></code>.</p>
+    <p>The expected answer comes from the data's <code>target</code> column, and the graded
+metrics also show the grader the question from its <code>input</code> column. If your
+data uses other names, pass them, for example
+<code>metric_detect_includes(target_column = "answer")</code>.</p>
 <p>The graded metrics need <code>scorer_chat</code>: outside a vitals <code>Task</code>, there is no
 solver chat for vitals to fall back on.</p>
     </div>

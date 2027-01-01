@@ -108,6 +108,11 @@
   [`summarize_traces()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces.md),
   [`session_cost()`](https://jameshwade.github.io/dsprrr/reference/session_cost.md)
   and optimizer usage caps therefore include them.
+- `metric_detect_*()` and `metric_model_graded_*()` now work when
+  `input_column` or `target_column` names another data column. The
+  graded metrics also ask for `scorer_chat` when it is missing, instead
+  of failing later with “attempt to apply non-function”
+  ([\#369](https://github.com/JamesHWade/dsprrr/issues/369)).
 - [`run_stream()`](https://jameshwade.github.io/dsprrr/reference/run_stream.md)
   delivers completed fields for adapters. Raw streams reject adapters
   before contacting the model
