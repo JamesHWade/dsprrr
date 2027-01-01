@@ -324,50 +324,13 @@ test_that("run_async RLM executes async fallback extraction when max_iterations 
   expect_identical(outcome$value$metadata[counters], sync$metadata[counters])
 })
 
-test_that("run_async RLM supports overlapping concurrent invocations and cleans up on error", {
+test_that("run_async RLM cleans up on error and rejects caller-owned runners", {
   skip_if_not_installed("promises")
   skip_if_not_installed("later")
   skip_if_not_installed("callr")
   local_reset_cache()
   configure_cache(enable = FALSE)
   withr::defer(configure_cache(enable = TRUE))
-
-  mod <- rlm_module(
-    "tag -> answer: string",
-    interpreter_factory = function() {
-      r_code_runner(timeout = 10, persistent = TRUE)
-    },
-    max_iterations = 2L,
-    max_llm_calls = 0L
-  )
-
-  async_chat <- rlm_async_mock_chat(
-    function(prompt, type) {
-      list(
-        reasoning = "Submit the isolated tag",
-        code = "SUBMIT(answer = paste0('tag:', .context$tag))"
-      )
-    },
-    delay = 0.03
-  )
-
-  p1 <- run_async(
-    mod,
-    tag = "alpha",
-    .llm = async_chat,
-    .return_format = "structured"
-  )
-  p2 <- run_async(
-    mod,
-    tag = "beta",
-    .llm = async_chat,
-    .return_format = "structured"
-  )
-  both <- rlm_async_test_settle(promises::promise_all(p1, p2))
-
-  expect_null(both$error)
-  expect_identical(both$value[[1L]]$output, list(answer = "tag:alpha"))
-  expect_identical(both$value[[2L]]$output, list(answer = "tag:beta"))
 
   # Error path shuts down invocation-owned runner cleanly
   shutdowns <- 0L
@@ -399,7 +362,7 @@ test_that("run_async RLM supports overlapping concurrent invocations and cleans 
   withr::defer(owned_runner$shutdown())
   owned_mod <- rlm_module("tag -> answer: string", runner = owned_runner)
   expect_error(
-    run_async(owned_mod, tag = "x", .llm = async_chat),
+    run_async(owned_mod, tag = "x", .llm = failing_chat),
     class = "dsprrr_interpreter_concurrency_unsafe"
   )
 })
@@ -540,6 +503,8 @@ test_that("run_async RLM preserves custom predictor children, applies child runt
   )
   both <- rlm_async_test_settle(promises::promise_all(p_a, p_b))
   expect_null(both$error)
+  expect_identical(both$value[[1L]]$output, list(answer = "alpha"))
+  expect_identical(both$value[[2L]]$output, list(answer = "beta"))
   expect_length(conc_mod$state$traces, 2L)
 
   # Each trace's trace_context must match its own output (alpha <-> req-alpha, beta <-> req-beta)

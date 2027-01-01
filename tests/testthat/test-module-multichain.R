@@ -36,17 +36,6 @@ create_mock_module <- function(
 # MultiChainComparisonModule Tests
 # ============================================================================
 
-test_that("MultiChainComparisonModule class exists", {
-  expect_true(R6::is.R6Class(MultiChainComparisonModule))
-})
-
-test_that("multi_chain_comparison creates MultiChainComparisonModule", {
-  mcc <- multi_chain_comparison("question -> answer")
-
-  expect_s3_class(mcc, "MultiChainComparisonModule")
-  expect_s3_class(mcc, "Module")
-})
-
 test_that("multi_chain_comparison uses default M of 3", {
   mcc <- multi_chain_comparison("question -> answer")
   expect_equal(mcc$M, 3L)
@@ -82,26 +71,7 @@ test_that("multi_chain_comparison accepts custom inner module", {
     inner_module = inner
   )
 
-  expect_identical(mcc$inner_module, inner)
-})
-
-test_that("module factory creates MultiChainComparisonModule with type='multichain'", {
-  sig <- signature("question -> answer")
-  mcc <- multi_chain_comparison(sig, M = 4)
-
-  expect_s3_class(mcc, "MultiChainComparisonModule")
-  expect_equal(mcc$M, 4L)
-})
-
-test_that("MultiChainComparisonModule has correct structure", {
-  # Test structure without forward execution (needs real LLM)
-  mcc <- multi_chain_comparison("question -> answer", M = 2)
-
-  # Check structure
-  expect_s3_class(mcc, "MultiChainComparisonModule")
-  expect_equal(mcc$M, 2L)
-  expect_true(!is.null(mcc$inner_module))
-  expect_true(!is.null(mcc$comparison_template))
+  expect_true(identical(mcc$inner_module, inner))
 })
 
 test_that("MultiChainComparisonModule get_attempts returns tibble", {
@@ -118,8 +88,10 @@ test_that("MultiChainComparisonModule get_attempts returns tibble", {
 test_that("MultiChainComparisonModule print works", {
   mcc <- multi_chain_comparison("question -> answer", M = 5)
 
-  expect_invisible(print(mcc))
-  expect_s3_class(mcc, "MultiChainComparisonModule")
+  output <- cli::cli_fmt(expect_invisible(print(mcc)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "MultiChainComparisonModule", fixed = TRUE)
+  expect_match(output, "M: 5 reasoning chains", fixed = TRUE)
 })
 
 test_that("MultiChainComparisonModule reset_copy creates fresh module", {
@@ -239,7 +211,7 @@ test_that("MultiChainComparisonModule works with chain_of_thought inner module",
   )
 
   expect_s3_class(mcc, "MultiChainComparisonModule")
-  expect_identical(mcc$inner_module, cot)
+  expect_true(identical(mcc$inner_module, cot))
 })
 
 test_that("MultiChainComparisonModule signature matches inner", {

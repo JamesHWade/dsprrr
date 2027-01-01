@@ -28,60 +28,11 @@ create_mock_pot_llm <- function(code_responses = list()) {
 # Factory Function Tests
 # ============================================================================
 
-test_that("program_of_thought requires runner", {
-  expect_error(
-    program_of_thought("question -> answer"),
-    "Code execution requires an explicit runner"
-  )
-})
-
 test_that("program_of_thought validates runner type", {
   expect_error(
     program_of_thought("question -> answer", runner = "not a runner"),
     "runner must implement the dsprrr code-runner protocol"
   )
-})
-
-test_that("program_of_thought creates ProgramOfThoughtModule", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  pot <- program_of_thought("question -> answer", runner = runner)
-
-  expect_s3_class(pot, "ProgramOfThoughtModule")
-  expect_s3_class(pot, "Module")
-})
-
-test_that("program_of_thought accepts string signature", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  pot <- program_of_thought("context, question -> answer", runner = runner)
-
-  expect_equal(length(pot$signature@inputs), 2)
-})
-
-test_that("program_of_thought accepts Signature object", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  sig <- signature("question -> answer")
-  pot <- program_of_thought(sig, runner = runner)
-
-  expect_s3_class(pot, "ProgramOfThoughtModule")
-})
-
-test_that("program_of_thought respects max_iters", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  pot <- program_of_thought(
-    "question -> answer",
-    runner = runner,
-    max_iters = 5
-  )
-
-  expect_equal(pot$max_iters, 5L)
 })
 
 test_that("ProgramOfThought validates bounds and runner at both layers", {
@@ -124,30 +75,6 @@ test_that("program_of_thought respects extract_answer", {
 # Module Structure Tests
 # ============================================================================
 
-test_that("ProgramOfThoughtModule has correct fields", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  pot <- program_of_thought("question -> answer", runner = runner)
-
-  expect_true(!is.null(pot$runner))
-  expect_true(!is.null(pot$max_iters))
-  expect_true(!is.null(pot$extract_answer))
-  expect_true(!is.null(pot$signature))
-})
-
-test_that("ProgramOfThoughtModule get_executions returns list", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  pot <- program_of_thought("question -> answer", runner = runner)
-
-  executions <- pot$get_executions()
-
-  expect_type(executions, "list")
-  expect_length(executions, 0) # No executions yet
-})
-
 test_that("ProgramOfThoughtModule reset_copy creates fresh module", {
   skip_if_not_installed("callr")
 
@@ -171,38 +98,16 @@ test_that("ProgramOfThoughtModule print works", {
   runner <- r_code_runner(timeout = 5)
   pot <- program_of_thought("question -> answer", runner = runner)
 
-  expect_invisible(print(pot))
+  output <- cli::cli_fmt(expect_invisible(print(pot)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "ProgramOfThoughtModule", fixed = TRUE)
+  expect_match(output, "Signature: question -> answer", fixed = TRUE)
+  expect_match(output, "Runner: callr (caller-owned)", fixed = TRUE)
 })
 
 # ============================================================================
 # Forward Execution Tests
 # ============================================================================
-
-test_that("ProgramOfThoughtModule forward executes generated code", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10)
-  pot <- program_of_thought(
-    "question -> answer",
-    runner = runner,
-    extract_answer = FALSE
-  )
-
-  # Mock LLM that generates simple code
-  mock_llm <- create_mock_pot_llm(list(
-    list(code = "2 + 2", explanation = "Adding numbers")
-  ))
-
-  result <- pot$forward(
-    list(question = "What is 2+2?"),
-    .llm = mock_llm,
-    .cache = FALSE
-  )
-
-  expect_s3_class(result, "tbl_df")
-  expect_true("output" %in% names(result))
-  expect_true("metadata" %in% names(result))
-})
 
 test_that("ProgramOfThoughtModule uses context correctly", {
   skip_if_not_installed("callr")
@@ -288,33 +193,6 @@ test_that("ProgramOfThoughtModule fails after max_iters", {
     ),
     "failed after 2 iterations"
   )
-})
-
-test_that("ProgramOfThoughtModule stores execution history", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10)
-  pot <- program_of_thought(
-    "question -> answer",
-    runner = runner,
-    extract_answer = FALSE
-  )
-
-  mock_llm <- create_mock_pot_llm(list(
-    list(code = "100", explanation = "Return 100")
-  ))
-
-  pot$forward(
-    list(question = "Give me 100"),
-    .llm = mock_llm,
-    .cache = FALSE
-  )
-
-  executions <- pot$get_executions()
-
-  expect_length(executions, 1)
-  expect_true("iterations" %in% names(executions[[1]]))
-  expect_true(executions[[1]]$success)
 })
 
 test_that("ProgramOfThoughtModule handles data frame input", {
@@ -453,7 +331,7 @@ test_that("ProgramOfThought caches generation and repair but reruns code", {
 # Metadata Tests
 # ============================================================================
 
-test_that("ProgramOfThoughtModule returns correct metadata", {
+test_that("ProgramOfThoughtModule returns metadata and execution history", {
   skip_if_not_installed("callr")
 
   runner <- r_code_runner(timeout = 10)
@@ -462,6 +340,7 @@ test_that("ProgramOfThoughtModule returns correct metadata", {
     runner = runner,
     extract_answer = FALSE
   )
+  expect_identical(pot$get_executions(), list())
 
   mock_llm <- create_mock_pot_llm(list(
     list(code = "pi", explanation = "Return pi")
@@ -473,14 +352,19 @@ test_that("ProgramOfThoughtModule returns correct metadata", {
     .cache = FALSE
   )
 
+  expect_s3_class(result, "tbl_df")
   metadata <- result$metadata[[1]]
-
   expect_equal(metadata$model, "program_of_thought")
   expect_true(metadata$success)
-  expect_true("iterations" %in% names(metadata))
-  expect_true("final_code" %in% names(metadata))
-  expect_true("duration_ms" %in% names(metadata))
-  expect_true("execution_result" %in% names(metadata))
+  expect_equal(metadata$iterations, 1)
+  expect_equal(metadata$final_code, "pi")
+  expect_gte(metadata$duration_ms, 0)
+  expect_equal(metadata$execution_result, pi)
+
+  executions <- pot$get_executions()
+  expect_length(executions, 1)
+  expect_length(executions[[1]]$iterations, 1)
+  expect_true(executions[[1]]$success)
 })
 
 # ============================================================================

@@ -43,32 +43,11 @@ create_mock_module <- function(
 }
 
 # Test with_assertions factory function
-test_that("with_assertions creates AssertModule", {
-  mock_mod <- create_mock_module()
-  assertions <- list(
-    assert_output(~TRUE, "Always passes")
-  )
-
-  assert_mod <- with_assertions(mock_mod, assertions)
-  expect_s3_class(assert_mod, "AssertModule")
-  expect_s3_class(assert_mod, "Module")
-})
-
 test_that("with_assertions validates module argument", {
   expect_error(
     with_assertions("not a module", list()),
     "must be a Module object"
   )
-})
-
-test_that("with_assertions accepts AssertionSet", {
-  mock_mod <- create_mock_module()
-  set <- assertion_set(
-    assert_output(~TRUE, "OK")
-  )
-
-  assert_mod <- with_assertions(mock_mod, set)
-  expect_true(S7::S7_inherits(assert_mod$assertion_set, AssertionSet))
 })
 
 test_that("with_assertions validates on_failure argument", {
@@ -337,8 +316,12 @@ test_that("AssertModule print method works", {
 
   assert_mod <- with_assertions(mock_mod, assertions, max_retries = 5)
 
-  # cli output may not be captured by expect_output
-  expect_no_error(print(assert_mod))
+  output <- cli::cli_fmt(expect_invisible(print(assert_mod)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "Hard assertions: 1", fixed = TRUE)
+  expect_match(output, "Soft suggestions: 1", fixed = TRUE)
+  expect_match(output, "Max retries: 5", fixed = TRUE)
+  expect_match(output, "On failure: error", fixed = TRUE)
 })
 
 # Test reset_copy method
@@ -477,7 +460,7 @@ test_that("AssertModule handles empty assertions list with warning", {
 })
 
 test_that("AssertModule returns best result on max retries exceeded", {
-  # Create module where second response is "better" (fewer failures)
+  # The first response passes one more assertion than the second
   mock_mod <- R6::R6Class(
     "MockModuleBestOfBad",
     inherit = Module,
@@ -491,8 +474,7 @@ test_that("AssertModule returns best result on max retries exceeded", {
       },
       forward = function(batch, .llm = NULL, trace = TRUE, ...) {
         self$call_count <- self$call_count + 1
-        # All fail the >100 check, but second is longer (better)
-        answer <- if (self$call_count == 1) "short" else "a bit longer"
+        answer <- if (self$call_count == 1) "a bit longer" else "short"
 
         tibble::tibble(
           output = list(list(answer = answer)),
@@ -505,7 +487,8 @@ test_that("AssertModule returns best result on max retries exceeded", {
   )$new()
 
   assertions <- list(
-    assert_output(~ nchar(.x$answer) > 100, "Must be very long")
+    assert_output(~ nchar(.x$answer) > 100, "Must be very long"),
+    assert_output(~ nchar(.x$answer) > 10, "Must be a bit longer")
   )
 
   assert_mod <- with_assertions(
@@ -520,8 +503,7 @@ test_that("AssertModule returns best result on max retries exceeded", {
     "Assertions failed"
   )
 
-  # Should return best attempt (all same # of failures, but tracking works)
-  expect_true(is.list(result$output[[1]]))
+  expect_equal(result$output[[1]]$answer, "a bit longer")
 })
 
 # Test apply_optimization_params

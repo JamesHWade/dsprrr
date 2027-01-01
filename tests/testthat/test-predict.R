@@ -39,7 +39,7 @@ test_that("predict.Module forwards .llm through the canonical dataset path", {
     .progress = FALSE
   )
 
-  expect_identical(forwarded$llm, explicit_chat)
+  expect_true(identical(forwarded$llm, explicit_chat))
   expect_identical(forwarded$dots, list(.progress = FALSE))
   expect_s3_class(result, "tbl_df")
   expect_identical(
@@ -164,11 +164,10 @@ test_that("PredictModule print method works", {
     template = "Text: {text}"
   )
 
-  output <- capture.output(print(pred), type = "message")
-  # Check for headers - they appear in message output
-  expect_true(any(grepl("PredictModule", output, fixed = TRUE)))
-  expect_true(any(grepl("Signature", output, fixed = TRUE)))
-  expect_true(any(grepl("Template", output, fixed = TRUE)))
+  output <- cli::cli_fmt(print(pred))
+  expect_match(output, "PredictModule", fixed = TRUE, all = FALSE)
+  expect_match(output, "Classify the text", fixed = TRUE, all = FALSE)
+  expect_match(output, "Text: {text}", fixed = TRUE, all = FALSE)
 })
 
 test_that("PredictModule with empty template works", {

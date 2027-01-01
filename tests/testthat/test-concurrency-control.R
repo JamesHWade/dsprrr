@@ -497,12 +497,14 @@ test_that("mirai enforces actual peak concurrency for N one and two", {
   skip_if_not_installed("mirai")
   skip_if(nzchar(Sys.getenv("R_COVR")), "mirai workers interfere with covr")
 
+  # One row more than the limit is enough to expose an extra active row. Rows
+  # stay slow so that staggered worker startup cannot hide the overlap.
   run_with <- function(workers) {
     mod <- module(signature("text -> answer"))
     mod$chat <- concurrency_test_slow_chat(delay = 1)
     run(
       mod,
-      text = c("a", "b", "c", "d"),
+      text = letters[seq_len(workers + 1L)],
       .concurrency = concurrency_control(
         backend = "mirai",
         max_active = workers,

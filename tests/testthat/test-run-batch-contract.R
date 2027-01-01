@@ -349,8 +349,8 @@ test_that("composite rows isolate child Chats and fall back to the root Chat", {
   }
   single <- predict_rows("one")
   expect_identical(single$.metadata[[1]]$models, c("root", child$get_model()))
-  expect_identical(program$chat, root)
-  expect_identical(program$steps[[2]]@module$chat, child)
+  expect_true(identical(program$chat, root))
+  expect_true(identical(program$steps[[2]]@module$chat, child))
   expect_identical(child$get_turns(), baseline)
   expect_identical(get_default_chat()$get_model(), "default")
 })
@@ -1683,62 +1683,10 @@ test_that("native ellmer row chats preserve baseline while traces keep deltas", 
   )
 })
 
-test_that("mirai workers return records committed by the parent in row order", {
-  skip_if_not_installed("mirai")
-  skip_if(nzchar(Sys.getenv("R_COVR")), "mirai workers interfere with covr")
-  current <- mirai::daemons(NULL)
-  if (is.null(current) || current == 0L) {
-    mirai::daemons(n = 1L)
-    withr::defer(mirai::daemons(0L))
-  }
-
-  mod <- module(signature("text -> answer"))
-  mod$chat <- new_test_chat(
-    chat_structured = function(prompt, ...) {
-      list(answer = paste0("worker:", as.character(prompt)))
-    }
-  )
-  result <- run(
-    mod,
-    text = c("one", "two"),
-    .concurrency = concurrency_control(
-      backend = "mirai",
-      max_active = 2L,
-      # Allow cold worker startup on slow CI; deadlines have dedicated tests.
-      total_timeout = 30
-    ),
-    .return_format = "structured",
-    .progress = FALSE,
-    .cache = FALSE
-  )
-
-  expect_true(grepl("one", result[[1]]$output$answer, fixed = TRUE))
-  expect_true(grepl("two", result[[2]]$output$answer, fixed = TRUE))
-  expect_length(mod$state$traces, 2L)
-  expect_identical(
-    vapply(
-      mod$state$traces,
-      function(trace) trace$metadata$batch_index,
-      integer(1)
-    ),
-    1:2
-  )
-  expect_true(all(vapply(
-    mod$state$traces,
-    function(trace) identical(trace$metadata$backend, "mirai"),
-    logical(1)
-  )))
-})
-
 test_that("mirai row failures retain ordered parent traces and error metadata", {
   clear_prompt_history()
   skip_if_not_installed("mirai")
   skip_if(nzchar(Sys.getenv("R_COVR")), "mirai workers interfere with covr")
-  current <- mirai::daemons(NULL)
-  if (is.null(current) || current == 0L) {
-    mirai::daemons(n = 1L)
-    withr::defer(mirai::daemons(0L))
-  }
 
   mod <- module(signature("text -> answer"))
   mod$chat <- new_test_chat(
@@ -1787,6 +1735,11 @@ test_that("mirai row failures retain ordered parent traces and error metadata", 
     ),
     1:3
   )
+  expect_true(all(vapply(
+    mod$state$traces,
+    function(trace) identical(trace$metadata$backend, "mirai"),
+    logical(1)
+  )))
   expect_match(
     mod$state$traces[[2]]$metadata$error,
     "mirai provider row failed"
@@ -1969,11 +1922,6 @@ test_that("mirai accepts valid optional NULL responses at its boundary", {
 
 test_that("mirai timeouts stop tasks and commit typed elapsed failures", {
   skip_if_not_installed("mirai")
-  current <- mirai::daemons(NULL)
-  if (is.null(current) || current == 0L) {
-    mirai::daemons(n = 1L)
-    withr::defer(mirai::daemons(0L))
-  }
   clear_prompt_history()
 
   stops <- new.env(parent = emptyenv())

@@ -39,60 +39,11 @@ create_mock_codeact_llm <- function(responses = list()) {
 # Factory Function Tests
 # ============================================================================
 
-test_that("code_act requires runner", {
-  expect_error(
-    code_act("question -> answer"),
-    "CodeAct requires an explicit runner"
-  )
-})
-
 test_that("code_act validates runner type", {
   expect_error(
     code_act("question -> answer", runner = "not a runner"),
     "runner must implement the dsprrr code-runner protocol"
   )
-})
-
-test_that("code_act creates CodeActModule", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  agent <- code_act("question -> answer", runner = runner)
-
-  expect_s3_class(agent, "CodeActModule")
-  expect_s3_class(agent, "Module")
-})
-
-test_that("code_act accepts string signature", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  agent <- code_act("context, question -> answer", runner = runner)
-
-  expect_equal(length(agent$signature@inputs), 2)
-})
-
-test_that("code_act accepts Signature object", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  sig <- signature("question -> answer")
-  agent <- code_act(sig, runner = runner)
-
-  expect_s3_class(agent, "CodeActModule")
-})
-
-test_that("code_act respects max_iterations", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  agent <- code_act(
-    "question -> answer",
-    runner = runner,
-    max_iterations = 20
-  )
-
-  expect_equal(agent$max_iterations, 20L)
 })
 
 test_that("CodeAct validates iteration limits at both construction layers", {
@@ -215,28 +166,6 @@ test_that("CodeAct ignores inherited tool turns from a cloned chat", {
   expect_identical(result$output[[1L]]$answer, "done")
 })
 
-test_that("code_act accepts tools list", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-
-  # Create a simple tool using current ellmer API
-  mock_tool <- ellmer::tool(
-    fun = function(x) paste("result:", x),
-    description = "A test tool",
-    arguments = list(x = ellmer::type_string())
-  )
-
-  agent <- code_act(
-    "question -> answer",
-    tools = list(test = mock_tool),
-    runner = runner
-  )
-
-  expect_equal(length(agent$tools), 1)
-  expect_true("test" %in% names(agent$tools))
-})
-
 test_that("CodeAct rejects an unnamespaced ToolDef class", {
   bare_tool <- \(x) x
   class(bare_tool) <- c("ToolDef", "function")
@@ -252,18 +181,6 @@ test_that("CodeAct rejects an unnamespaced ToolDef class", {
 # ============================================================================
 # Module Structure Tests
 # ============================================================================
-
-test_that("CodeActModule has correct fields", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  agent <- code_act("question -> answer", runner = runner)
-
-  expect_true(!is.null(agent$tools))
-  expect_true(!is.null(agent$runner))
-  expect_true(!is.null(agent$max_iterations))
-  expect_true(!is.null(agent$signature))
-})
 
 test_that("CodeAct protects its runner tool namespace", {
   skip_if_not_installed("callr")
@@ -340,18 +257,6 @@ test_that("CodeAct protects its runner tool namespace", {
   }
 })
 
-test_that("CodeActModule get_trajectories returns list", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 5)
-  agent <- code_act("question -> answer", runner = runner)
-
-  trajectories <- agent$get_trajectories()
-
-  expect_type(trajectories, "list")
-  expect_length(trajectories, 0) # No trajectories yet
-})
-
 test_that("CodeActModule reset_copy creates fresh module", {
   skip_if_not_installed("callr")
 
@@ -375,34 +280,16 @@ test_that("CodeActModule print works", {
   runner <- r_code_runner(timeout = 5)
   agent <- code_act("question -> answer", runner = runner)
 
-  expect_invisible(print(agent))
+  output <- cli::cli_fmt(expect_invisible(print(agent)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "CodeActModule", fixed = TRUE)
+  expect_match(output, "Signature: question -> answer", fixed = TRUE)
+  expect_match(output, "Runner: callr (caller-owned)", fixed = TRUE)
 })
 
 # ============================================================================
 # Forward Execution Tests
 # ============================================================================
-
-test_that("CodeActModule forward returns tibble", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10)
-  agent <- code_act(
-    "question -> answer",
-    runner = runner
-  )
-
-  mock_llm <- create_mock_codeact_llm(list("42"))
-
-  result <- agent$forward(
-    list(question = "What is the answer?"),
-    .llm = mock_llm,
-    .cache = FALSE
-  )
-
-  expect_s3_class(result, "tbl_df")
-  expect_true("output" %in% names(result))
-  expect_true("metadata" %in% names(result))
-})
 
 test_that("CodeActModule handles data frame input", {
   skip_if_not_installed("callr")
@@ -420,29 +307,6 @@ test_that("CodeActModule handles data frame input", {
 
   expect_s3_class(result, "tbl_df")
   expect_true(result$metadata[[1]]$iterations >= 1)
-})
-
-test_that("CodeActModule stores trajectory", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10)
-  agent <- code_act(
-    "question -> answer",
-    runner = runner
-  )
-
-  mock_llm <- create_mock_codeact_llm(list("The answer is 42"))
-
-  agent$forward(
-    list(question = "What is the answer?"),
-    .llm = mock_llm
-  )
-
-  trajectories <- agent$get_trajectories()
-
-  expect_length(trajectories, 1)
-  expect_true("trajectory" %in% names(trajectories[[1]]))
-  expect_true("iterations" %in% names(trajectories[[1]]))
 })
 
 test_that("CodeActModule respects trace=FALSE", {
@@ -466,7 +330,7 @@ test_that("CodeActModule respects trace=FALSE", {
 # Metadata Tests
 # ============================================================================
 
-test_that("CodeActModule returns correct metadata", {
+test_that("CodeActModule returns the answer, metadata, and trajectory", {
   skip_if_not_installed("callr")
 
   runner <- r_code_runner(timeout = 10)
@@ -474,22 +338,26 @@ test_that("CodeActModule returns correct metadata", {
     "question -> answer",
     runner = runner
   )
-
-  mock_llm <- create_mock_codeact_llm(list("42"))
+  expect_identical(agent$get_trajectories(), list())
 
   result <- agent$forward(
-    list(question = "What?"),
-    .llm = mock_llm
+    list(question = "What is the answer?"),
+    .llm = create_mock_codeact_llm(list("The answer is 42"))
   )
 
-  metadata <- result$metadata[[1]]
+  expect_s3_class(result, "tbl_df")
+  expect_equal(result$output[[1]]$answer, "The answer is 42")
 
+  metadata <- result$metadata[[1]]
   expect_equal(metadata$model, "codeact")
-  expect_true("iterations" %in% names(metadata))
-  expect_true("trajectory_length" %in% names(metadata))
-  expect_true("duration_ms" %in% names(metadata))
-  expect_true("tools_available" %in% names(metadata))
-  expect_true("execute_r_code" %in% metadata$tools_available)
+  expect_equal(metadata$iterations, 1)
+  expect_gte(metadata$duration_ms, 0)
+  expect_equal(unname(metadata$tools_available), "execute_r_code")
+
+  trajectories <- agent$get_trajectories()
+  expect_length(trajectories, 1)
+  expect_equal(trajectories[[1]]$iterations, 1)
+  expect_length(trajectories[[1]]$trajectory, metadata$trajectory_length)
 })
 
 # ============================================================================
@@ -520,21 +388,6 @@ test_that("code_act() requires a runner", {
 # ============================================================================
 # Tool Building Tests
 # ============================================================================
-
-test_that("CodeActModule includes execute_r_code tool", {
-  skip_if_not_installed("callr")
-
-  runner <- r_code_runner(timeout = 10)
-  agent <- code_act(
-    "question -> answer",
-    runner = runner
-  )
-
-  # Access private method to check tools
-  tools <- agent$.__enclos_env__$private$build_tools(list(x = 1))
-
-  expect_true("execute_r_code" %in% names(tools))
-})
 
 test_that("CodeActModule preserves user tools", {
   skip_if_not_installed("callr")

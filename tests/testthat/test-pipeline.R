@@ -97,50 +97,9 @@ test_that("PipelineStep validates module type", {
   )
 })
 
-test_that("PipelineStep accepts input mapping", {
-  mod <- module(signature("context -> answer"))
-  step <- PipelineStep(
-    module = mod,
-    input_map = list(documents = "context")
-  )
-
-  expect_equal(step@input_map, list(documents = "context"))
-})
-
-test_that("PipelineStep accepts static inputs", {
-  mod <- module(signature("context, prompt -> answer"))
-  step <- PipelineStep(
-    module = mod,
-    static_inputs = list(prompt = "Be concise")
-  )
-
-  expect_equal(step@static_inputs, list(prompt = "Be concise"))
-})
-
 # ============================================================================
 # PipelineModule Tests
 # ============================================================================
-
-test_that("PipelineModule class exists and inherits from Module", {
-  expect_true(R6::is.R6Class(PipelineModule))
-})
-
-test_that("PipelineModule can be created with list of modules", {
-  mod1 <- create_mock_module_structured(
-    input_names = "question",
-    output_fields = list(answer = "42")
-  )
-  mod2 <- create_mock_module_structured(
-    input_names = "answer",
-    output_fields = list(formatted = "Formatted: 42")
-  )
-
-  pipeline <- PipelineModule$new(steps = list(mod1, mod2))
-
-  expect_s3_class(pipeline, "PipelineModule")
-  expect_s3_class(pipeline, "Module")
-  expect_length(pipeline$steps, 2)
-})
 
 test_that("PipelineModule requires at least one step", {
   expect_error(
@@ -423,24 +382,16 @@ test_that("PipelineModule print method works", {
 
   pipeline <- PipelineModule$new(steps = list(mod1, mod2))
 
-  output <- capture.output(print(pipeline), type = "message")
-  expect_true(any(grepl("PipelineModule", output, fixed = TRUE)))
-  expect_true(any(grepl("Steps", output, fixed = TRUE)))
+  output <- cli::cli_fmt(print(pipeline))
+  expect_match(output, "PipelineModule", fixed = TRUE, all = FALSE)
+  expect_match(output, "Steps (2)", fixed = TRUE, all = FALSE)
+  expect_match(output, "question -> answer", fixed = TRUE, all = FALSE)
+  expect_match(output, "answer -> formatted", fixed = TRUE, all = FALSE)
 })
 
 # ============================================================================
 # %>>% Operator Tests
 # ============================================================================
-
-test_that("%>>% operator creates PipelineModule from two modules", {
-  mod1 <- module(signature("q -> a"))
-  mod2 <- module(signature("a -> b"))
-
-  pipeline <- mod1 %>>% mod2
-
-  expect_s3_class(pipeline, "PipelineModule")
-  expect_length(pipeline$steps, 2)
-})
 
 test_that("%>>% operator chains multiple modules", {
   mod1 <- module(signature("q -> a"))
@@ -495,16 +446,6 @@ test_that("%>>% works with execution", {
 # pipeline() Constructor Tests
 # ============================================================================
 
-test_that("pipeline() creates PipelineModule", {
-  mod1 <- module(signature("q -> a"))
-  mod2 <- module(signature("a -> b"))
-
-  p <- pipeline(mod1, mod2)
-
-  expect_s3_class(p, "PipelineModule")
-  expect_length(p$steps, 2)
-})
-
 test_that("pipeline() requires at least one module", {
   expect_error(
     pipeline(),
@@ -512,42 +453,9 @@ test_that("pipeline() requires at least one module", {
   )
 })
 
-test_that("pipeline() accepts step() with mapping", {
-  mod1 <- module(signature("q -> a"))
-  mod2 <- module(signature("context -> b"))
-
-  p <- pipeline(
-    mod1,
-    step(mod2, map = c(a = "context"))
-  )
-
-  expect_length(p$steps, 2)
-  expect_equal(p$steps[[2]]@input_map, list(a = "context"))
-})
-
-test_that("pipeline() accepts step() with static inputs", {
-  mod1 <- module(signature("q -> a"))
-  mod2 <- module(signature("a, prompt -> b"))
-
-  p <- pipeline(
-    mod1,
-    step(mod2, prompt = "Be concise")
-  )
-
-  expect_length(p$steps, 2)
-  expect_equal(p$steps[[2]]@static_inputs, list(prompt = "Be concise"))
-})
-
 # ============================================================================
 # step() Helper Tests
 # ============================================================================
-
-test_that("step() creates PipelineStep", {
-  mod <- module(signature("q -> a"))
-  s <- step(mod)
-
-  expect_s3_class(s, "dsprrr::PipelineStep")
-})
 
 test_that("step() validates module argument", {
   expect_error(

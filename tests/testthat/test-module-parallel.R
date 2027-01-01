@@ -249,8 +249,26 @@ test_that("parallel() executes branches concurrently via mirai backend", {
   skip_if_not_installed("mirai")
   local_reset_cache()
 
-  b1 <- module_fn("x -> a", function(x) list(a = paste0("first:", x)))
-  b2 <- module_fn("x -> b", function(x) list(b = paste0("second:", x)))
+  # Each branch waits for the other to start, so sequential execution fails.
+  dir <- withr::local_tempdir()
+  meet <- function(own, other) {
+    file.create(file.path(dir, own))
+    deadline <- Sys.time() + 20
+    while (!file.exists(file.path(dir, other))) {
+      if (Sys.time() > deadline) {
+        stop("branch ", other, " never started")
+      }
+      Sys.sleep(0.01)
+    }
+  }
+  b1 <- module_fn("x -> a", function(x) {
+    meet("first", "second")
+    list(a = paste0("first:", x))
+  })
+  b2 <- module_fn("x -> b", function(x) {
+    meet("second", "first")
+    list(b = paste0("second:", x))
+  })
   par_mod <- parallel(first = b1, second = b2)
 
   res <- run(
@@ -740,9 +758,28 @@ test_that("parallel() enforces concurrency_control(total_timeout = ...) on mirai
   skip_if_not_installed("mirai")
   local_reset_cache()
 
-  fast_mod <- module_fn("x -> a", function(x) list(a = paste0("fast:", x)))
+  # Workers can take seconds to start, so the clock passes the deadline only
+  # after the fast branch has finished.
+  dir <- withr::local_tempdir()
+  elapsed <- concurrency_elapsed
+  testthat::local_mocked_bindings(
+    concurrency_elapsed = function() {
+      elapsed() + if (file.exists(file.path(dir, "expired"))) 1000 else 0
+    },
+    .package = "dsprrr"
+  )
+  fast_mod <- module_fn("x -> a", function(x) {
+    file.create(file.path(dir, "fast"))
+    list(a = paste0("fast:", x))
+  })
   slow_mod <- module_fn("x -> b", function(x) {
-    Sys.sleep(10)
+    while (!file.exists(file.path(dir, "fast"))) {
+      Sys.sleep(0.01)
+    }
+    # Give the parent time to collect the fast result.
+    Sys.sleep(1)
+    file.create(file.path(dir, "expired"))
+    Sys.sleep(60)
     list(b = paste0("slow:", x))
   })
 
@@ -753,22 +790,23 @@ test_that("parallel() enforces concurrency_control(total_timeout = ...) on mirai
       res <- run(
         par_null,
         x = "go",
+        # The default "auto" backend must select mirai for a finite timeout.
         .concurrency = concurrency_control(
-          backend = "mirai",
           max_active = 2L,
-          # Cold workers must load the package before the fast branch runs.
-          total_timeout = 5
+          total_timeout = 60
         ),
         .return_format = "structured"
       )
     },
     class = "dsprrr_parallel_branch_warning"
   )
+  expect_identical(res$metadata$backend, "mirai")
   expect_identical(res$output$fast$a, "fast:go")
   expect_null(res$output$slow)
   expect_identical(res$metadata$n_errors, 1L)
   expect_match(res$metadata$branch_errors[["slow"]], "total timeout")
 
+  unlink(file.path(dir, "expired"))
   par_err <- parallel(fast = fast_mod, slow = slow_mod, .on_error = "error")
   expect_error(
     run(
@@ -777,11 +815,62 @@ test_that("parallel() enforces concurrency_control(total_timeout = ...) on mirai
       .concurrency = concurrency_control(
         backend = "mirai",
         max_active = 2L,
-        total_timeout = 2
+        total_timeout = 0.2
       )
     ),
+    "total timeout",
     class = "dsprrr_parallel_branch_error"
   )
+})
+
+test_that("parallel() reports branches still queued when the total timeout passes", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  local_reset_cache()
+
+  # The clock passes the deadline while the first branch holds the only slot.
+  dir <- withr::local_tempdir()
+  elapsed <- concurrency_elapsed
+  testthat::local_mocked_bindings(
+    concurrency_elapsed = function() {
+      elapsed() + if (file.exists(file.path(dir, "expired"))) 1000 else 0
+    },
+    .package = "dsprrr"
+  )
+  slow_mod <- module_fn("x -> a", function(x) {
+    file.create(file.path(dir, "expired"))
+    Sys.sleep(60)
+    list(a = x)
+  })
+  queued_mod <- module_fn("x -> b", function(x) {
+    file.create(file.path(dir, "queued"))
+    list(b = x)
+  })
+
+  # Each unfinished branch warns.
+  expect_warning(
+    expect_warning(
+      res <- run(
+        parallel(slow = slow_mod, queued = queued_mod, .on_error = "null"),
+        x = "go",
+        .concurrency = concurrency_control(
+          backend = "mirai",
+          max_active = 1L,
+          total_timeout = 60
+        ),
+        .return_format = "structured"
+      ),
+      "'slow'",
+      class = "dsprrr_parallel_branch_warning"
+    ),
+    "'queued'",
+    class = "dsprrr_parallel_branch_warning"
+  )
+  expect_false(file.exists(file.path(dir, "queued")))
+  expect_null(res$output$queued)
+  expect_identical(res$metadata$n_errors, 2L)
+  expect_match(res$metadata$branch_errors[["slow"]], "total timeout")
+  expect_match(res$metadata$branch_errors[["queued"]], "total timeout")
 })
 
 test_that("parallel() preserves reduce_best_by_metric() expected label for ensemble branches", {
@@ -855,104 +944,64 @@ test_that("parallel() enforces finite max_errors budget in sequential and mirai 
 
   skip_if_not_installed("mirai")
 
-  # 2. mirai mode with max_active = 1L, max_errors = 0L (.on_error = "null")
-  sentinel_null <- withr::local_tempfile(fileext = ".txt")
-  b_fail <- module_fn("x -> out", function(x) stop("first failed"))
-  b_queued <- module_fn(
-    "x -> out",
-    local({
-      path <- sentinel_null
-      function(x) {
-        writeLines("ran", path)
-        list(out = "ran")
-      }
-    })
-  )
-  par_null <- parallel(first = b_fail, second = b_queued, .on_error = "null")
-  res_null <- NULL
-  warnings_mirai <- character()
-  withCallingHandlers(
-    {
-      res_null <- run(
-        par_null,
-        x = "hi",
-        .return_format = "structured",
-        .concurrency = concurrency_control(
-          backend = "mirai",
-          max_active = 1L,
-          max_errors = 0L
-        )
-      )
-    },
-    dsprrr_parallel_branch_warning = function(w) {
-      warnings_mirai <<- c(warnings_mirai, conditionMessage(w))
-      invokeRestart("muffleWarning")
-    }
-  )
-  expect_false(file.exists(sentinel_null))
-  expect_null(res_null$output$first)
-  expect_null(res_null$output$second)
-  expect_true(isTRUE(res_null$metadata$branch_metadata$second$cancelled))
-  expect_identical(
-    res_null$metadata$branch_metadata$second$cancellation_reason,
-    "max_errors"
-  )
-  expect_length(warnings_mirai, 2L)
-
-  # 3. mirai mode with max_active = 1L, max_errors = 0L (.on_error = "error")
-  sentinel_err <- withr::local_tempfile(fileext = ".txt")
-  b_queued_err <- module_fn(
-    "x -> out",
-    local({
-      path <- sentinel_err
-      function(x) {
-        writeLines("ran", path)
-        list(out = "ran")
-      }
-    })
-  )
+  # 2. mirai mode with cancel = TRUE (.on_error = "error") cancels the active
+  # branch, skips the queued one, and reports the failure that caused it
+  dir <- withr::local_tempdir()
+  b_slow <- module_fn("x -> out", function(x) {
+    Sys.sleep(30)
+    list(out = "late")
+  })
+  b_fail <- module_fn("x -> out", function(x) stop("root failure"))
+  b_queued <- module_fn("x -> out", function(x) {
+    file.create(file.path(dir, "queued-ran"))
+    list(out = "ran")
+  })
   par_err <- parallel(
-    first = b_fail,
-    second = b_queued_err,
+    slow = b_slow,
+    failing = b_fail,
+    queued = b_queued,
     .on_error = "error"
   )
+  started <- Sys.time()
   expect_error(
     run(
       par_err,
       x = "hi",
       .concurrency = concurrency_control(
         backend = "mirai",
-        max_active = 1L,
+        max_active = 2L,
         max_errors = 0L
       )
     ),
+    "root failure",
     class = "dsprrr_parallel_branch_error"
   )
-  expect_false(file.exists(sentinel_err))
+  expect_lt(as.numeric(difftime(Sys.time(), started, units = "secs")), 30)
+  expect_false(file.exists(file.path(dir, "queued-ran")))
 
-  # 4. mirai mode with cancel = FALSE lets active branch finish but skips queued
-  sentinel_cancel_false <- withr::local_tempfile(fileext = ".txt")
+  # 3. mirai mode with cancel = FALSE (.on_error = "null") lets the active
+  # branch finish but skips the queued one
+  b_fail_marked <- module_fn("x -> out", function(x) {
+    file.create(file.path(dir, "failing"))
+    stop("first failed")
+  })
   b_active_ok <- module_fn("x -> out", function(x) {
-    Sys.sleep(0.15)
+    # Outlive the failure, however long the other worker takes to start.
+    deadline <- Sys.time() + 20
+    while (!file.exists(file.path(dir, "failing")) && Sys.time() < deadline) {
+      Sys.sleep(0.01)
+    }
+    Sys.sleep(0.5)
     list(out = paste0("ok:", x))
   })
-  b_queued_third <- module_fn(
-    "x -> out",
-    local({
-      path <- sentinel_cancel_false
-      function(x) {
-        writeLines("ran", path)
-        list(out = "third")
-      }
-    })
-  )
   par_no_cancel <- parallel(
-    first = b_fail,
+    first = b_fail_marked,
     second = b_active_ok,
-    third = b_queued_third,
+    third = b_queued,
     .on_error = "null"
   )
   res_no_cancel <- NULL
+  warnings_mirai <- character()
   withCallingHandlers(
     {
       res_no_cancel <- run(
@@ -968,17 +1017,21 @@ test_that("parallel() enforces finite max_errors budget in sequential and mirai 
       )
     },
     dsprrr_parallel_branch_warning = function(w) {
+      warnings_mirai <<- c(warnings_mirai, conditionMessage(w))
       invokeRestart("muffleWarning")
     }
   )
-  expect_false(file.exists(sentinel_cancel_false))
+  expect_false(file.exists(file.path(dir, "queued-ran")))
   expect_null(res_no_cancel$output$first)
   expect_identical(res_no_cancel$output$second$out, "ok:hi")
   expect_null(res_no_cancel$output$third)
-  expect_true(isTRUE(res_no_cancel$metadata$branch_metadata$third$cancelled))
+  third <- res_no_cancel$metadata$branch_metadata$third
+  expect_true(isTRUE(third$cancelled))
+  expect_identical(third$cancellation_reason, "max_errors")
+  expect_length(warnings_mirai, 2L)
 })
 
-test_that("parallel() normalizes timeout policies before choosing sequential vs mirai backend", {
+test_that("parallel() rejects timeouts and backends it cannot enforce before running branches", {
   local_reset_cache()
 
   ran <- FALSE
@@ -1021,33 +1074,4 @@ test_that("parallel() normalizes timeout policies before choosing sequential vs 
     class = "dsprrr_concurrency_unsupported_error"
   )
   expect_false(ran)
-
-  skip_if_not_installed("mirai")
-
-  # Default backend = "auto" with finite total_timeout selects mirai and
-  # enforces the timeout on a stalled branch
-  fast <- module_fn("x -> out", function(x) list(out = paste0("fast:", x)))
-  slow <- module_fn("x -> out", function(x) {
-    Sys.sleep(10)
-    list(out = "late")
-  })
-  par_auto <- parallel(fast = fast, slow = slow)
-  expect_error(
-    run(
-      par_auto,
-      x = "hi",
-      .concurrency = concurrency_control(total_timeout = 1)
-    ),
-    class = "dsprrr_parallel_branch_error"
-  )
-
-  # Fast branches under backend = "auto" + finite timeout record backend = "mirai"
-  res_auto <- run(
-    parallel(a = fast, b = b2),
-    x = "hi",
-    .return_format = "structured",
-    .concurrency = concurrency_control(total_timeout = 10)
-  )
-  expect_identical(res_auto$metadata$backend, "mirai")
-  expect_identical(res_auto$output$a$out, "fast:hi")
 })

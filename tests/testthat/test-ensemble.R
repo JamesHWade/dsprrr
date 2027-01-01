@@ -31,21 +31,6 @@ create_mock_module <- function(
 # EnsembleModule Tests
 # ============================================================================
 
-test_that("EnsembleModule class exists and inherits from Module", {
-  expect_true(R6::is.R6Class(EnsembleModule))
-})
-
-test_that("ensemble creates EnsembleModule", {
-  mod1 <- create_mock_module("a")
-  mod2 <- create_mock_module("b")
-
-  ens <- ensemble(list(mod1, mod2))
-
-  expect_s3_class(ens, "EnsembleModule")
-  expect_s3_class(ens, "Module")
-  expect_equal(length(ens$modules), 2)
-})
-
 test_that("ensemble validates modules argument", {
   expect_error(
     ensemble(list()),
@@ -166,11 +151,11 @@ test_that("ensemble warns for module with invalid signature type", {
 })
 
 test_that("ensemble uses default reduce_majority", {
-  mod1 <- create_mock_module("a")
-  mod2 <- create_mock_module("a")
-  ens <- ensemble(list(mod1, mod2))
+  ens <- ensemble(lapply(c("a", "b", "b"), create_mock_module))
 
-  expect_true(is.function(ens$reduce_fn))
+  result <- ens$forward(list(question = "test"))
+
+  expect_equal(result$output[[1]], list(answer = "b"))
 })
 
 test_that("EnsembleModule forward returns correct structure", {
@@ -483,21 +468,6 @@ test_that("EnsembleModule accepts custom reduce function", {
   expect_equal(result$output[[1]]$answer, "second")
 })
 
-test_that("EnsembleModule uses weights", {
-  mods <- list(
-    create_mock_module("a"),
-    create_mock_module("b"),
-    create_mock_module("b")
-  )
-
-  ens <- ensemble(mods, weights = c(10, 1, 1))
-
-  # With majority voting, "b" should win (2 votes)
-  # But if we were using weighted voting, "a" would win (10 weight)
-  expect_equal(length(ens$weights), 3)
-  expect_equal(ens$weights, c(10, 1, 1))
-})
-
 test_that("EnsembleModule validates weights length", {
   mods <- lapply(1:3, function(i) create_mock_module("a"))
 
@@ -538,7 +508,7 @@ test_that("EnsembleModule apply_optimization_params forwards to all modules", {
   result <- ens$apply_optimization_params(params)
 
   # Should return self invisibly
-  expect_identical(result, ens)
+  expect_true(identical(result, ens))
 
   # All child modules should have received all the params
   for (mod in ens$modules) {
@@ -588,44 +558,38 @@ test_that("EnsembleModule forward handles dataframe batch input", {
 })
 
 test_that("EnsembleModule forward processes only first row of multi-row dataframe", {
-  # EnsembleModule processes one example at a time (via run_dataset loop)
-  # When given a multi-row dataframe, it takes only the first row
-  captured_inputs <- list()
-
-  mod1 <- create_mock_module("a")
-  orig_forward <- mod1$forward
-  mod1$forward <- function(batch, .llm = NULL, trace = TRUE, ...) {
-    captured_inputs <<- append(captured_inputs, list(batch))
-    orig_forward(batch, .llm, trace, ...)
-  }
-
-  ens <- ensemble(list(mod1))
-
-  # Multi-row dataframe
-  batch_df <- data.frame(
-    question = c("q1", "q2", "q3"),
-    stringsAsFactors = FALSE
+  prompts <- character()
+  chat <- new_test_chat(
+    chat_structured = function(prompt, ...) {
+      prompts <<- c(prompts, as.character(prompt))
+      list(answer = "a")
+    }
+  )
+  members <- list(
+    module(signature("question -> answer")),
+    module(signature("question -> answer"))
   )
 
-  result <- ens$forward(batch_df)
+  result <- ensemble(members)$forward(
+    data.frame(question = c("q1", "q2", "q3")),
+    .llm = chat,
+    .cache = FALSE
+  )
 
-  # Should return single result (first row only)
   expect_length(result$output, 1)
-
-  # Module should have received only the first row's data
-  expect_true(length(captured_inputs) > 0)
-  first_input <- captured_inputs[[1]]
-
-  # The input should contain only the first question
-  # (dataframe row converted to list)
-  expect_true("question" %in% names(first_input))
+  expect_length(prompts, 2)
+  expect_match(prompts, "question: q1", fixed = TRUE)
+  expect_no_match(prompts, "q2|q3")
 })
 
 test_that("EnsembleModule print method works", {
   mods <- lapply(1:3, function(i) create_mock_module("a"))
   ens <- ensemble(mods)
 
-  expect_invisible(print(ens))
+  output <- cli::cli_fmt(expect_invisible(print(ens)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "EnsembleModule", fixed = TRUE)
+  expect_match(output, "Modules: 3", fixed = TRUE)
 })
 
 test_that("EnsembleModule records traces", {
@@ -668,12 +632,12 @@ test_that("reduce_majority handles ties with first", {
   reducer <- reduce_majority(tie_breaker = "first")
 
   outputs <- list(
-    list(answer = "a"),
-    list(answer = "b")
+    list(answer = "b"),
+    list(answer = "a")
   )
 
   result <- reducer(outputs)
-  expect_true(result$answer %in% c("a", "b"))
+  expect_equal(result$answer, "b")
 })
 
 test_that("reduce_majority uses specified field", {

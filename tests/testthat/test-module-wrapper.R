@@ -34,10 +34,6 @@ create_mock_module <- function(
 # BestOfNModule Tests
 # ============================================================================
 
-test_that("BestOfNModule class exists and inherits from Module", {
-  expect_true(R6::is.R6Class(BestOfNModule))
-})
-
 test_that("best_of_n creates BestOfNModule", {
   mod <- module(signature("q -> a"))
   wrapper <- best_of_n(mod, N = 3)
@@ -529,9 +525,11 @@ test_that("BestOfN print method works", {
   mod <- module(signature("q -> a"))
   wrapper <- best_of_n(mod, N = 5, threshold = 0.9)
 
-  # Just verify print doesn't error
-  expect_invisible(print(wrapper))
-  expect_s3_class(wrapper, "BestOfNModule")
+  output <- cli::cli_fmt(expect_invisible(print(wrapper)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "BestOfNModule", fixed = TRUE)
+  expect_match(output, "N: 5", fixed = TRUE)
+  expect_match(output, "Threshold: 0.9", fixed = TRUE)
 })
 
 test_that("BestOfN handles reward_fn errors gracefully", {
@@ -573,7 +571,7 @@ test_that("BestOfN with NA scores selects first successful attempt", {
   # Should return first attempt since no scores are valid
   # (best_score stays -Inf, so first result with non-NA would win,
   # but all NA means we fall back to first successful)
-  expect_s3_class(result, "tbl_df")
+  expect_equal(result$output[[1]]$answer, "first")
 })
 
 test_that("BestOfN and Refine select attempts with feedback metrics", {
@@ -598,10 +596,6 @@ test_that("BestOfN and Refine select attempts with feedback metrics", {
 # ============================================================================
 # RefineModule Tests
 # ============================================================================
-
-test_that("RefineModule class exists and inherits from BestOfNModule", {
-  expect_true(R6::is.R6Class(RefineModule))
-})
 
 test_that("refine creates RefineModule", {
   mod <- module(signature("q -> a"))
@@ -788,8 +782,11 @@ test_that("RefineModule print works", {
   mod <- module(signature("q -> a"))
   wrapper <- refine(mod, N = 5, threshold = 0.9)
 
-  expect_invisible(print(wrapper))
-  expect_s3_class(wrapper, "RefineModule")
+  output <- cli::cli_fmt(expect_invisible(print(wrapper)))
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "RefineModule", fixed = TRUE)
+  expect_match(output, "N: 5", fixed = TRUE)
+  expect_match(output, "Threshold: 0.9", fixed = TRUE)
 })
 
 test_that("BestOfN passes a distinct rollout_id to each attempt (dsprrr-pcd)", {

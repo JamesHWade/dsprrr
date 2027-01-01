@@ -232,8 +232,8 @@ test_that("RLM graph child replacement validates atomically", {
     )),
     class = "dsprrr_rlm_generate_action_contract_error"
   )
-  expect_identical(module$generate_action, original_action)
-  expect_identical(module$extract, original_extract)
+  expect_true(identical(module$generate_action, original_action))
+  expect_true(identical(module$extract, original_extract))
 
   invalid_extract <- rlm_contract_extract(
     rlm_contract_output(answer_required = FALSE)
@@ -245,8 +245,8 @@ test_that("RLM graph child replacement validates atomically", {
     )),
     class = "dsprrr_rlm_extract_contract_error"
   )
-  expect_identical(module$generate_action, original_action)
-  expect_identical(module$extract, original_extract)
+  expect_true(identical(module$generate_action, original_action))
+  expect_true(identical(module$extract, original_extract))
 })
 
 

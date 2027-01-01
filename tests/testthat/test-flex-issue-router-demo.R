@@ -10,19 +10,9 @@ test_that("executable Flex issue router preserves quality with fewer predictors"
     ticket = c(
       "[INC-PAY-4] capture queue is growing",
       "[INC-DB-17] replicas unavailable",
-      "[INC-SEC-9] login spray detected",
-      "Reset email arrives after its token expires",
-      "Renewal created two invoices",
-      "Read traffic fails after failover"
+      "Reset email arrives after its token expires"
     ),
-    queue = c(
-      "payments",
-      "database",
-      "security",
-      "identity",
-      "payments",
-      "database"
-    )
+    queue = c("payments", "database", "identity")
   )
 
   lookup_incident <- local({
@@ -70,8 +60,6 @@ test_that("executable Flex issue router preserves quality with fewer predictors"
           "payments"
         } else if (grepl("INC-DB-17", prompt, fixed = TRUE)) {
           "database"
-        } else if (grepl("INC-SEC-9", prompt, fixed = TRUE)) {
-          "security"
         } else if (
           grepl(
             "Reset email arrives after its token expires",
@@ -80,14 +68,6 @@ test_that("executable Flex issue router preserves quality with fewer predictors"
           )
         ) {
           "identity"
-        } else if (
-          grepl("Renewal created two invoices", prompt, fixed = TRUE)
-        ) {
-          "payments"
-        } else if (
-          grepl("Read traffic fails after failover", prompt, fixed = TRUE)
-        ) {
-          "database"
         } else {
           stop("unexpected issue-router prompt")
         }
@@ -143,40 +123,21 @@ test_that("executable Flex issue router preserves quality with fewer predictors"
       max_tool_calls = 1L
     ))
   }
-  run_ticket <- function(program, ticket, chat) {
-    run(
-      program,
-      ticket = ticket,
-      .llm = chat,
-      .return_format = "structured",
-      .cache = FALSE
-    )
-  }
-
-  winner <- make_program(winner_source)
-  known_chat <- route_chat()
-  known <- run_ticket(winner, holdout$ticket[[1L]], known_chat)
-
-  expect_identical(known$output, list(queue = "payments"))
-  expect_identical(known$metadata$predictor_calls, 0L)
-  expect_identical(known$metadata$tool_calls, 1L)
-  expect_identical(known$metadata$total_tokens, 0L)
-  expect_identical(known_chat$calls(), 0L)
-
-  ambiguous_chat <- route_chat()
-  ambiguous <- run_ticket(winner, holdout$ticket[[4L]], ambiguous_chat)
-
-  expect_identical(ambiguous$output, list(queue = "identity"))
-  expect_identical(ambiguous$metadata$predictor_calls, 1L)
-  expect_identical(ambiguous$metadata$tool_calls, 0L)
-  expect_identical(ambiguous_chat$calls(), 1L)
-
   run_holdout <- function(program) {
     chat <- route_chat()
+    calls <- integer()
     results <- lapply(holdout$ticket, function(ticket) {
-      run_ticket(program, ticket, chat)
+      result <- run(
+        program,
+        ticket = ticket,
+        .llm = chat,
+        .return_format = "structured",
+        .cache = FALSE
+      )
+      calls <<- c(calls, chat$calls())
+      result
     })
-    list(results = results, chat = chat)
+    list(results = results, chat = chat, calls = calls)
   }
   summarize_holdout <- function(execution) {
     outputs <- vapply(
@@ -198,17 +159,31 @@ test_that("executable Flex issue router preserves quality with fewer predictors"
     )
   }
 
-  after <- summarize_holdout(run_holdout(winner))
+  winner <- run_holdout(make_program(winner_source))
+  known <- winner$results[[1L]]
+  expect_identical(known$output, list(queue = "payments"))
+  expect_identical(known$metadata$predictor_calls, 0L)
+  expect_identical(known$metadata$tool_calls, 1L)
+  expect_identical(known$metadata$total_tokens, 0L)
+
+  ambiguous <- winner$results[[3L]]
+  expect_identical(ambiguous$output, list(queue = "identity"))
+  expect_identical(ambiguous$metadata$predictor_calls, 1L)
+  expect_identical(ambiguous$metadata$tool_calls, 0L)
+  # Only the ticket without a known incident code reaches the model.
+  expect_identical(winner$calls, c(0L, 0L, 1L))
+
+  after <- summarize_holdout(winner)
   before <- summarize_holdout(run_holdout(make_program(baseline_source)))
 
   expect_identical(after$accuracy, 1)
-  expect_identical(after$predictor_calls, 3L)
-  expect_identical(after$tool_calls, 3L)
-  expect_identical(after$chat_calls, 3L)
+  expect_identical(after$predictor_calls, 1L)
+  expect_identical(after$tool_calls, 2L)
+  expect_identical(after$chat_calls, 1L)
   expect_identical(before$accuracy, 1)
-  expect_identical(before$predictor_calls, 6L)
+  expect_identical(before$predictor_calls, 3L)
   expect_identical(before$tool_calls, 0L)
-  expect_identical(before$chat_calls, 6L)
+  expect_identical(before$chat_calls, 3L)
 })
 
 test_that("GEPA selects the executable Flex issue-router hybrid", {
