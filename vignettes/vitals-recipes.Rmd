@@ -410,8 +410,8 @@ task$eval()
 `metric_detect_match()`, `metric_detect_includes()` and
 `metric_detect_pattern()` wrap the matching vitals scorers as dsprrr metrics,
 so `evaluate()`, `optimize_grid()` and `compile()` can use them. They take the
-expected answer from the data's `target` column, return 1 or 0, and work with
-modules that have a single output field:
+expected answer from the data's `target` column, or the one you name in
+`target_column`, return 1 or 0, and work with modules that have a single output field:
 
 ```{r scorer-metrics}
 #| eval: !expr has_vitals
@@ -437,8 +437,8 @@ evaluate(
 
 `as_dsprrr_metric()` adapts other vitals-style scorers the same way.
 `metric_model_graded_qa()` and `metric_model_graded_fact()` exist too, but they
-currently show the grader the prediction as R list syntax and no question
-unless the data has an `input` column; for model grading, use
+show the grader the prediction as R list syntax, and no question unless
+`input_column` names the column that holds it; for model grading, use
 `model_graded_qa()` in a vitals Task as shown above.
 
 ## See also

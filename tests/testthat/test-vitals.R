@@ -587,23 +587,8 @@ test_that("metric_detect_match validates location", {
   )
 })
 
-test_that("vitals metrics pass custom column names to the scorer", {
+test_that("string metrics read custom data columns", {
   skip_if_not_installed("vitals")
-  seen <- list()
-  scorer_factory <- function(...) {
-    function(samples, ...) {
-      seen <<- c(seen, list(samples))
-      list(score = 1)
-    }
-  }
-  testthat::local_mocked_bindings(
-    detect_match = scorer_factory,
-    detect_includes = scorer_factory,
-    detect_pattern = scorer_factory,
-    model_graded_qa = scorer_factory,
-    model_graded_fact = scorer_factory,
-    .package = "vitals"
-  )
   columns <- list(
     input_column = "question",
     target_column = "answer",
@@ -612,26 +597,53 @@ test_that("vitals metrics pass custom column names to the scorer", {
   metrics <- list(
     do.call(metric_detect_match, columns),
     do.call(metric_detect_includes, columns),
-    do.call(metric_detect_pattern, c(list(pattern = "x"), columns)),
-    do.call(metric_model_graded_qa, columns),
-    do.call(metric_model_graded_fact, columns)
+    do.call(metric_detect_pattern, c(list(pattern = "(\\w+)"), columns))
   )
+  row <- data.frame(question = "Capital?", answer = "Paris")
 
   for (metric in metrics) {
-    metric("Paris", data.frame(question = "Capital?", answer = "Paris"))
+    expect_equal(metric("Paris", row), 1)
+    expect_equal(metric("Lyon", row), 0)
+  }
+})
+
+test_that("graded metrics read custom data columns", {
+  skip_if_not_installed("vitals")
+  prompts <- character()
+  testthat::local_mocked_bindings(
+    parallel_chat = function(chat, prompts_in, ...) {
+      prompts <<- c(prompts, unlist(prompts_in))
+      lapply(prompts_in, function(prompt) {
+        new_test_chat(
+          last_turn = function(...) ellmer::AssistantTurn("GRADE: C")
+        )
+      })
+    },
+    .package = "ellmer"
+  )
+  row <- data.frame(question = "Capital of France?", answer = "Paris")
+
+  for (metric in list(metric_model_graded_qa, metric_model_graded_fact)) {
+    graded <- metric(
+      scorer_chat = new_test_chat(),
+      input_column = "question",
+      target_column = "answer",
+      result_column = "prediction"
+    )
+    expect_equal(graded("It is Lyon", row), 1)
   }
 
-  expect_length(seen, 5L)
-  for (samples in seen) {
-    expect_identical(
-      as.list(samples),
-      list(
-        question = list("Capital?"),
-        answer = list("Paris"),
-        prediction = list("Paris")
-      )
-    )
-  }
+  expect_length(prompts, 2L)
+  expect_match(prompts, "Capital of France?", fixed = TRUE)
+  expect_match(prompts, "Paris", fixed = TRUE)
+  expect_match(prompts, "It is Lyon", fixed = TRUE)
+})
+
+test_that("graded metrics require a scorer_chat", {
+  skip_if_not_installed("vitals")
+
+  expect_error(metric_model_graded_qa(), "scorer_chat.*required")
+  expect_error(metric_model_graded_fact(), "scorer_chat.*required")
 })
 
 test_that("metric_detect_match scores correctly", {
