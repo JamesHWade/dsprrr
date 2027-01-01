@@ -339,6 +339,8 @@ CodeActModule <- R6::R6Class(
             )
           }
           start_turn_count <- length(get_turns_safe())
+          turns_before <- batch_chat_turns(llm)
+          any_call_failed <- FALSE
 
           start_time <- Sys.time()
           trajectory <- list()
@@ -402,6 +404,7 @@ CodeActModule <- R6::R6Class(
                 ) {
                   rlang::cnd_signal(e)
                 }
+                any_call_failed <<- TRUE
                 consecutive_failures <<- consecutive_failures + 1
                 cli::cli_warn(c(
                   "Agent iteration {iterations} failed ({consecutive_failures}/{max_consecutive_failures})",
@@ -494,7 +497,11 @@ CodeActModule <- R6::R6Class(
             )
           }
 
-          # Build metadata
+          # Build metadata. A failed call leaves the usage unknown.
+          usage <- aggregate_module_usage_metadata(
+            list(chat_usage_metadata(llm, turns_before)),
+            unknown_attempt = any_call_failed
+          )
           metadata <- list(
             model = "codeact",
             iterations = iterations,
@@ -509,6 +516,19 @@ CodeActModule <- R6::R6Class(
               "caller-owned"
             }
           )
+          metadata[names(usage)] <- usage
+
+          if (trace) {
+            record_code_module_trace(
+              self,
+              inputs = inputs,
+              output = output,
+              llm = llm,
+              turns_before = turns_before,
+              usage = usage,
+              latency_ms = duration_ms
+            )
+          }
 
           tibble::tibble(
             output = list(output),

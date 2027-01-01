@@ -559,3 +559,55 @@ test_that("CodeActModule preserves user tools", {
   expect_true("execute_r_code" %in% names(tools))
   expect_equal(length(tools), 2)
 })
+
+# ============================================================================
+# Traces and Usage
+# ============================================================================
+
+test_that("code_act records its usage in a trace", {
+  local_reset_cache()
+  # Streamed replies would bypass the stubbed request function.
+  withr::local_options(ellmer_echo = "none")
+  calls <- new.env()
+  calls$n <- 0L
+  local_cache_openai_backend(calls, list(answer = "x"))
+  agent <- code_act("question -> answer", runner = r_code_runner(timeout = 5))
+
+  result <- run(
+    agent,
+    question = "q",
+    .llm = cache_real_chat(),
+    .return_format = "structured"
+  )
+
+  expect_identical(result$metadata$provider_calls, calls$n)
+  expect_equal(result$metadata$total_tokens, 10 * calls$n)
+  expect_equal(summarize_traces(agent)$total_tokens, 10 * calls$n)
+  expect_equal(session_cost()$total_tokens, 10 * calls$n)
+  expect_match(export_traces(agent, include_prompts = TRUE)$prompt, "q")
+})
+
+test_that("code_act reports unknown usage after a failed call", {
+  local_reset_cache()
+  # Streamed replies would bypass the stubbed request function.
+  withr::local_options(ellmer_echo = "none")
+  calls <- new.env()
+  calls$n <- 0L
+  local_cache_openai_backend(calls, function(i) {
+    if (i == 1L) stop("connection lost") else list(answer = "x")
+  })
+  agent <- code_act("question -> answer", runner = r_code_runner(timeout = 5))
+
+  expect_warning(
+    result <- run(
+      agent,
+      question = "q",
+      .llm = cache_real_chat(),
+      .return_format = "structured"
+    ),
+    "Agent iteration 1 failed"
+  )
+
+  expect_identical(result$metadata$provider_calls, NA_integer_)
+  expect_identical(summarize_traces(agent)$total_tokens, NA_real_)
+})

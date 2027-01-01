@@ -1209,6 +1209,14 @@ test_that("factory-backed batches support isolated mirai concurrency", {
   expect_identical(sum(events == "start"), 2L)
   expect_identical(sum(events == "shutdown"), 2L)
   expect_length(module$get_executions(), 2L)
+  expect_identical(
+    lapply(module$state$traces, function(trace) trace$output$answer),
+    list("first", "second")
+  )
+  expect_identical(
+    lapply(module$state$traces, function(trace) trace$metadata$batch_index),
+    list(1L, 2L)
+  )
 })
 
 test_that("factory RLM mirai batches restore ordered canonical traces", {
