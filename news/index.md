@@ -80,6 +80,11 @@
   and multi-epoch evaluation. Runs that make no model call, such as
   cache hits, count as zero tokens
   ([\#355](https://github.com/JamesHWade/dsprrr/issues/355)).
+- [`get_tokens()`](https://jameshwade.github.io/dsprrr/reference/accessors.md)
+  works on batches and evaluations of ensembles and other composite
+  modules, and
+  [`summarize_traces_df()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces_df.md)
+  reports an unknown cost as `NA` instead of 0.
 - [`module_fn()`](https://jameshwade.github.io/dsprrr/reference/module_fn.md)
   now checks required fields inside returned objects and arrays without
   coercing their values
@@ -88,10 +93,21 @@
   counts for adapter attempts, including retries and cache replays
   ([\#314](https://github.com/JamesHWade/dsprrr/issues/314),
   [\#315](https://github.com/JamesHWade/dsprrr/issues/315)).
+- Optimizer checkpoints, trial logs and program artifacts are written
+  much faster, most of all on macOS. File formats and safety checks are
+  the same.
 - Predict modules validate custom adapters and their fallbacks before
   execution. Built-in adapters retain their identities after loading
   ([\#324](https://github.com/JamesHWade/dsprrr/issues/324),
   [\#325](https://github.com/JamesHWade/dsprrr/issues/325)).
+- [`program_of_thought()`](https://jameshwade.github.io/dsprrr/reference/program_of_thought.md)
+  and
+  [`code_act()`](https://jameshwade.github.io/dsprrr/reference/code_act.md)
+  now record a trace for each run and report its tokens, cost and model
+  calls.
+  [`summarize_traces()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces.md),
+  [`session_cost()`](https://jameshwade.github.io/dsprrr/reference/session_cost.md)
+  and optimizer usage caps therefore include them.
 - [`run_stream()`](https://jameshwade.github.io/dsprrr/reference/run_stream.md)
   delivers completed fields for adapters. Raw streams reject adapters
   before contacting the model

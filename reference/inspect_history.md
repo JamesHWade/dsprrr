@@ -56,7 +56,13 @@ and
 and [`flex()`](https://jameshwade.github.io/dsprrr/reference/flex.md)
 modules (including via
 [`run_async()`](https://jameshwade.github.io/dsprrr/reference/run_async.md))
-add their calls to it; calls made inside wrappers and pipelines, and by
+add their calls to it, as do
+[`program_of_thought()`](https://jameshwade.github.io/dsprrr/reference/program_of_thought.md)
+and
+[`code_act()`](https://jameshwade.github.io/dsprrr/reference/code_act.md)
+modules when run with
+[`run()`](https://jameshwade.github.io/dsprrr/reference/run.md) (one
+entry per run). Calls made inside wrappers and pipelines, and by
 [`run_stream()`](https://jameshwade.github.io/dsprrr/reference/run_stream.md),
 are not recorded.
 [`clear_prompt_history()`](https://jameshwade.github.io/dsprrr/reference/clear_prompt_history.md)

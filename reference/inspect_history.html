@@ -147,8 +147,9 @@ when requested. With no recorded calls, an empty tibble and a message.</p>
 100 calls by default (<code>options(dsprrr.prompt_history_max = )</code>). Prediction
 modules (<code><a href="module.html">module()</a></code>, <code><a href="chain_of_thought.html">chain_of_thought()</a></code>) and <code><a href="rag_module.html">rag_module()</a></code>, <code><a href="react.html">react()</a></code>,
 <code><a href="rlm_module.html">rlm_module()</a></code> and <code><a href="flex.html">flex()</a></code> modules (including via <code><a href="run_async.html">run_async()</a></code>) add their
-calls to it; calls made inside wrappers and pipelines, and by <code><a href="run_stream.html">run_stream()</a></code>,
-are not recorded. <code><a href="clear_prompt_history.html">clear_prompt_history()</a></code> empties it.</p>
+calls to it, as do <code><a href="program_of_thought.html">program_of_thought()</a></code> and <code><a href="code_act.html">code_act()</a></code> modules when run
+with <code><a href="run.html">run()</a></code> (one entry per run). Calls made inside wrappers and pipelines,
+and by <code><a href="run_stream.html">run_stream()</a></code>, are not recorded. <code><a href="clear_prompt_history.html">clear_prompt_history()</a></code> empties it.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
