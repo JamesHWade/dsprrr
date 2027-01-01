@@ -1383,3 +1383,39 @@ test_that("COPRO retains the accepted candidate even with statistics disabled", 
   expect_identical(result$best_params, list(iteration = 1L, candidate = 1L))
   expect_null(result$extensions$copro$history)
 })
+
+test_that("COPRO keeps the winner when a later candidate loses and statistics are disabled", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  task <- new_test_chat(chat_structured = function(prompt, type, ...) {
+    list(answer = if (grepl("Winner|q1", prompt)) "yes" else "no")
+  })
+  rewrites <- c("Winner", "Loser")
+  asked <- 0L
+  prompt_model <- new_test_chat(chat = function(...) {
+    asked <<- asked + 1L
+    rewrites[[asked]]
+  })
+  data <- data.frame(question = c("q1", "q2"), answer = c("yes", "yes"))
+  tp <- COPRO(
+    metric = metric_exact_match(field = "answer"),
+    prompt_model = prompt_model,
+    breadth = 2L,
+    depth = 1L,
+    seed = 42L,
+    init_temperature = NULL,
+    track_stats = FALSE
+  )
+  fit <- compile(
+    module(signature("question -> answer", instructions = "Baseline")),
+    tp,
+    data,
+    .llm = task
+  )
+  result <- optimization_result(fit)
+  expect_identical(asked, 2L)
+  expect_identical(fit$signature@instructions, "Winner")
+  expect_identical(result$trials$instructions, c("Baseline", "Winner"))
+  expect_identical(result$best_params, list(iteration = 1L, candidate = 1L))
+  expect_identical(result$best_score, 1)
+})
