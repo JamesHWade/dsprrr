@@ -1480,3 +1480,19 @@ test_that("traces survive round-trip conversion", {
   expect_equal(recovered_traces$cost, original_traces$cost)
   expect_equal(recovered_traces$prompt, original_traces$prompt)
 })
+
+test_that("summarize_traces_df keeps an unknown cost unknown", {
+  traces <- tibble::tibble(
+    model = "a",
+    input_tokens = 1L,
+    output_tokens = 1L,
+    total_tokens = 2L,
+    latency_ms = 1,
+    cost = c(0.1, NA)
+  )
+
+  expect_identical(summarize_traces_df(traces)$total_cost, NA_real_)
+  expect_identical(summarize_traces_df(traces[1, ])$total_cost, 0.1)
+  traces$cost <- NULL
+  expect_identical(summarize_traces_df(traces)$total_cost, NA_real_)
+})

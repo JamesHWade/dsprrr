@@ -211,7 +211,8 @@ infer_provider_from_model <- function(model) {
 #' vitals with [as_dsprrr_traces()].
 #'
 #' A token total is `NA` if any row's count is unknown. The average per request
-#' uses only rows with a known count.
+#' uses only rows with a known count. The total cost is `NA` if any row's cost
+#' is unknown.
 #'
 #' Total row latency is `NA` if any row lacks a measurement. The average
 #' uses only measured rows and is `NA` if there are none. Concurrent calls
@@ -281,7 +282,7 @@ summarize_traces_df <- function(traces) {
   total_tokens <- sum(row_tokens)
 
   latency <- traces$latency_ms %||% NA_real_
-  total_cost <- sum(traces$cost, na.rm = TRUE)
+  total_cost <- sum_cost_values(traces[["cost"]] %||% NA_real_)
 
   # Model usage breakdown
   if ("model" %in% names(traces)) {

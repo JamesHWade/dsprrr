@@ -193,52 +193,32 @@ get_tokens.default <- function(x, ...) {
 
 #' @export
 get_tokens.dsprrr_batch_result <- function(x, ...) {
-  tokens <- lapply(x, function(item) {
-    meta <- item$metadata %||% list()
-    list(
-      input_tokens = meta$input_tokens %||% NA_integer_,
-      output_tokens = meta$output_tokens %||% NA_integer_,
-      total_tokens = meta$total_tokens %||% NA_integer_
-    )
-  })
-
-  tibble::tibble(
-    index = seq_along(tokens),
-    input_tokens = vapply(tokens, function(t) t$input_tokens, integer(1)),
-    output_tokens = vapply(tokens, function(t) t$output_tokens, integer(1)),
-    total_tokens = vapply(tokens, function(t) t$total_tokens, integer(1))
-  )
+  token_table(lapply(x, function(item) item$metadata))
 }
 
 #' @export
 get_tokens.dsprrr_evaluation <- function(x, ...) {
-  meta <- x$metadata
-  if (is.null(meta) || length(meta) == 0) {
-    return(tibble::tibble(
-      index = integer(0),
-      input_tokens = integer(0),
-      output_tokens = integer(0),
-      total_tokens = integer(0)
-    ))
-  }
+  token_table(x$metadata)
+}
 
-  tibble::tibble(
-    index = seq_along(meta),
-    input_tokens = vapply(
-      meta,
-      function(m) m$input_tokens %||% NA_integer_,
-      integer(1)
-    ),
-    output_tokens = vapply(
-      meta,
-      function(m) m$output_tokens %||% NA_integer_,
-      integer(1)
-    ),
-    total_tokens = vapply(
-      meta,
-      function(m) m$total_tokens %||% NA_integer_,
-      integer(1)
+#' Tabulate token counts from a list of per-item metadata
+#'
+#' Composite modules store summed counts as doubles, so coerce each count.
+#' @noRd
+token_table <- function(metadata) {
+  count <- function(field) {
+    vapply(
+      metadata,
+      function(item) as.integer(item[[field]] %||% NA_integer_),
+      integer(1),
+      USE.NAMES = FALSE
     )
+  }
+  tibble::tibble(
+    index = seq_along(metadata),
+    input_tokens = count("input_tokens"),
+    output_tokens = count("output_tokens"),
+    total_tokens = count("total_tokens")
   )
 }
 
