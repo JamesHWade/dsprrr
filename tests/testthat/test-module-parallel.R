@@ -823,6 +823,56 @@ test_that("parallel() enforces concurrency_control(total_timeout = ...) on mirai
   )
 })
 
+test_that("parallel() reports branches still queued when the total timeout passes", {
+  skip_on_cran()
+  skip_if_not_installed("mirai")
+  local_reset_cache()
+
+  # The clock passes the deadline while the first branch holds the only slot.
+  dir <- withr::local_tempdir()
+  elapsed <- concurrency_elapsed
+  testthat::local_mocked_bindings(
+    concurrency_elapsed = function() {
+      elapsed() + if (file.exists(file.path(dir, "expired"))) 1000 else 0
+    },
+    .package = "dsprrr"
+  )
+  slow_mod <- module_fn("x -> a", function(x) {
+    file.create(file.path(dir, "expired"))
+    Sys.sleep(60)
+    list(a = x)
+  })
+  queued_mod <- module_fn("x -> b", function(x) {
+    file.create(file.path(dir, "queued"))
+    list(b = x)
+  })
+
+  # Each unfinished branch warns.
+  expect_warning(
+    expect_warning(
+      res <- run(
+        parallel(slow = slow_mod, queued = queued_mod, .on_error = "null"),
+        x = "go",
+        .concurrency = concurrency_control(
+          backend = "mirai",
+          max_active = 1L,
+          total_timeout = 60
+        ),
+        .return_format = "structured"
+      ),
+      "'slow'",
+      class = "dsprrr_parallel_branch_warning"
+    ),
+    "'queued'",
+    class = "dsprrr_parallel_branch_warning"
+  )
+  expect_false(file.exists(file.path(dir, "queued")))
+  expect_null(res$output$queued)
+  expect_identical(res$metadata$n_errors, 2L)
+  expect_match(res$metadata$branch_errors[["slow"]], "total timeout")
+  expect_match(res$metadata$branch_errors[["queued"]], "total timeout")
+})
+
 test_that("parallel() preserves reduce_best_by_metric() expected label for ensemble branches", {
   local_reset_cache()
 
