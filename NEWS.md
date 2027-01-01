@@ -16,6 +16,10 @@
   values and compatible dimensions before ranking or caching (#321).
 * `run_async()` waits for text-mode ReAct tools to finish before recording
   their observations or requesting the next action (#320).
+* `llm_predict()` now finds the outcome among several output fields, for
+  example when `reasoning` comes before the label. It also warns when a
+  predicted class is not a level of the outcome, instead of silently
+  returning `NA`.
 * `system_one_module()` validates provider evidence before decoding and
   uses the current signature when running, copying and restoring (#317, #322).
 * `ChatAdapter()` and `JSONAdapter()` preserve arrays in demonstrations and
