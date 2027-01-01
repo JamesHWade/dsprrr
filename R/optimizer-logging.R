@@ -353,7 +353,8 @@ trial_log_audit_parent_capability <- function(target) {
 }
 
 trial_log_directory_identity <- function(path) {
-  if (cache_path_is_symlink(path) || !dir.exists(path)) {
+  # A symbolic link fails the lstat type check below.
+  if (!dir.exists(path)) {
     return(NULL)
   }
   canonical <- tryCatch(
@@ -631,7 +632,8 @@ trial_log_file_identity <- function(path, guard) {
   if (!file.exists(path)) {
     return(list(ok = FALSE, missing = TRUE, reason = "the file is missing"))
   }
-  if (cache_path_is_symlink(path) || !cache_path_is_regular(path)) {
+  # One lstat answers both questions: a symbolic link is not a regular file.
+  if (!cache_path_is_regular(path)) {
     return(list(ok = FALSE, reason = "a trial log entry is not a regular file"))
   }
   if (cache_private_modes_supported()) {

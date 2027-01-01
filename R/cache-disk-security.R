@@ -691,7 +691,8 @@ cache_private_file_identity <- function(file, trust) {
       reason = "the cache file is missing"
     ))
   }
-  if (cache_path_is_symlink(file) || !cache_path_is_regular(file)) {
+  # One lstat answers both questions: a symbolic link is not a regular file.
+  if (!cache_path_is_regular(file)) {
     return(list(ok = FALSE, reason = "a cache entry is not a regular file"))
   }
   owner <- cache_path_owner_id(file)
