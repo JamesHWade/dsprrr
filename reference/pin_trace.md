@@ -82,7 +82,7 @@ run(shout, text = "hello")
 #> [1] "HELLO"
 #> 
 pin_trace(board, "shout-traces", shout, include_outputs = TRUE)
-#> Creating new version '20270101T031528Z-f9a1b'
+#> Creating new version '20270101T121237Z-1a259'
 #> Writing to pin 'shout-traces'
 #> ✔ Pinned 1 trace: "shout-traces"
 #> ℹ Total tokens: 0
