@@ -533,5 +533,40 @@ test_that("session_cost print handles an unknown cost", {
   )
   output <- capture.output(print(x), type = "message")
   expect_match(output, "Tokens: 10 in / 5 out", fixed = TRUE, all = FALSE)
+  expect_match(output, "Est. cost: unknown", fixed = TRUE, all = FALSE)
   expect_false(any(grepl("NA", output, fixed = TRUE)))
+})
+
+test_that("session_cost print says which model's cost is unknown", {
+  x <- structure(
+    list(
+      n_calls = 3L,
+      tokens_in = 30L,
+      tokens_out = 15L,
+      total_tokens = 45L,
+      cost = NA_real_,
+      by_model = tibble::tibble(
+        model = c("priced", "unpriced"),
+        n_calls = c(1L, 2L),
+        tokens_in = c(10L, 20L),
+        tokens_out = c(5L, 10L),
+        cost = c(0.05, NA)
+      )
+    ),
+    class = "dsprrr_session_cost"
+  )
+  output <- capture.output(print(x), type = "message")
+  expect_match(
+    output,
+    "priced: 1 call, 15 tokens, $0.05",
+    fixed = TRUE,
+    all = FALSE
+  )
+  expect_match(
+    output,
+    "unpriced: 2 calls, 30 tokens, cost unknown",
+    fixed = TRUE,
+    all = FALSE
+  )
+  expect_false(any(grepl("$NA", output, fixed = TRUE)))
 })

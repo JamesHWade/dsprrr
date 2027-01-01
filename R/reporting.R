@@ -421,7 +421,9 @@ print.dsprrr_session_cost <- function(x, ...) {
     "*" = "Total: {format(x$total_tokens, big.mark = ',')} tokens"
   ))
 
-  if (isTRUE(x$cost > 0)) {
+  if (is.na(x$cost)) {
+    cli::cli_bullets(c("*" = "Est. cost: unknown"))
+  } else if (x$cost > 0) {
     cli::cli_bullets(c(
       "*" = "Est. cost: ${format(x$cost, digits = 4, nsmall = 4)}"
     ))
@@ -432,8 +434,13 @@ print.dsprrr_session_cost <- function(x, ...) {
     cli::cli_text("{.emph By model:}")
     for (i in seq_len(nrow(x$by_model))) {
       row <- x$by_model[i, ]
+      cost <- if (is.na(row$cost)) {
+        "cost unknown"
+      } else {
+        paste0("$", format(row$cost, digits = 4))
+      }
       cli::cli_bullets(c(
-        " " = "{row$model}: {row$n_calls} call{?s}, {row$tokens_in + row$tokens_out} tokens, ${format(row$cost, digits = 4)}"
+        " " = "{row$model}: {row$n_calls} call{?s}, {row$tokens_in + row$tokens_out} tokens, {cost}"
       ))
     }
   }
