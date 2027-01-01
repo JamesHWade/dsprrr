@@ -79,7 +79,16 @@ cache_private_modes_supported <- function() {
   identical(.Platform$OS.type, "unix")
 }
 
+# User IDs by account name. Enumerating accounts is slow, notably on macOS,
+# and one path check asks for the effective user many times.
+.effective_owner_ids <- new.env(parent = emptyenv())
+
 #' Resolve the effective POSIX user id without relying on shell commands
+#'
+#' The effective user name is read from the OS on every call, so a process (or
+#' a fork) that changes its effective user looks up the new name. Only the
+#' name-to-ID lookup is remembered, and only when it succeeds: a failed lookup
+#' is retried on the next call. Path owners and modes are never remembered.
 #' @noRd
 cache_effective_owner_id <- function() {
   if (!cache_private_modes_supported()) {
@@ -91,6 +100,10 @@ cache_effective_owner_id <- function() {
   ) {
     return(NA_integer_)
   }
+  cached <- .effective_owner_ids[[effective_user]]
+  if (!is.null(cached)) {
+    return(cached)
+  }
   users <- tryCatch(fs::user_ids(), error = function(e) NULL)
   if (is.null(users)) {
     return(NA_integer_)
@@ -99,7 +112,9 @@ cache_effective_owner_id <- function() {
   if (length(ids) != 1L || is.na(ids[[1]])) {
     return(NA_integer_)
   }
-  as.integer(ids[[1]])
+  owner_id <- as.integer(ids[[1]])
+  assign(effective_user, owner_id, envir = .effective_owner_ids)
+  owner_id
 }
 
 #' Read the POSIX owner id for one path
