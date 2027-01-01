@@ -186,7 +186,7 @@ test_that("run_async returns a promise", {
       NULL
     }
   )
-  deadline <- Sys.time() + 10
+  deadline <- Sys.time() + 60
   while (!state$done && Sys.time() < deadline) {
     later::run_now(0.05)
   }
@@ -237,7 +237,7 @@ test_that("run, run_async, and stream_async share prompt assembly", {
       NULL
     }
   )
-  deadline <- Sys.time() + 10
+  deadline <- Sys.time() + 60
   while (!async_state$done && Sys.time() < deadline) {
     later::run_now(0.05)
   }

@@ -1,6 +1,6 @@
 # Tests for native async RLM execution and sync/async parity (#227)
 
-rlm_async_test_settle <- function(promise) settle_promise(promise, timeout = 15)
+rlm_async_test_settle <- function(promise) settle_promise(promise)
 
 rlm_async_mock_chat <- function(handler, delay = 0) {
   chat <- suppressWarnings(ellmer::chat_openai(

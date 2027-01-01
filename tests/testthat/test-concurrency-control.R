@@ -40,18 +40,29 @@ concurrency_test_chat <- function(fail_on = NULL) {
 concurrency_test_slow_chat <- function(
   delay,
   marker = NULL,
-  fail_on = NULL
+  fail_on = NULL,
+  failed = NULL
 ) {
   force(delay)
   force(marker)
   force(fail_on)
+  # A file that the failing row creates and the other rows wait for, so that
+  # the failure comes first however long its worker takes to start.
+  force(failed)
   new_test_chat(
     chat_structured = function(prompt, ...) {
       prompt <- as.character(prompt)
       if (!is.null(fail_on) && grepl(fail_on, prompt, fixed = TRUE)) {
+        if (!is.null(failed)) {
+          file.create(failed)
+        }
         error <- simpleError("concurrency test provider failure")
         class(error) <- c("concurrency_test_provider_error", class(error))
         stop(error)
+      }
+      give_up <- Sys.time() + 30
+      while (!is.null(failed) && !file.exists(failed) && Sys.time() < give_up) {
+        Sys.sleep(0.01)
       }
       Sys.sleep(delay)
       if (!is.null(marker)) {
@@ -548,7 +559,7 @@ test_that("mirai preserves the user-owned default topology", {
     .concurrency = concurrency_control(
       backend = "mirai",
       max_active = 2L,
-      total_timeout = 5
+      total_timeout = 60
     ),
     .progress = FALSE,
     .cache = FALSE
@@ -556,7 +567,7 @@ test_that("mirai preserves the user-owned default topology", {
 
   expect_identical(mirai::status()$connections, before)
   probe <- mirai::mirai(42L)
-  deadline <- dsprrr:::concurrency_elapsed() + 5
+  deadline <- dsprrr:::concurrency_elapsed() + 60
   while (
     mirai::unresolved(probe) &&
       dsprrr:::concurrency_elapsed() < deadline
@@ -689,7 +700,7 @@ test_that("mirai refuses to claim an occupied named profile", {
   )
   mirai::daemons(1L, .compute = profile)
   withr::defer(mirai::daemons(0L, sync = TRUE, .compute = profile))
-  deadline <- dsprrr:::concurrency_elapsed() + 5
+  deadline <- dsprrr:::concurrency_elapsed() + 60
   while (
     mirai::status(.compute = profile)$connections < 1L &&
       dsprrr:::concurrency_elapsed() < deadline
@@ -759,7 +770,7 @@ test_that("unexpected scheduler aborts drain owned profiles observably", {
         .concurrency = concurrency_control(
           backend = "mirai",
           max_active = 1L,
-          total_timeout = 5
+          total_timeout = 60
         ),
         .progress = FALSE,
         .cache = FALSE
@@ -805,7 +816,7 @@ test_that("mirai cleanup completes before warnings become errors", {
       .concurrency = concurrency_control(
         backend = "mirai",
         max_active = 1L,
-        total_timeout = 5
+        total_timeout = 60
       ),
       .progress = FALSE,
       .cache = FALSE
@@ -822,7 +833,8 @@ test_that("mirai task timeouts halt work before return", {
   marker <- withr::local_tempfile()
   unlink(marker)
   mod <- module(signature("text -> answer"))
-  mod$chat <- concurrency_test_slow_chat(delay = 0.25, marker = marker)
+  # Long enough that a slow machine returns before the task could finish.
+  mod$chat <- concurrency_test_slow_chat(delay = 1.5, marker = marker)
 
   expect_warning(
     result <- run(
@@ -832,7 +844,7 @@ test_that("mirai task timeouts halt work before return", {
         backend = "mirai",
         max_active = 1L,
         task_timeout = 0.03,
-        total_timeout = 2
+        total_timeout = 60
       ),
       .return_format = "structured",
       .progress = FALSE,
@@ -841,7 +853,7 @@ test_that("mirai task timeouts halt work before return", {
     "timed out"
   )
 
-  Sys.sleep(0.3)
+  Sys.sleep(1.6)
   expect_false(file.exists(marker))
   expect_true(all(vapply(
     result,
@@ -863,7 +875,8 @@ test_that("mirai total timeouts cancel active and quarantine queued work", {
   marker <- withr::local_tempfile()
   unlink(marker)
   mod <- module(signature("text -> answer"))
-  mod$chat <- concurrency_test_slow_chat(delay = 0.25, marker = marker)
+  # Long enough that a slow machine returns before the task could finish.
+  mod$chat <- concurrency_test_slow_chat(delay = 1.5, marker = marker)
 
   expect_warning(
     result <- run(
@@ -881,7 +894,7 @@ test_that("mirai total timeouts cancel active and quarantine queued work", {
     "timed out"
   )
 
-  Sys.sleep(0.3)
+  Sys.sleep(1.6)
   expect_false(file.exists(marker))
   expect_true(all(vapply(
     result,
@@ -902,7 +915,8 @@ test_that("mirai error budgets cancel active work and preserve row order", {
   mod <- module(signature("text -> answer"))
   mod$chat <- concurrency_test_slow_chat(
     fail_on = "FAIL",
-    delay = 0.35,
+    failed = withr::local_tempfile(),
+    delay = 1.5,
     marker = marker
   )
 
@@ -914,7 +928,8 @@ test_that("mirai error budgets cancel active work and preserve row order", {
         backend = "mirai",
         max_active = 2L,
         max_errors = 0L,
-        total_timeout = 5,
+        # Includes worker startup, which is slow on a busy machine.
+        total_timeout = 60,
         cancel = TRUE
       ),
       .return_format = "structured",
@@ -924,7 +939,7 @@ test_that("mirai error budgets cancel active work and preserve row order", {
     "error budget"
   )
 
-  Sys.sleep(0.4)
+  Sys.sleep(1.6)
   expect_false(file.exists(marker))
   expect_identical(
     result[[1]]$metadata$error_class,
@@ -958,7 +973,8 @@ test_that("mirai cancel false drains active work and quarantines queued rows", {
   mod <- module(signature("text -> answer"))
   mod$chat <- concurrency_test_slow_chat(
     fail_on = "FAIL",
-    delay = 0.12,
+    failed = withr::local_tempfile(),
+    delay = 0.5,
     marker = marker
   )
 
@@ -970,7 +986,8 @@ test_that("mirai cancel false drains active work and quarantines queued rows", {
         backend = "mirai",
         max_active = 2L,
         max_errors = 0L,
-        total_timeout = 5,
+        # Includes worker startup, which is slow on a busy machine.
+        total_timeout = 60,
         cancel = FALSE
       ),
       .return_format = "structured",

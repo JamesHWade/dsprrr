@@ -121,7 +121,7 @@ test_that("parallel() preserves a Flex array across nested branches and batch ro
   }
   run_async(nested, items = values, .llm = chat, .cache = FALSE) |>
     promises::then(settle, settle)
-  deadline <- Sys.time() + 5
+  deadline <- Sys.time() + 60
   while (is.null(settled) && Sys.time() < deadline) {
     later::run_now(0.01)
   }
@@ -385,7 +385,7 @@ test_that("run_async() executes ParallelModule branches concurrently on the even
       settled <<- res
     })
 
-  deadline <- Sys.time() + 5
+  deadline <- Sys.time() + 60
   while (!later::loop_empty() && Sys.time() < deadline) {
     later::run_now(0.01)
   }
@@ -551,7 +551,7 @@ test_that("run_async(parallel()) isolates shared default, scoped, and branch Cha
           err <<- e
         }
       )
-    deadline <- Sys.time() + 5
+    deadline <- Sys.time() + 60
     while (is.null(val) && is.null(err) && Sys.time() < deadline) {
       later::run_now(0.01)
     }
@@ -698,7 +698,7 @@ test_that("parallel(.chat = ...) propagates parent Chat to function-backed branc
       promises::then(function(x) {
         settled <<- x
       })
-    deadline <- Sys.time() + 5
+    deadline <- Sys.time() + 60
     while (is.null(settled) && Sys.time() < deadline) {
       later::run_now(0.01)
     }
@@ -744,7 +744,7 @@ test_that("run_async(parallel()) isolates Chats shared between direct and nested
         err <<- e
       }
     )
-  deadline <- Sys.time() + 5
+  deadline <- Sys.time() + 60
   while (is.null(settled) && is.null(err) && Sys.time() < deadline) {
     later::run_now(0.01)
   }

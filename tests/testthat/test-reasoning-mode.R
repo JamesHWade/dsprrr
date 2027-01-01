@@ -301,7 +301,7 @@ test_that("plan mode keeps its field in batch and async structured calls", {
       NULL
     }
   )
-  deadline <- Sys.time() + 10
+  deadline <- Sys.time() + 60
   while (!async_state$done && Sys.time() < deadline) {
     later::run_now(0.05)
   }

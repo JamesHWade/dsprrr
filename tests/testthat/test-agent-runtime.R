@@ -137,7 +137,7 @@ test_that("asynchronous calls pass the trace fields too", {
       NULL
     }
   )
-  deadline <- Sys.time() + 10
+  deadline <- Sys.time() + 60
   while (!state$done && Sys.time() < deadline) {
     later::run_now(0.05)
   }

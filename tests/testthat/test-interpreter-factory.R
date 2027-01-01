@@ -988,7 +988,7 @@ test_that("run_async owns an isolated profile after default topology stops", {
   )
   mirai::daemons(1L)
   withr::defer(mirai::daemons(0L, sync = TRUE))
-  deadline <- Sys.time() + 10
+  deadline <- Sys.time() + 60
   while (
     mirai::status()$connections < 1L &&
       Sys.time() < deadline

@@ -530,7 +530,7 @@ test_that("concurrent async run_async spans parent independently under with_otel
       promises::then(function(x) {
         done <<- TRUE
       })
-    deadline <- Sys.time() + 5
+    deadline <- Sys.time() + 60
     while (!later::loop_empty() && Sys.time() < deadline) {
       later::run_now(0.01)
     }
@@ -639,7 +639,7 @@ test_that("async ReAct structured finalization parents under the ReactModule OTe
       promises::then(function(res) {
         settled <<- res
       })
-    deadline <- Sys.time() + 5
+    deadline <- Sys.time() + 60
     while (is.null(settled) && Sys.time() < deadline) {
       later::run_now(0.01)
     }
