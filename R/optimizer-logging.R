@@ -243,14 +243,15 @@ trial_records_identical <- function(x, y) {
 }
 
 trial_log_merge_unique <- function(existing, incoming, source = "trial log") {
+  # Read each ID once: property access inside the loop is quadratic in the
+  # length of the log.
+  existing_ids <- lapply(existing, function(candidate) candidate@trial_id)
   for (trial in incoming) {
-    matches <- which(vapply(
-      existing,
-      function(candidate) identical(candidate@trial_id, trial@trial_id),
-      logical(1)
-    ))
+    trial_id <- trial@trial_id
+    matches <- which(vapply(existing_ids, identical, logical(1), trial_id))
     if (length(matches) == 0L) {
       existing <- append(existing, list(trial))
+      existing_ids <- append(existing_ids, list(trial_id))
       next
     }
 
@@ -1630,8 +1631,8 @@ trial_log_restore_runtime_refs <- function(persisted, runtime) {
     }
     candidate <- runtime[[matches[[1L]]]]
     if (
-      trial_records_identical(persisted[[i]], candidate) &&
-        !is.null(candidate@compiled_artifact_ref)
+      !is.null(candidate@compiled_artifact_ref) &&
+        trial_records_identical(persisted[[i]], candidate)
     ) {
       persisted[[i]] <- candidate
     }
