@@ -65,6 +65,8 @@
   `input_column` or `target_column` names another data column. The graded
   metrics also ask for `scorer_chat` when it is missing, instead of failing
   later with "attempt to apply non-function" (#369).
+* Printing `session_cost()` says when the cost is unknown, and for which model.
+  It used to leave the line out, or show `$NA` for a model (#373).
 * `run_stream()` delivers completed fields for adapters. Raw streams
   reject adapters before contacting the model (#316).
 * Added `GRPO()` (Group Relative Policy Optimization) teleprompter and a
