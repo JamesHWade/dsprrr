@@ -14,17 +14,6 @@ create_test_module <- function() {
 
 # ---- pin_module_config tests ----
 
-test_that("pin_module_config requires pins package", {
-  skip_if_not_installed("pins")
-
-  mod <- create_test_module()
-  board <- pins::board_temp()
-
-  result <- pin_module_config(board, "test-module", mod)
-
-  expect_equal(result, "test-module")
-})
-
 test_that("pin_module_config validates module argument", {
   skip_if_not_installed("pins")
 
@@ -42,7 +31,8 @@ test_that("pin_module_config saves correct structure", {
   mod <- create_test_module()
   board <- pins::board_temp()
 
-  pin_module_config(board, "test-module", mod)
+  result <- expect_invisible(pin_module_config(board, "test-module", mod))
+  expect_equal(result, "test-module")
   config <- pins::pin_read(board, "test-module")
 
   expect_identical(config$format, "dsprrr-program")
@@ -99,44 +89,6 @@ test_that("pin_module_config captures optimization state", {
 
 # ---- restore_module_config tests ----
 
-test_that("restore_module_config recreates module", {
-  skip_if_not_installed("pins")
-
-  mod <- create_test_module()
-  mod$config$temperature <- 0.5
-  mod$config$template <- "Custom: {text}"
-
-  board <- pins::board_temp()
-  pin_module_config(board, "to-restore", mod)
-  config <- pins::pin_read(board, "to-restore")
-
-  restored <- restore_module_config(config)
-
-  expect_s3_class(restored, "Module")
-  expect_equal(restored$config$temperature, 0.5)
-  expect_equal(restored$config$template, "Custom: {text}")
-})
-
-test_that("restore_module_config restores optimization state", {
-  skip_if_not_installed("pins")
-
-  mod <- create_test_module()
-  mod$state$compiled <- TRUE
-  mod$state$best_score <- 0.9
-  mod$state$best_trial <- 1
-  mod$state$best_params <- list(temperature = 0.1)
-  mod$config$compiled <- TRUE
-
-  board <- pins::board_temp()
-  pin_module_config(board, "compiled-module", mod)
-  config <- pins::pin_read(board, "compiled-module")
-
-  restored <- restore_module_config(config)
-
-  expect_true(restored$is_compiled())
-  expect_equal(restored$state$best_score, 0.9)
-})
-
 test_that("restore_module_config rejects legacy pinned configs", {
   legacy_config <- list(
     signature = list(
@@ -187,7 +139,7 @@ test_that("pin_module_config round-trips multichain core state", {
 
 # ---- pin_trace tests ----
 
-test_that("pin_trace requires pins package", {
+test_that("pin_trace warns and pins nothing without traces", {
   skip_if_not_installed("pins")
 
   mod <- create_test_module()
@@ -198,6 +150,7 @@ test_that("pin_trace requires pins package", {
     pin_trace(board, "empty-traces", mod),
     "No traces to pin"
   )
+  expect_length(pins::pin_list(board), 0L)
 })
 
 test_that("pin_trace validates module argument", {
@@ -248,36 +201,14 @@ test_that("pin_trace saves traces with metadata", {
   pin_trace(board, "test-traces", mod, include_prompts = TRUE)
   trace_data <- pins::pin_read(board, "test-traces")
 
-  expect_true("traces" %in% names(trace_data))
-  expect_true("summary" %in% names(trace_data))
-  expect_true("metadata" %in% names(trace_data))
-
+  expect_named(trace_data, c("traces", "summary", "metadata"))
+  expect_equal(trace_data$traces$prompt, c("Test prompt", "Another prompt"))
+  expect_false("output" %in% names(trace_data$traces))
   expect_equal(trace_data$metadata$n_traces, 2)
   expect_true(trace_data$metadata$include_prompts)
 })
 
 # ---- pin_vitals_log tests ----
-
-test_that("pin_vitals_log requires pins package", {
-  skip_if_not_installed("pins")
-
-  eval_result <- structure(
-    list(
-      mean_score = 0.85,
-      scores = list(1, 0.8, 0.75),
-      predictions = list("a", "b", "c"),
-      n_evaluated = 3,
-      n_errors = 0,
-      metadata = list()
-    ),
-    class = "dsprrr_evaluation"
-  )
-
-  board <- pins::board_temp()
-  result <- pin_vitals_log(board, "test-eval", eval_result)
-
-  expect_equal(result, "test-eval")
-})
 
 test_that("pin_vitals_log saves evaluation data", {
   skip_if_not_installed("pins")
@@ -297,13 +228,15 @@ test_that("pin_vitals_log saves evaluation data", {
   mod <- create_test_module()
   board <- pins::board_temp()
 
-  pin_vitals_log(board, "eval-data", eval_result, module = mod)
+  result <- pin_vitals_log(board, "eval-data", eval_result, module = mod)
+  expect_equal(result, "eval-data")
   log_data <- pins::pin_read(board, "eval-data")
 
   expect_equal(log_data$type, "dsprrr_evaluation")
   expect_equal(log_data$mean_score, 0.9)
   expect_equal(log_data$n_evaluated, 4)
-  expect_true(!is.null(log_data$module_info))
+  expect_equal(log_data$scores, eval_result$scores)
+  expect_equal(log_data$predictions, eval_result$predictions)
   expect_equal(log_data$module_info$module_type, "PredictModule")
 })
 
@@ -369,28 +302,6 @@ test_that("validate_workflow checks pins board", {
 })
 
 # ---- use_dsprrr_template tests ----
-
-test_that("use_dsprrr_template creates targets template", {
-  skip_on_cran()
-
-  temp_dir <- tempdir()
-  on.exit(unlink(file.path(temp_dir, "_targets.R")))
-
-  # Check if template exists in installed package
-  template_path <- system.file(
-    "templates",
-    "targets",
-    "_targets.R",
-    package = "dsprrr"
-  )
-
-  if (file.exists(template_path)) {
-    result <- use_dsprrr_template("targets", path = temp_dir)
-    expect_true(file.exists(file.path(temp_dir, "_targets.R")))
-  } else {
-    skip("Templates not installed (development mode)")
-  }
-})
 
 test_that("targets template parses and declares a valid graph", {
   skip_if_not_installed("targets")
@@ -536,34 +447,26 @@ test_that("generated targets workflow runs its core graph end to end", {
 })
 
 test_that("use_dsprrr_template respects overwrite argument", {
-  skip_on_cran()
+  project_dir <- withr::local_tempdir()
+  script <- file.path(project_dir, "_targets.R")
+  writeLines("existing content", script)
 
-  temp_dir <- tempdir()
-  test_file <- file.path(temp_dir, "_targets.R")
-  on.exit(unlink(test_file))
+  expect_warning(
+    use_dsprrr_template("targets", path = project_dir),
+    "File already exists"
+  )
+  expect_equal(readLines(script), "existing content")
 
-  # Create existing file
-  writeLines("existing content", test_file)
-
-  template_path <- system.file(
+  expect_no_warning(
+    use_dsprrr_template("targets", path = project_dir, overwrite = TRUE)
+  )
+  template <- system.file(
     "templates",
     "targets",
     "_targets.R",
     package = "dsprrr"
   )
-
-  if (file.exists(template_path)) {
-    # Should warn without overwrite
-    expect_warning(
-      use_dsprrr_template("targets", path = temp_dir, overwrite = FALSE),
-      "File already exists"
-    )
-
-    # Original content should be preserved
-    expect_equal(readLines(test_file), "existing content")
-  } else {
-    skip("Templates not installed (development mode)")
-  }
+  expect_identical(readLines(script), readLines(template))
 })
 
 # ---- Round-trip tests ----
@@ -575,6 +478,7 @@ test_that("module config round-trips correctly", {
   mod <- create_test_module()
   mod$config$temperature <- 0.7
   mod$config$prompt_style <- "detailed"
+  mod$config$template <- "Custom: {text}"
   mod$demos <- list(
     list(inputs = list(text = "example"), output = "response")
   )
@@ -593,10 +497,15 @@ test_that("module config round-trips correctly", {
   restored <- restore_module_config(config)
 
   # Verify restoration
+  expect_s3_class(restored, "PredictModule")
   expect_equal(restored$config$temperature, 0.7)
   expect_equal(restored$config$prompt_style, "detailed")
+  expect_equal(restored$config$template, "Custom: {text}")
+  expect_equal(restored$demos, mod$demos)
   expect_true(restored$is_compiled())
   expect_equal(restored$state$best_score, 0.92)
+  expect_equal(restored$state$best_trial, 3)
+  expect_equal(restored$state$best_params, mod$state$best_params)
 })
 
 test_that("pin_module_config preserves complete pipelines (dsprrr-07u)", {

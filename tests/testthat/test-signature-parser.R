@@ -1,10 +1,20 @@
+# The parsed type of the only output field
+parsed_output <- function(type) {
+  sig <- parse_signature(paste("q -> field:", type))
+  expect_named(sig@output_type@properties, "field")
+  sig@output_type@properties$field
+}
+
 test_that("parse_signature handles simple input -> output", {
   sig <- parse_signature("text -> sentiment")
 
   expect_s7_class(sig, Signature)
   expect_length(sig@inputs, 1)
   expect_equal(sig@inputs[[1]]$name, "text")
-  expect_true(inherits(sig@output_type, "ellmer::Type"))
+  expect_identical(
+    sig@output_type,
+    ellmer::type_object(sentiment = ellmer::type_string())
+  )
 })
 
 test_that("parse_signature handles multiple inputs", {
@@ -23,67 +33,37 @@ test_that("parse_signature marks only annotated input types explicit", {
 })
 
 test_that("parse_signature handles output type annotations", {
-  # Float type - wrapped in TypeObject
-  sig1 <- parse_signature("question -> answer: float")
-  expect_true(inherits(sig1@output_type, "ellmer::TypeObject"))
-  # Check the field type
-  expect_true(inherits(sig1@output_type@properties$answer, "ellmer::TypeBasic"))
-
-  # Enum type - wrapped in TypeObject
-  sig2 <- parse_signature(
-    "text -> sentiment: enum('positive', 'negative', 'neutral')"
+  expect_identical(parsed_output("float"), ellmer::type_number())
+  expect_identical(
+    parsed_output("enum('positive', 'negative', 'neutral')"),
+    ellmer::type_enum(c("positive", "negative", "neutral"))
   )
-  expect_true(inherits(sig2@output_type, "ellmer::TypeObject"))
-  # Check the field type
-  expect_true(inherits(
-    sig2@output_type@properties$sentiment,
-    "ellmer::TypeEnum"
-  ))
-
-  # String with constraints - wrapped in TypeObject
-  sig3 <- parse_signature("text -> summary: string[50, 200]")
-  expect_true(inherits(sig3@output_type, "ellmer::TypeObject"))
-  # Check the field type
-  expect_true(inherits(
-    sig3@output_type@properties$summary,
-    "ellmer::TypeBasic"
-  ))
+  # Length bounds are accepted but not part of the type
+  expect_identical(parsed_output("string[50, 200]"), ellmer::type_string())
 })
 
 test_that("parse_signature handles Literal notation", {
-  sig <- parse_signature("text -> label: Literal['a', 'b', 'c']")
-  expect_true(inherits(sig@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(sig@output_type@properties$label, "ellmer::TypeEnum"))
+  expect_identical(
+    parsed_output("Literal['a', 'b', 'c']"),
+    ellmer::type_enum(c("a", "b", "c"))
+  )
 })
 
 test_that("parse_signature handles array types", {
-  # Array notation - wrapped in TypeObject
-  sig1 <- parse_signature("text -> tags: array(string)")
-  expect_true(inherits(sig1@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(sig1@output_type@properties$tags, "ellmer::TypeArray"))
-
-  # List notation - wrapped in TypeObject
-  sig2 <- parse_signature("text -> items: list[string]")
-  expect_true(inherits(sig2@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(sig2@output_type@properties$items, "ellmer::TypeArray"))
-
-  # Bracket notation - wrapped in TypeObject
-  sig3 <- parse_signature("text -> words: string[]")
-  expect_true(inherits(sig3@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(sig3@output_type@properties$words, "ellmer::TypeArray"))
+  strings <- ellmer::type_array(ellmer::type_string())
+  expect_identical(parsed_output("array(string)"), strings)
+  expect_identical(parsed_output("list[string]"), strings)
+  expect_identical(parsed_output("string[]"), strings)
+  expect_identical(
+    parsed_output("list[int]"),
+    ellmer::type_array(ellmer::type_integer())
+  )
 })
 
 test_that("parse_signature handles numeric bounds", {
-  sig1 <- parse_signature("essay -> score: number[0, 100]")
-  expect_true(inherits(sig1@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(sig1@output_type@properties$score, "ellmer::TypeBasic"))
-
-  sig2 <- parse_signature("data -> probability: float(0, 1)")
-  expect_true(inherits(sig2@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(
-    sig2@output_type@properties$probability,
-    "ellmer::TypeBasic"
-  ))
+  # Bounds are accepted but not part of the type
+  expect_identical(parsed_output("number[0, 100]"), ellmer::type_number())
+  expect_identical(parsed_output("float(0, 1)"), ellmer::type_number())
 })
 
 test_that("parse_signature accepts instructions", {
@@ -101,11 +81,10 @@ test_that("signature() constructor handles string notation", {
 
   expect_s7_class(sig, Signature)
   expect_length(sig@inputs, 1)
-  expect_true(inherits(sig@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(
+  expect_identical(
     sig@output_type@properties$sentiment,
-    "ellmer::TypeEnum"
-  ))
+    ellmer::type_enum(c("positive", "negative"))
+  )
 })
 
 test_that("signature() constructor still handles explicit notation", {
@@ -122,15 +101,11 @@ test_that("signature() constructor still handles explicit notation", {
   expect_equal(sig@inputs[[1]]$name, "text")
 })
 
-test_that("parse_signature handles edge cases", {
-  # Empty input - now has better error message
-  expect_error(parse_signature(""), "cannot be empty")
-
-  # Missing arrow - now suggests fix
-  expect_error(parse_signature("text sentiment"), "Missing.*->.*separator")
-
-  # No inputs - should provide instructions to be valid
+test_that("parse_signature accepts a signature without inputs", {
   sig <- parse_signature(" -> output", instructions = "Generate output")
+
+  expect_length(sig@inputs, 0)
+  expect_named(sig@output_type@properties, "output")
 })
 
 test_that("parse_enum_values handles various formats", {
@@ -166,41 +141,20 @@ test_that("parse_enum_values preserves quoted values", {
 })
 
 
-test_that("complex signatures parse correctly", {
-  # RAG-style signature
-  sig <- parse_signature("context, question -> response")
-  expect_length(sig@inputs, 2)
-  expect_equal(sig@inputs[[1]]$name, "context")
-  expect_equal(sig@inputs[[2]]$name, "question")
-
-  # Classification with confidence
-  sig2 <- signature(
-    "sentence -> sentiment: enum('positive', 'negative', 'neutral')"
-  )
-  expect_true(inherits(sig2@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(
-    sig2@output_type@properties$sentiment,
-    "ellmer::TypeEnum"
-  ))
-
-  # Math problem
-  sig3 <- signature("problem -> answer: float")
-  expect_true(inherits(sig3@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(sig3@output_type@properties$answer, "ellmer::TypeBasic"))
-})
-
 test_that("multiple output fields parse correctly", {
   # Simple multiple outputs
   sig1 <- parse_signature("question -> answer, confidence")
-  expect_true(inherits(sig1@output_type, "ellmer::TypeObject"))
-  expect_true("answer" %in% names(sig1@output_type@properties))
-  expect_true("confidence" %in% names(sig1@output_type@properties))
+  expect_named(sig1@output_type@properties, c("answer", "confidence"))
 
   # Multiple outputs with types
   sig2 <- parse_signature("text -> sentiment: string, confidence: float")
-  expect_true(inherits(sig2@output_type, "ellmer::TypeObject"))
-  expect_true("sentiment" %in% names(sig2@output_type@properties))
-  expect_true("confidence" %in% names(sig2@output_type@properties))
+  expect_identical(
+    sig2@output_type,
+    ellmer::type_object(
+      sentiment = ellmer::type_string(),
+      confidence = ellmer::type_number()
+    )
+  )
 
   dotted <- parse_signature(
     "question -> first: string, second.field: number"
@@ -223,55 +177,58 @@ test_that("multiple output fields parse correctly", {
     "question, choices: list[string] -> reasoning: string, selection: int"
   )
   expect_length(sig3@inputs, 2)
-  expect_true(inherits(sig3@output_type, "ellmer::TypeObject"))
-  expect_true("reasoning" %in% names(sig3@output_type@properties))
-  expect_true("selection" %in% names(sig3@output_type@properties))
+  expect_identical(
+    sig3@inputs[[2]]$type,
+    ellmer::type_array(ellmer::type_string())
+  )
+  expect_identical(
+    sig3@output_type,
+    ellmer::type_object(
+      reasoning = ellmer::type_string(),
+      selection = ellmer::type_integer()
+    )
+  )
 })
 
 test_that("Optional and Union types parse correctly", {
-  # Optional type - wrapped in TypeObject
-  sig1 <- parse_signature("text -> summary: Optional[string]")
-  expect_true(inherits(sig1@output_type, "ellmer::TypeObject"))
-  # The field should have required=FALSE
-  expect_true(inherits(
-    sig1@output_type@properties$summary,
-    "ellmer::TypeBasic"
-  ))
-  expect_false(sig1@output_type@properties$summary@required)
+  expect_identical(
+    parsed_output("Optional[string]"),
+    ellmer::type_string(required = FALSE)
+  )
 
-  # Union type (simplified - uses first type) - wrapped in TypeObject
-  suppressWarnings({
-    sig2 <- parse_signature("data -> result: Union[string, int]")
-  })
-  expect_true(inherits(sig2@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(sig2@output_type@properties$result, "ellmer::TypeBasic"))
+  # Unions are simplified to their first type
+  expect_warning(
+    union <- parsed_output("Union[int, string]"),
+    "Union types not fully supported"
+  )
+  expect_identical(union, ellmer::type_integer())
 })
 
 test_that("dict types parse correctly", {
-  # Dict notation
-  sig1 <- parse_signature("text -> metadata: dict[string, string]")
-  expect_true(inherits(sig1@output_type, "ellmer::TypeObject"))
-
-  # Dictionary notation
-  sig2 <- parse_signature("data -> info: dictionary[str, list[str]]")
-  expect_true(inherits(sig2@output_type, "ellmer::TypeObject"))
+  open_object <- ellmer::TypeObject(additional_properties = TRUE)
+  expect_identical(parsed_output("dict[string, string]"), open_object)
+  expect_identical(parsed_output("dictionary[str, list[str]]"), open_object)
 })
 
 test_that("complex nested types parse correctly", {
-  # List of dicts - wrapped in TypeObject
-  sig1 <- parse_signature("text -> entities: list[dict[str, str]]")
-  expect_true(inherits(sig1@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(
-    sig1@output_type@properties$entities,
-    "ellmer::TypeArray"
-  ))
+  open_object <- ellmer::TypeObject(additional_properties = TRUE)
+  expect_identical(
+    parsed_output("list[dict[str, str]]"),
+    ellmer::type_array(open_object)
+  )
 
   # Nested structures in multiple outputs
-  sig2 <- parse_signature(
+  sig <- parse_signature(
     "doc -> title: string, sections: list[string], metadata: dict[str, str]"
   )
-  expect_true(inherits(sig2@output_type, "ellmer::TypeObject"))
-  expect_equal(length(names(sig2@output_type@properties)), 3)
+  expect_identical(
+    sig@output_type,
+    ellmer::type_object(
+      title = ellmer::type_string(),
+      sections = ellmer::type_array(ellmer::type_string()),
+      metadata = open_object
+    )
+  )
 })
 
 # ============================================================================
@@ -336,6 +293,8 @@ test_that("parse_signature detects wrong arrow types", {
 })
 
 test_that("parse_signature suggests fix for missing arrow", {
+  expect_error(parse_signature("text sentiment"), "Missing.*->.*separator")
+
   # Two words without arrow
   expect_error(
     parse_signature("question answer"),
@@ -386,20 +345,6 @@ test_that("suggest_signature_fix provides helpful suggestions", {
   expect_match(result, "->")
 })
 
-test_that("find_closest_match works correctly", {
-  candidates <- c("text", "question", "context")
-
-  # Exact match
-  expect_equal(dsprrr:::find_closest_match("text", candidates), "text")
-
-  # Close match (typo)
-  expect_equal(dsprrr:::find_closest_match("tect", candidates), "text")
-  expect_equal(dsprrr:::find_closest_match("questoin", candidates), "question")
-
-  # No close match
-  expect_null(dsprrr:::find_closest_match("zzzzz", candidates))
-})
-
 test_that("unknown / misspelled types raise an error instead of silently becoming strings (dsprrr-47p)", {
   # Regression: validate_type_string() existed but was never called, so typo'd
   # types silently fell through to the type_string() default.
@@ -415,13 +360,11 @@ test_that("unknown / misspelled types raise an error instead of silently becomin
 })
 
 test_that("valid types still parse after type validation is wired in", {
-  expect_no_error(parse_signature("q -> a: string"))
-  expect_no_error(parse_signature("q -> a: integer"))
-  expect_no_error(parse_signature("q -> a: number"))
-  expect_no_error(parse_signature("q -> a: boolean"))
-  expect_no_error(parse_signature("q -> a: enum('x', 'y')"))
-  expect_no_error(parse_signature("q -> a: array(string)"))
+  expect_identical(parsed_output("string"), ellmer::type_string())
+  expect_identical(parsed_output("integer"), ellmer::type_integer())
+  expect_identical(parsed_output("number"), ellmer::type_number())
+  expect_identical(parsed_output("boolean"), ellmer::type_boolean())
   # Python-style aliases remain valid.
-  expect_no_error(parse_signature("q -> a: str"))
-  expect_no_error(parse_signature("q -> a: int"))
+  expect_identical(parsed_output("str"), ellmer::type_string())
+  expect_identical(parsed_output("int"), ellmer::type_integer())
 })

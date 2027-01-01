@@ -107,27 +107,6 @@ test_that("Signature requires either inputs or instructions", {
   )
 })
 
-test_that("Signature with complex output types works", {
-  sig <- Signature(
-    inputs = list(
-      input(name = "data", type = "string")
-    ),
-    output_type = ellmer::type_object(
-      sentiment = ellmer::type_enum(
-        values = c("positive", "negative", "neutral"),
-        description = "The sentiment"
-      ),
-      confidence = ellmer::type_number(
-        description = "Confidence score"
-      )
-    ),
-    instructions = "Analyze sentiment"
-  )
-
-  expect_s3_class(sig, "dsprrr::Signature")
-  expect_true(is_ellmer_type(sig@output_type))
-})
-
 test_that("Signature print method works", {
   sig <- Signature(
     inputs = list(
@@ -141,6 +120,8 @@ test_that("Signature print method works", {
     instructions = "Process the text"
   )
 
-  # Just verify the print method runs without error
-  expect_no_error(print(sig))
+  output <- cli::cli_fmt(print(sig))
+  expect_match(output, 'text: "string" - Input text', fixed = TRUE, all = FALSE)
+  expect_match(output, 'Type: "string"', fixed = TRUE, all = FALSE)
+  expect_match(output, "Process the text", fixed = TRUE, all = FALSE)
 })

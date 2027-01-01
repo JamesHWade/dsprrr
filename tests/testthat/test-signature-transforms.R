@@ -132,6 +132,10 @@ test_that("with_reasoning preserves multiple output fields", {
 
   fields <- names(sig@output_type@properties)
   expect_equal(fields, c("reasoning", "answer", "confidence"))
+  expect_identical(
+    sig@output_type@properties$confidence,
+    ellmer::type_number()
+  )
 })
 
 test_that("with_reasoning updates instructions", {
@@ -175,24 +179,9 @@ test_that("without_reasoning removes reasoning field", {
   expect_equal(fields, "answer")
 })
 
-test_that("without_reasoning is idempotent on plain signatures", {
+test_that("without_reasoning returns plain signatures unchanged", {
   plain <- signature("q -> a")
-  result <- without_reasoning(plain)
-
-  # Should return unchanged (same structure)
-  expect_false(has_reasoning(result))
-  expect_equal(
-    names(plain@output_type@properties),
-    names(result@output_type@properties)
-  )
-})
-
-test_that("without_reasoning preserves other fields", {
-  cot_sig <- with_reasoning("input -> answer, score: number")
-  plain_sig <- without_reasoning(cot_sig)
-
-  fields <- names(plain_sig@output_type@properties)
-  expect_equal(fields, c("answer", "score"))
+  expect_identical(without_reasoning(plain), plain)
 })
 
 test_that("chain_of_thought creates module with reasoning", {
@@ -259,22 +248,18 @@ test_that("with_reasoning works with enum output types", {
   expect_true(has_reasoning(sig))
   fields <- names(sig@output_type@properties)
   expect_equal(fields, c("reasoning", "sentiment"))
+  expect_identical(
+    sig@output_type@properties$sentiment,
+    ellmer::type_enum(c("positive", "negative", "neutral"))
+  )
 })
 
-test_that("chain-of-thought roundtrip preserves structure", {
-  # Create CoT signature, then remove reasoning
-  original <- signature("context, question -> answer: string")
-  cot <- with_reasoning(original)
-  restored <- without_reasoning(cot)
+test_that("chain-of-thought roundtrip preserves inputs and output types", {
+  original <- signature("context, question -> answer: string, score: number")
+  restored <- without_reasoning(with_reasoning(original))
 
-  # Should have same inputs
-  expect_equal(length(restored@inputs), length(original@inputs))
-
-  # Should have same output field
-  expect_equal(
-    names(restored@output_type@properties),
-    names(original@output_type@properties)
-  )
+  expect_identical(restored@inputs, original@inputs)
+  expect_identical(restored@output_type, original@output_type)
 })
 
 test_that("signature equality compares instructions, field order and validation", {

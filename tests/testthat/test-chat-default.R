@@ -1,12 +1,35 @@
 # Tests for default Chat management
 
+# These tests compare Chat objects with identical(). expect_identical() also
+# passes for two different Chats, because it compares R6 objects by content.
+
+test_dsp_configure_env <- function(.env = parent.frame()) {
+  withr::local_envvar(
+    OPENAI_API_KEY = "",
+    ANTHROPIC_API_KEY = "",
+    GOOGLE_API_KEY = "",
+    .local_envir = .env
+  )
+  withr::local_options(
+    dsprrr.default_chat = NULL,
+    dsprrr.quiet = TRUE,
+    .local_envir = .env
+  )
+  clear_default_chat()
+  withr::defer(clear_default_chat(), envir = .env)
+  withr::defer(
+    assign("config", NULL, envir = .dsprrr_env),
+    envir = .env
+  )
+}
+
 test_that("get_default_chat returns Chat from options", {
   mock_chat <- new_test_chat()
   old_opt <- options(dsprrr.default_chat = mock_chat)
   on.exit(options(old_opt))
 
   result <- get_default_chat()
-  expect_identical(result, mock_chat)
+  expect_true(identical(result, mock_chat))
 })
 
 test_that("get_default_chat validates options Chat", {
@@ -67,21 +90,14 @@ test_that("get_default_chat errors when create=TRUE and no default", {
 })
 
 test_that("get_default_chat caches auto-detected Chat", {
-  old_opt <- options(dsprrr.default_chat = NULL)
-  on.exit(options(old_opt))
-  clear_default_chat()
-
-  # Ensure OPENAI_API_KEY is set for auto-detection
-  skip_if(Sys.getenv("OPENAI_API_KEY") == "", "OPENAI_API_KEY not set")
+  test_dsp_configure_env()
+  withr::local_envvar(OPENAI_API_KEY = "test-key")
 
   chat1 <- get_default_chat()
   chat2 <- get_default_chat()
 
   # Should return the same cached object
-  expect_identical(chat1, chat2)
-
-  # Clean up
-  clear_default_chat()
+  expect_true(identical(chat1, chat2))
 })
 
 test_that("set_default_chat sets Chat in options", {
@@ -91,7 +107,7 @@ test_that("set_default_chat sets Chat in options", {
   on.exit(set_default_chat(old))
 
   result <- getOption("dsprrr.default_chat")
-  expect_identical(result, mock_chat)
+  expect_true(identical(result, mock_chat))
 })
 
 test_that("set_default_chat validates Chat object", {
@@ -110,29 +126,24 @@ test_that("set_default_chat returns previous value", {
   on.exit(set_default_chat(old))
 
   prev <- set_default_chat(mock_chat2)
-  expect_identical(prev, mock_chat1)
+  expect_true(identical(prev, mock_chat1))
 })
 
 test_that("set_default_chat overrides any cached value", {
-  skip_if(
-    Sys.getenv("OPENAI_API_KEY") == "",
-    "OPENAI_API_KEY not set for auto-detection"
-  )
-
-  old_opt <- options(dsprrr.default_chat = NULL)
-  on.exit(options(old_opt))
+  test_dsp_configure_env()
+  withr::local_envvar(OPENAI_API_KEY = "test-key")
 
   # Get an auto-detected chat (will be cached)
-  clear_default_chat()
   auto_chat <- get_default_chat()
+  expect_true(identical(.dsprrr_env$default_chat, auto_chat))
 
   # Set a new default
   mock_chat <- new_test_chat(model = "mock")
   set_default_chat(mock_chat)
 
-  # Should return the explicitly set chat, not the cached one
-  result <- get_default_chat()
-  expect_identical(result, mock_chat)
+  # Should return the explicitly set chat, and forget the cached one
+  expect_true(identical(get_default_chat(), mock_chat))
+  expect_null(.dsprrr_env$default_chat)
 })
 
 test_that("set_default_chat(NULL) clears default", {
@@ -146,23 +157,15 @@ test_that("set_default_chat(NULL) clears default", {
 })
 
 test_that("clear_default_chat allows re-detection", {
-  skip_if(
-    Sys.getenv("OPENAI_API_KEY") == "",
-    "OPENAI_API_KEY not set for auto-detection"
-  )
+  test_dsp_configure_env()
+  withr::local_envvar(OPENAI_API_KEY = "test-key")
 
-  old_opt <- options(dsprrr.default_chat = NULL)
-  on.exit(options(old_opt))
-  clear_default_chat()
-
-  # Get initial auto-detected chat
   chat1 <- get_default_chat()
-  expect_s3_class(chat1, "Chat")
-
-  # Clear and get again - should get new instance
   clear_default_chat()
   chat2 <- get_default_chat()
+
   expect_s3_class(chat2, "Chat")
+  expect_false(identical(chat1, chat2))
 })
 
 test_that("clear_default_chat returns NULL invisibly", {
@@ -172,16 +175,21 @@ test_that("clear_default_chat returns NULL invisibly", {
 
 # -- Auto-detection tests --
 
-test_that("auto_detect_chat returns chat_openai when OPENAI_API_KEY set", {
-  skip_if(Sys.getenv("OPENAI_API_KEY") == "", "OPENAI_API_KEY not set")
+test_that("auto_detect_chat picks the provider whose API key is set", {
+  providers <- c(
+    OPENAI_API_KEY = "OpenAI",
+    ANTHROPIC_API_KEY = "Anthropic",
+    GOOGLE_API_KEY = "Google/Gemini"
+  )
+  for (key in names(providers)) {
+    test_dsp_configure_env()
+    withr::local_envvar(stats::setNames("test-key", key))
 
-  old_opt <- options(dsprrr.default_chat = NULL)
-  on.exit(options(old_opt))
-  clear_default_chat()
+    chat <- dsprrr:::auto_detect_chat()
 
-  chat <- dsprrr:::auto_detect_chat()
-
-  expect_s3_class(chat, "Chat")
+    expect_s3_class(chat, "Chat")
+    expect_identical(chat$get_provider()@name, providers[[key]])
+  }
 })
 
 test_that("auto_detect_chat returns NULL when no API keys", {
@@ -250,53 +258,35 @@ test_that("dsp_configure validates provider", {
 })
 
 test_that("dsp_configure accepts valid providers", {
-  skip_if(Sys.getenv("OPENAI_API_KEY") == "", "OPENAI_API_KEY not set")
+  test_dsp_configure_env()
+  withr::local_envvar(
+    OPENAI_API_KEY = "test-key",
+    ANTHROPIC_API_KEY = "test-key",
+    GOOGLE_API_KEY = "test-key"
+  )
+  providers <- c(
+    openai = "OpenAI",
+    anthropic = "Anthropic",
+    google = "Google/Gemini"
+  )
 
-  old_opt <- options(dsprrr.default_chat = NULL, dsprrr.quiet = TRUE)
-  on.exit(options(old_opt))
-  clear_default_chat()
-
-  chat <- dsp_configure(provider = "openai")
-  expect_s3_class(chat, "Chat")
-
-  # Clean up
-  clear_default_chat()
-})
-
-test_that("dsp_configure sets default chat", {
-  skip_if(Sys.getenv("OPENAI_API_KEY") == "", "OPENAI_API_KEY not set")
-
-  old_opt <- options(dsprrr.default_chat = NULL, dsprrr.quiet = TRUE)
-  on.exit(options(old_opt))
-  clear_default_chat()
-
-  dsp_configure(provider = "openai")
-
-  # Should be able to get it back
-  chat <- get_default_chat()
-  expect_s3_class(chat, "Chat")
-
-  # Clean up
-  clear_default_chat()
+  for (provider in names(providers)) {
+    chat <- dsp_configure(provider = provider)
+    expect_s3_class(chat, "Chat")
+    expect_identical(chat$get_provider()@name, providers[[provider]])
+  }
 })
 
 test_that("dsp_configure stores configuration metadata", {
-  skip_if(Sys.getenv("OPENAI_API_KEY") == "", "OPENAI_API_KEY not set")
-
-  old_opt <- options(dsprrr.default_chat = NULL, dsprrr.quiet = TRUE)
-  on.exit(options(old_opt))
-  clear_default_chat()
+  test_dsp_configure_env()
+  withr::local_envvar(OPENAI_API_KEY = "test-key")
 
   dsp_configure(provider = "openai", model = "gpt-4o-mini")
 
   config <- .dsprrr_env$config
   expect_equal(config$provider, "openai")
   expect_equal(config$model, "gpt-4o-mini")
-  expect_true(inherits(config$configured_at, "POSIXct"))
-
-  # Clean up
-  clear_default_chat()
-  .dsprrr_env$config <- NULL
+  expect_s3_class(config$configured_at, "POSIXct")
 })
 
 test_that("dsp_configure errors without provider and no API keys", {
@@ -319,20 +309,15 @@ test_that("dsp_configure errors without provider and no API keys", {
 })
 
 test_that("dsp_configure shows confirmation message", {
-  skip_if(Sys.getenv("OPENAI_API_KEY") == "", "OPENAI_API_KEY not set")
-
-  old_opt <- options(dsprrr.default_chat = NULL, dsprrr.quiet = FALSE)
-  on.exit(options(old_opt))
-  clear_default_chat()
-  .dsprrr_env$auto_detect_message_shown <- TRUE # Suppress auto-detect msg
+  test_dsp_configure_env()
+  withr::local_envvar(OPENAI_API_KEY = "test-key")
+  withr::local_options(dsprrr.quiet = FALSE)
 
   expect_message(
-    dsp_configure(provider = "openai"),
-    "Configured dsprrr"
+    dsp_configure(provider = "openai", model = "gpt-4o-mini"),
+    "Configured dsprrr with openai (gpt-4o-mini)",
+    fixed = TRUE
   )
-
-  # Clean up
-  clear_default_chat()
 })
 
 # -- detect_provider_name tests --
@@ -356,53 +341,41 @@ test_that("detect_provider_name identifies providers", {
 
 # -- dsprrr_sitrep tests --
 
-test_that("dsprrr_sitrep returns invisible list", {
-  old_opt <- options(dsprrr.default_chat = NULL)
-  on.exit(options(old_opt))
-  clear_default_chat()
+test_that("dsprrr_sitrep reports an unconfigured session", {
+  test_dsp_configure_env()
+  clear_prompt_history()
 
-  # Clear API keys temporarily
-  old_env <- Sys.getenv(c(
-    "OPENAI_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "GOOGLE_API_KEY"
-  ))
-  on.exit(do.call(Sys.setenv, as.list(old_env)), add = TRUE)
-
-  result <- dsprrr_sitrep()
+  result <- expect_invisible(dsprrr_sitrep())
 
   expect_type(result, "list")
-  expect_true("has_default_chat" %in% names(result))
-  expect_true("provider" %in% names(result))
-  expect_true("api_keys" %in% names(result))
-  expect_true("n_calls" %in% names(result))
+  expect_false(result$has_default_chat)
+  expect_identical(result$n_calls, 0L)
 })
 
 test_that("dsprrr_sitrep shows configured provider", {
-  skip_if(Sys.getenv("OPENAI_API_KEY") == "", "OPENAI_API_KEY not set")
-
-  old_opt <- options(dsprrr.default_chat = NULL, dsprrr.quiet = TRUE)
-  on.exit(options(old_opt))
-  clear_default_chat()
-
+  test_dsp_configure_env()
+  withr::local_envvar(OPENAI_API_KEY = "test-key")
   dsp_configure(provider = "openai")
 
   result <- dsprrr_sitrep()
 
   expect_true(result$has_default_chat)
   expect_equal(result$provider, "OpenAI")
-
-  # Clean up
-  clear_default_chat()
 })
 
 test_that("dsprrr_sitrep shows API key status", {
-  result <- dsprrr_sitrep()
+  keys <- c("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY")
+  for (key in keys) {
+    test_dsp_configure_env()
+    withr::local_envvar(stats::setNames("test-key", key))
 
-  expect_type(result$api_keys, "list")
-  expect_true("OPENAI_API_KEY" %in% names(result$api_keys))
-  expect_true("ANTHROPIC_API_KEY" %in% names(result$api_keys))
-  expect_true("GOOGLE_API_KEY" %in% names(result$api_keys))
+    result <- dsprrr_sitrep()
+
+    expect_identical(
+      result$api_keys,
+      as.list(stats::setNames(keys == key, keys))
+    )
+  }
 })
 
 test_that("dsprrr_sitrep reports unknown session usage without guessing", {
@@ -520,26 +493,6 @@ test_that("ellmer compatibility matches DESCRIPTION", {
   )
 })
 
-test_dsp_configure_env <- function(.env = parent.frame()) {
-  withr::local_envvar(
-    OPENAI_API_KEY = "",
-    ANTHROPIC_API_KEY = "",
-    GOOGLE_API_KEY = "",
-    .local_envir = .env
-  )
-  withr::local_options(
-    dsprrr.default_chat = NULL,
-    dsprrr.quiet = TRUE,
-    .local_envir = .env
-  )
-  clear_default_chat()
-  withr::defer(clear_default_chat(), envir = .env)
-  withr::defer(
-    assign("config", NULL, envir = .dsprrr_env),
-    envir = .env
-  )
-}
-
 test_that("dsp_configure applies model and temperature to the chat", {
   test_dsp_configure_env()
   withr::local_envvar(OPENAI_API_KEY = "test-key")
@@ -552,7 +505,7 @@ test_that("dsp_configure applies model and temperature to the chat", {
 
   expect_equal(chat$get_model(), "gpt-4.1-mini")
   expect_equal(ellmer_chat_model(chat)@params$temperature, 0.2)
-  expect_identical(get_default_chat(), chat)
+  expect_true(identical(get_default_chat(), chat))
 })
 
 test_that("dsp_configure applies arguments when detecting the provider", {
@@ -578,5 +531,7 @@ test_that("session_cost print handles an unknown cost", {
     ),
     class = "dsprrr_session_cost"
   )
-  expect_no_error(capture.output(print(x), type = "message"))
+  output <- capture.output(print(x), type = "message")
+  expect_match(output, "Tokens: 10 in / 5 out", fixed = TRUE, all = FALSE)
+  expect_false(any(grepl("NA", output, fixed = TRUE)))
 })

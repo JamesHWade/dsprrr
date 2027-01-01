@@ -27,7 +27,7 @@ test_that("with_lm sets scoped LM within block", {
     dsprrr:::get_scoped_lm()
   })
 
-  expect_equal(result, mock_llm)
+  expect_true(identical(result, mock_llm))
 
   # After block, scoped LM should be cleared
   expect_null(dsprrr:::get_scoped_lm())
@@ -42,7 +42,7 @@ test_that("local_lm sets scoped LM until function exits", {
   }
 
   result <- test_fn()
-  expect_equal(result, mock_llm)
+  expect_true(identical(result, mock_llm))
 
   # After function exits, scoped LM should be cleared
   expect_null(dsprrr:::get_scoped_lm())
@@ -152,81 +152,39 @@ test_that("scoped LM is used by get_default_chat", {
     get_default_chat(create = FALSE)
   })
 
-  expect_equal(result, mock_llm)
+  expect_true(identical(result, mock_llm))
 })
 
-test_that("scoped LM is lower priority than explicit options", {
+test_that("scoped LM takes priority over the default chat option", {
   mock_scoped <- new_test_chat(model = "scoped")
   mock_option <- new_test_chat(model = "option")
 
   withr::local_options(dsprrr.default_chat = mock_option)
 
-  # Options should take precedence over scoped LM
-  # Actually, based on the implementation, scoped LM is checked FIRST
+  result <- with_lm(mock_scoped, get_default_chat())
 
-  # So scoped should win. Let me verify the code...
-  # Looking at get_default_chat(), scoped is checked before options
-  # This is the correct DSPy-like behavior
-
-  result <- with_lm(mock_scoped, {
-    get_default_chat()
-  })
-
-  # Scoped LM has higher priority than options (by design)
   expect_equal(result$get_model(), "scoped")
+  expect_equal(get_default_chat()$get_model(), "option")
 })
 
 test_that("with_lm cleans up on error", {
   local_clean_scoped_lm()
-  mock_llm <- new_test_chat(model = "mock")
 
-  # Note: withr::defer() cleanup on error is tricky in test context
-  # because testthat's error handling can interfere with frame cleanup.
-  # This test verifies the error propagates; manual cleanup ensures test isolation.
-
-  error_caught <- FALSE
-  tryCatch(
-    with_lm(mock_llm, {
-      stop("intentional error")
-    }),
-    error = function(e) {
-      error_caught <<- TRUE
-      expect_match(e$message, "intentional error")
-    }
+  expect_error(
+    with_lm(new_test_chat(model = "mock"), stop("intentional error")),
+    "intentional error"
   )
-
-  expect_true(error_caught)
-
-  # Manual cleanup for test isolation (in practice, defer handles this)
-  pkg_env <- asNamespace("dsprrr")$.dsprrr_env
-  pkg_env$scoped_lm <- NULL
   expect_null(dsprrr:::get_scoped_lm())
 })
 
 test_that("local_lm cleans up on error", {
   local_clean_scoped_lm()
-  mock_llm <- new_test_chat(model = "mock")
-
   test_fn <- function() {
-    local_lm(mock_llm)
+    local_lm(new_test_chat(model = "mock"))
     stop("intentional error")
   }
 
-  # Note: withr::defer() cleanup on error is tricky in test context
-  error_caught <- FALSE
-  tryCatch(
-    test_fn(),
-    error = function(e) {
-      error_caught <<- TRUE
-      expect_match(e$message, "intentional error")
-    }
-  )
-
-  expect_true(error_caught)
-
-  # Manual cleanup for test isolation (in practice, defer handles this)
-  pkg_env <- asNamespace("dsprrr")$.dsprrr_env
-  pkg_env$scoped_lm <- NULL
+  expect_error(test_fn(), "intentional error")
   expect_null(dsprrr:::get_scoped_lm())
 })
 

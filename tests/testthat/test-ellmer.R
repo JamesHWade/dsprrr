@@ -306,14 +306,20 @@ test_that("as_ellmer_tool generates description from signature if not provided",
 test_that("as_ellmer_tool generates fallback description without instructions", {
   skip_if_not_installed("ellmer")
 
-  mod <- module(
-    signature("text -> sentiment")
-  )
+  # The string notation always writes default instructions, so build a
+  # signature that has none.
+  mod <- module(signature(
+    inputs = list(input("text")),
+    output_type = ellmer::type_string(),
+    instructions = ""
+  ))
 
   tool <- as_ellmer_tool(mod, name = "test_tool")
 
-  # Should generate description from inputs
-  expect_match(tool@description, "text")
+  expect_identical(
+    tool@description,
+    "Process text and return structured output"
+  )
 })
 
 test_that("as_ellmer_tool generates name from signature if not provided", {
@@ -325,28 +331,7 @@ test_that("as_ellmer_tool generates name from signature if not provided", {
 
   tool <- as_ellmer_tool(mod, description = "Test tool")
 
-  # Should generate a name (implementation-dependent)
-  expect_type(tool@name, "character")
-  expect_true(nzchar(tool@name))
-})
-
-test_that("as_ellmer_tool function environment has access to run", {
-  skip_if_not_installed("ellmer")
-
-  mod <- module(
-    signature("text -> answer")
-  )
-
-  tool <- as_ellmer_tool(mod, name = "test", description = "test")
-
-  # The function environment should have access to dsprrr functions
-  fn_env <- environment(tool)
-
-  # Should be able to find 'run' in the environment chain
-  expect_true(
-    exists("run", envir = fn_env, inherits = TRUE),
-    info = "Tool function environment should have access to 'run'"
-  )
+  expect_identical(tool@name, "dsprrr_text")
 })
 
 test_that("as_ellmer_tool handles errors from module", {
