@@ -78,11 +78,17 @@ test_that("MIPROv2 validates properties", {
   )
 
   task_model <- new_test_chat()
-  expect_identical(MIPROv2(task_model = task_model)@task_model, task_model)
+  expect_true(identical(
+    MIPROv2(task_model = task_model)@task_model,
+    task_model
+  ))
   expect_error(MIPROv2(task_model = function(...) NULL), "ellmer Chat")
   expect_error(MIPROv2(task_model = list(chat = identity)), "ellmer Chat")
 
-  expect_identical(MIPROv2(prompt_model = task_model)@prompt_model, task_model)
+  expect_true(identical(
+    MIPROv2(prompt_model = task_model)@prompt_model,
+    task_model
+  ))
   expect_equal(MIPROv2(init_temperature = 0.7)@init_temperature, 0.7)
   expect_true(MIPROv2(propose_instructions = TRUE)@propose_instructions)
   expect_error(MIPROv2(prompt_model = list(chat = identity)), "ellmer Chat")
@@ -500,8 +506,22 @@ test_that("MIPROv2 print method works", {
     seed = 42L
   )
 
-  expect_invisible(print(tp))
-  expect_identical(print(tp), tp)
+  output <- capture.output(
+    {
+      expect_invisible(print(tp))
+      expect_identical(print(tp), tp)
+    },
+    type = "message"
+  )
+  expect_contains(
+    output,
+    c(
+      "auto: medium",
+      "max_bootstrapped_demos: 6",
+      "seed: 42",
+      "metric: <function>"
+    )
+  )
 })
 
 # Tests for resolve_mipro_settings

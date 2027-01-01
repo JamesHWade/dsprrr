@@ -634,9 +634,23 @@ test_that("BootstrapFewShot print method works", {
     seed = 42L
   )
 
-  # Verify print method runs without error and returns invisibly
-  expect_invisible(print(tp))
-  expect_identical(print(tp), tp)
+  output <- capture.output(
+    {
+      expect_invisible(print(tp))
+      expect_identical(print(tp), tp)
+    },
+    type = "message"
+  )
+  expect_contains(
+    output,
+    c(
+      "max_bootstrapped_demos: 6",
+      "max_labeled_demos: 12",
+      "max_rounds: 2",
+      "metric_threshold: 0.8",
+      "seed: 42"
+    )
+  )
 })
 
 test_that("BootstrapFewShot respects metric_threshold", {
@@ -715,7 +729,7 @@ test_that("BootstrapFewShot harvests demos with field-aware metrics (dsprrr-s3b)
 
   result <- compile(mod, tp, trainset, .llm = mock_llm)
 
-  expect_gt(bootstrap_test_metadata(result)$n_bootstrapped_demos, 0)
+  expect_equal(bootstrap_test_metadata(result)$n_bootstrapped_demos, 2)
 })
 
 test_that("BootstrapFewShot scores and keeps all declared output fields", {

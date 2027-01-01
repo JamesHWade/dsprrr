@@ -288,14 +288,14 @@ test_that("BootstrapFewShotWithRandomSearch compiles and selects best", {
   )
 
   valset <- data.frame(
-    question = c("VQ1", "VQ2"),
+    question = c("V1", "V2"),
     answer = c("correct", "correct")
   )
 
-  # Mock LLM that always returns "correct"
+  # Mock LLM that answers correctly only when the prompt carries demos
   mock_llm <- new_test_chat(
     chat_structured = function(prompt, type, ...) {
-      list(answer = "correct")
+      list(answer = if (grepl("Q[1-4]", prompt)) "correct" else "wrong")
     }
   )
 
@@ -322,15 +322,17 @@ test_that("BootstrapFewShotWithRandomSearch compiles and selects best", {
 
   # Should have optimizer info
   expect_s3_class(optimization_result(result), "dsprrr_optimization_result")
-  expect_true(
-    "candidate_programs" %in% names(bootstrap_rs_test_metadata(result))
-  )
-  expect_true("best_candidate" %in% names(bootstrap_rs_test_metadata(result)))
-  expect_true("best_score" %in% names(bootstrap_rs_test_metadata(result)))
 
-  # Candidates should be ranked
-  candidates <- bootstrap_rs_test_metadata(result)$candidate_programs
-  expect_gte(length(candidates), 1)
+  # Only demos earn a score here, so the baseline ranks last
+  metadata <- bootstrap_rs_test_metadata(result)
+  candidates <- vapply(metadata$candidate_programs, `[[`, character(1), "name")
+  scores <- vapply(metadata$candidate_programs, `[[`, numeric(1), "score")
+  expect_length(candidates, 4L)
+  expect_equal(candidates[[4]], "baseline")
+  expect_equal(scores, c(1, 1, 1, 0))
+  expect_equal(metadata$best_candidate, "labeled_only")
+  expect_equal(metadata$best_score, 1)
+  expect_gt(length(result$demos), 0L)
 })
 
 test_that("BootstrapFewShotWithRandomSearch early stopping works", {
@@ -365,10 +367,7 @@ test_that("BootstrapFewShotWithRandomSearch early stopping works", {
   result <- compile(mod, tp, trainset, valset = valset, .llm = mock_llm)
 
   # Should have stopped early (first candidate should hit threshold)
-  expect_lt(
-    bootstrap_rs_test_metadata(result)$num_candidates_evaluated,
-    10
-  )
+  expect_equal(bootstrap_rs_test_metadata(result)$num_candidates_evaluated, 1L)
   optimization <- optimization_result(result)
   expect_identical(optimization$status, "completed")
   expect_identical(optimization$stop_reason, "stop_at_score")
@@ -391,9 +390,23 @@ test_that("BootstrapFewShotWithRandomSearch print method works", {
     seed = 42L
   )
 
-  # Verify print method runs without error and returns invisibly
-  expect_invisible(print(tp))
-  expect_identical(print(tp), tp)
+  output <- capture.output(
+    {
+      expect_invisible(print(tp))
+      expect_identical(print(tp), tp)
+    },
+    type = "message"
+  )
+  expect_contains(
+    output,
+    c(
+      "num_candidate_programs: 8",
+      "num_threads: 2",
+      "max_bootstrapped_demos: 6",
+      "stop_at_score: 0.95",
+      "seed: 42"
+    )
+  )
 })
 
 test_that("Bootstrap random search resets its outer budget on valid candidates", {

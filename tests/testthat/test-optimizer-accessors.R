@@ -133,9 +133,13 @@ test_that("best_demos returns demos as tibble when requested", {
   mod <- create_test_module(compiled = TRUE, with_demos = TRUE)
   demos <- best_demos(mod, as_tibble = TRUE)
 
-  expect_s3_class(demos, "tbl_df")
-  expect_true("text" %in% names(demos))
-  expect_true("sentiment" %in% names(demos))
+  expect_equal(
+    demos,
+    tibble::tibble(
+      text = c("Great product!", "Terrible service"),
+      sentiment = c("positive", "negative")
+    )
+  )
 })
 
 
@@ -293,13 +297,12 @@ test_that("export_module_code writes to file", {
   on.exit(unlink(temp_file))
 
   expect_message(
-    export_module_code(mod, file = temp_file),
+    code <- export_module_code(mod, file = temp_file),
     "written to"
   )
 
-  expect_true(file.exists(temp_file))
-  content <- readLines(temp_file)
-  expect_true(any(grepl("module", content, fixed = TRUE)))
+  expect_identical(paste(readLines(temp_file), collapse = "\n"), code)
+  expect_match(code, "restore_module_config", fixed = TRUE)
 })
 
 
@@ -353,8 +356,16 @@ test_that("optimization_summary print works", {
   mod <- create_test_module(compiled = TRUE)
   summary <- optimization_summary(mod)
 
-  # cli outputs to stderr, use expect_message or capture both streams
-  expect_no_error(print(summary))
-  expect_s3_class(summary, "dsprrr_optimization_summary")
-  expect_invisible(print(summary))
+  output <- capture.output(
+    {
+      expect_invisible(print(summary))
+      expect_identical(print(summary), summary)
+    },
+    type = "message"
+  )
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "Trials: 3", fixed = TRUE)
+  expect_match(output, "Best Score: 0.85 (trial 2)", fixed = TRUE)
+  expect_match(output, "Score Range: [0.6, 0.85]", fixed = TRUE)
+  expect_match(output, "Improvement: +0.25", fixed = TRUE)
 })

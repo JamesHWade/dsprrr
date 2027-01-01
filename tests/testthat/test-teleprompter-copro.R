@@ -53,7 +53,7 @@ test_that("COPRO can be created with custom parameters", {
   expect_identical(tp@metric, metric_fn)
   expect_equal(tp@metric_threshold, 0.5)
   expect_equal(tp@max_errors, 10L)
-  expect_identical(tp@prompt_model, prompt_model)
+  expect_true(identical(tp@prompt_model, prompt_model))
   expect_equal(tp@breadth, 5L)
   expect_equal(tp@depth, 2L)
   expect_equal(tp@init_temperature, 1.0)
@@ -393,8 +393,12 @@ test_that("COPRO compile optimizes instructions", {
 
   expect_true(result$config$compiled)
   expect_equal(result$config$teleprompter, "COPRO")
-  expect_true(!is.null(copro_test_metadata(result)$history))
-  expect_true(length(copro_test_metadata(result)$history) > 0)
+  expect_equal(
+    result$signature@instructions,
+    "IMPROVED instruction for math problems"
+  )
+  expect_equal(mod$signature@instructions, "Answer the question")
+  expect_gt(length(copro_test_metadata(result)$history), 1L)
 
   restored <- restore_module_config(program_artifact(result))
   expect_equal(
@@ -456,9 +460,22 @@ test_that("COPRO print method works", {
     seed = 42L
   )
 
-  # Print method should return invisibly
-  expect_invisible(print(tp))
-  expect_identical(print(tp), tp)
+  output <- capture.output(
+    {
+      expect_invisible(print(tp))
+      expect_identical(print(tp), tp)
+    },
+    type = "message"
+  )
+  expect_contains(
+    output,
+    c(
+      "breadth: 5",
+      "depth: 2",
+      "init_temperature: 1.2",
+      "seed: 42"
+    )
+  )
 })
 
 test_that("COPRO rejects non-Chat prompt models", {

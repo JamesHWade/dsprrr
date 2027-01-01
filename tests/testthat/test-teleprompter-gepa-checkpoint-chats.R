@@ -468,7 +468,7 @@ test_that("checkpointed GEPA preserves attached Chat precedence", {
     mixed_models,
     c("attached-task-chat", "configured-default-chat")
   )
-  expect_identical(mixed_leaves$module[[1L]]$chat, attached_chat)
+  expect_true(identical(mixed_leaves$module[[1L]]$chat, attached_chat))
   expect_length(attached_chat$get_turns(), 0L)
 })
 

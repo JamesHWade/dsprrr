@@ -67,7 +67,7 @@ test_that("optimize_grid updates module configuration with best parameters", {
     control = list(progress = FALSE, parallel = FALSE)
   )
 
-  expect_identical(optimized, mod)
+  expect_true(identical(optimized, mod))
   expect_equal(mod$config$bias, 1)
   expect_equal(mod$state$best_score, 1)
   expect_equal(nrow(mod$state$trials), 2)
@@ -96,10 +96,8 @@ test_that("optimize_grid updates module configuration with best parameters", {
     truth = "target",
     estimate = "result"
   )
-  expect_true(
-    is.null(yard_metrics$yardstick[[2]]) ||
-      inherits(yard_metrics$yardstick[[2]], "tbl_df")
-  )
+  expect_equal(yard_metrics$yardstick[[1]]$.estimate, 0)
+  expect_equal(yard_metrics$yardstick[[2]]$.estimate, 1)
 })
 
 test_that("optimize_grid accepts explicit grid data frames", {
@@ -205,10 +203,8 @@ test_that("optimize_grid accepts explicit grid data frames", {
     truth = "target",
     estimate = "result"
   )
-  expect_true(
-    is.null(yard_metrics$yardstick[[1]]) ||
-      inherits(yard_metrics$yardstick[[1]], "tbl_df")
-  )
+  expect_equal(yard_metrics$yardstick[[1]]$.estimate, 1)
+  expect_equal(yard_metrics$yardstick[[2]]$.estimate, 0)
 })
 
 test_that("module_parameter_set derives defaults from signature", {

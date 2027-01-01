@@ -91,15 +91,13 @@ test_that("LabeledFewShot compile works", {
   expect_equal(optimized$config$teleprompter, "LabeledFewShot")
   expect_equal(optimized$config$compilation_k, 2L)
 
-  # Check demos structure
-  demo1 <- optimized$demos[[1]]
-  expect_true(is.list(demo1))
-  expect_true("inputs" %in% names(demo1))
-  expect_true("output" %in% names(demo1))
-  expect_equal(
-    demo1$inputs$text,
-    trainset$text[demo1$inputs$text %in% trainset$text][1]
-  )
+  # Each demo pairs a training input with that row's own label
+  demo_text <- vapply(optimized$demos, \(x) x$inputs$text, character(1))
+  demo_label <- vapply(optimized$demos, \(x) x$output, character(1))
+  rows <- match(demo_text, trainset$text)
+  expect_false(anyNA(rows))
+  expect_false(anyDuplicated(rows) > 0L)
+  expect_equal(demo_label, trainset$label[rows])
 
   # Empty trainset
   empty_trainset <- data.frame(text = character(), label = character())
@@ -298,8 +296,9 @@ test_that("GridSearchTeleprompter delegates to optimize_grid", {
   expect_true(inherits(optimized, "PredictModule"))
   expect_equal(optimized$config$teleprompter, "GridSearchTeleprompter")
   expect_equal(nrow(optimized$state$trials), nrow(variants))
-  expect_named(optimized$config$all_scores, variants$id)
-  expect_false(anyNA(optimized$config$all_scores))
+  expect_equal(optimized$config$all_scores, c(baseline = 0, energetic = 1))
+  expect_equal(optimized$config$best_variant, "energetic")
+  expect_equal(optimized$config$prompt_style, "energetic")
 })
 
 test_that("GridSearchTeleprompter scopes its validation split seed", {
@@ -522,7 +521,7 @@ test_that("LabeledFewShot uses metric field for output column", {
   trainset <- data.frame(
     id = 1:4,
     text = c("great", "terrible", "ok", "amazing"),
-    classification = c("positive", "negative", "neutral", "positive"),
+    classification = c("positive", "negative", "neutral", "excited"),
     stringsAsFactors = FALSE
   )
 
@@ -535,14 +534,18 @@ test_that("LabeledFewShot uses metric field for output column", {
   )
 
   # Should not warn about multiple output columns
-  optimized <- compile(mod, tp, trainset)
+  expect_no_warning(optimized <- compile(mod, tp, trainset))
 
   expect_true(inherits(optimized, "Module"))
   expect_length(optimized$demos, 2)
 
   # Verify demos use the classification column
   demo_outputs <- vapply(optimized$demos, function(d) d$output, character(1))
-  expect_true(all(demo_outputs %in% trainset$classification))
+  demo_text <- vapply(optimized$demos, \(d) d$inputs$text, character(1))
+  expect_equal(
+    demo_outputs,
+    trainset$classification[match(demo_text, trainset$text)]
+  )
 })
 
 test_that("format_trainset_as_demos extracts nested field from list column", {

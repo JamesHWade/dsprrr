@@ -232,17 +232,6 @@ test_that("evaluate collects feedback from feedback metrics", {
   sig <- signature("q -> a")
   mod <- module(sig)
 
-  skip_if_not(
-    tryCatch(
-      {
-        mod$forward(list(q = "test"), .llm = mock_llm)
-        TRUE
-      },
-      error = function(e) FALSE
-    ),
-    "Mock LLM not compatible with module"
-  )
-
   dataset <- tibble::tibble(
     q = c("Q1", "Q2"),
     a = c("mocked", "different")
@@ -279,17 +268,6 @@ test_that("plain metrics produce NA feedback in evaluate", {
   sig <- signature("q -> a")
   mod <- module(sig)
 
-  skip_if_not(
-    tryCatch(
-      {
-        mod$forward(list(q = "test"), .llm = mock_llm)
-        TRUE
-      },
-      error = function(e) FALSE
-    ),
-    "Mock LLM not compatible with module"
-  )
-
   dataset <- tibble::tibble(q = "Q1", a = "mocked")
 
   result <- evaluate(
@@ -314,17 +292,6 @@ test_that("eval_program propagates feedback into examples tibble", {
 
   sig <- signature("q -> a")
   mod <- module(sig)
-
-  skip_if_not(
-    tryCatch(
-      {
-        mod$forward(list(q = "test"), .llm = mock_llm)
-        TRUE
-      },
-      error = function(e) FALSE
-    ),
-    "Mock LLM not compatible with module"
-  )
 
   dataset <- tibble::tibble(
     q = c("Q1", "Q2"),

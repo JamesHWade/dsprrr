@@ -12,6 +12,7 @@ test_that("teleprompter print methods exist for LabeledFewShot, GridSearchTelepr
   knn <- KNNFewShot(k = 2L, vectorizer = function(x) matrix(1, length(x), 1))
   out_knn <- capture.output(print(knn), type = "message")
   expect_true(any(grepl("KNNFewShot", out_knn, fixed = TRUE)))
+  expect_true(any(grepl("k: 2", out_knn, fixed = TRUE)))
 
   reanchor <- ReAnchor(metric = metric_exact_match(), folds = 3L)
   out_reanchor <- capture.output(print(reanchor), type = "message")
@@ -86,10 +87,19 @@ test_that("infer_provider_from_model handles o4, deepseek, and grok and summariz
     cost = c(0.01, 0.02)
   )
   summary <- summarize_traces_df(traces)
-  expect_s3_class(summary$model_usage, "tbl_df")
+  expect_equal(
+    summary$model_usage,
+    tibble::tibble(model = "gpt-4o", n_requests = 2L)
+  )
+  expect_equal(summary$total_tokens, 40L)
+  expect_equal(summary$total_cost, 0.03)
+  expect_equal(summary$total_latency_ms, 300)
 
   empty_summary <- summarize_traces_df(traces[0, ])
-  expect_s3_class(empty_summary$model_usage, "tbl_df")
+  expect_equal(
+    empty_summary$model_usage,
+    tibble::tibble(model = character(), n_requests = integer())
+  )
 })
 
 test_that("signature() and with_reasoning() reject unknown arguments in dots", {

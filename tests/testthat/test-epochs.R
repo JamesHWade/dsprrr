@@ -232,11 +232,13 @@ test_that("print methods show epoch information", {
     )
   )
 
-  # Check that result has epoch fields
-  expect_true("epoch_scores" %in% names(result))
-  expect_true("score_std" %in% names(result))
-  expect_true("ci_95" %in% names(result))
-  expect_equal(length(result$epoch_scores), 3)
+  output <- paste(
+    capture.output(print(result), type = "message"),
+    collapse = "\n"
+  )
+  expect_match(output, "Epochs: 3", fixed = TRUE)
+  expect_match(output, "SD: 0", fixed = TRUE)
+  expect_match(output, "95% CI: [1, 1]", fixed = TRUE)
 })
 
 test_that("evaluate() handles empty dataset with epochs > 1", {
@@ -286,8 +288,7 @@ test_that("evaluate() reports epoch in error messages", {
     stop("Metric intentionally fails")
   }
 
-  # Capture warnings to check for epoch context
-  result <- suppressWarnings(
+  captured <- capture_test_conditions(
     evaluate(
       mod,
       data = dataset,
@@ -298,9 +299,13 @@ test_that("evaluate() reports epoch in error messages", {
     )
   )
 
+  messages <- vapply(captured$warnings, conditionMessage, character(1))
+  expect_match(messages, "row 1 (epoch 1/2)", fixed = TRUE, all = FALSE)
+  expect_match(messages, "row 1 (epoch 2/2)", fixed = TRUE, all = FALSE)
+
   # Should complete despite metric errors
-  expect_type(result, "list")
-  expect_equal(result$n_errors, 1L)
+  expect_null(captured$error)
+  expect_equal(captured$value$n_errors, 1L)
 })
 
 test_that("epochs parameter coerces non-integer", {
