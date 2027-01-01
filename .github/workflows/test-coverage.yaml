@@ -96,6 +96,18 @@ jobs:
           find '${{ runner.temp }}/package' -name 'testthat.Rout*' -exec cat '{}' \; || true
         shell: bash
 
+      - name: Show test worker count
+        if: always()
+        shell: bash
+        run: |
+          # tests/testthat.R logs how many test files really ran at once.
+          used=$(find '${{ runner.temp }}/package' -name 'testthat.Rout*' -exec sed -n 's/^Test workers used: \([0-9]*\).*/\1/p' {} \; | tail -n 1 || true)
+          if [ "${used:-0}" -lt "$TESTTHAT_CPUS" ]; then
+            echo "::warning::Tests used ${used:-an unknown number of} workers, expected $TESTTHAT_CPUS"
+          else
+            echo "Tests used $used workers"
+          fi
+
       - name: Upload test results
         if: failure()
         uses: actions/upload-artifact@v7

@@ -52,13 +52,16 @@ cran_files <- c(
 # Test files run in parallel (see Config/testthat/parallel in DESCRIPTION), and
 # the check reporter prints nothing until every file is done. Log each file as
 # it starts and finishes, so a run stopped by a timeout shows which files were
-# still running: those with a "start" line and no "done" line.
+# still running: those with a "start" line and no "done" line. At the end, log
+# the most files that ran at once, which is the number of workers really used.
 FileLogReporter <- R6::R6Class(
   "FileLogReporter",
   inherit = testthat::CheckReporter,
   public = list(
     current = NULL,
     started = list(),
+    running = 0L,
+    peak = 0L,
     initialize = function(...) {
       super$initialize(...)
       # Ask testthat to send events as they happen, not when a file ends.
@@ -70,16 +73,23 @@ FileLogReporter <- R6::R6Class(
       self$current <- filename
       if (is.null(self$started[[filename]])) {
         self$started[[filename]] <- Sys.time()
+        self$running <- self$running + 1L
+        self$peak <- max(self$peak, self$running)
         private$log("start", filename)
       }
     },
     end_file = function() {
+      self$running <- self$running - 1L
       elapsed <- difftime(
         Sys.time(),
         self$started[[self$current]],
         units = "secs"
       )
       private$log("done ", self$current, sprintf(" (%.0fs)", elapsed))
+    },
+    end_reporter = function() {
+      self$cat_line("Test workers used: ", self$peak)
+      super$end_reporter()
     }
   ),
   private = list(

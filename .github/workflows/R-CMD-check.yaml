@@ -95,6 +95,18 @@ jobs:
             c("--no-manual",
             if (Sys.getenv("FULL_CHECK") != "true") "--no-build-vignettes")
 
+      - name: Show test worker count
+        if: always()
+        shell: bash
+        run: |
+          # tests/testthat.R logs how many test files really ran at once.
+          used=$(find check -name 'testthat.Rout*' -exec sed -n 's/^Test workers used: \([0-9]*\).*/\1/p' {} \; | tail -n 1 || true)
+          if [ "${used:-0}" -lt "$TESTTHAT_CPUS" ]; then
+            echo "::warning::Tests used ${used:-an unknown number of} workers, expected $TESTTHAT_CPUS"
+          else
+            echo "Tests used $used workers"
+          fi
+
       - name: Show unfinished test files
         if: failure()
         shell: bash
