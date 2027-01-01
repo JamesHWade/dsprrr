@@ -89,6 +89,13 @@
   modules, and
   [`summarize_traces_df()`](https://jameshwade.github.io/dsprrr/reference/summarize_traces_df.md)
   reports an unknown cost as `NA` instead of 0.
+- The `$forward()` method of an
+  [`ensemble()`](https://jameshwade.github.io/dsprrr/reference/ensemble.md)
+  now rejects a data frame that does not have exactly one row. It used
+  to answer the first row and ignore the rest. Use
+  [`run_dataset()`](https://jameshwade.github.io/dsprrr/reference/run_dataset.md)
+  for several rows
+  ([\#368](https://github.com/JamesHWade/dsprrr/issues/368)).
 - [`module_fn()`](https://jameshwade.github.io/dsprrr/reference/module_fn.md)
   now checks required fields inside returned objects and arrays without
   coercing their values
