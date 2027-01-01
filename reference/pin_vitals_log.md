@@ -93,7 +93,7 @@ pin_vitals_log(
   module = rule,
   description = "Offline evaluation"
 )
-#> Creating new version '20270101T181002Z-19115'
+#> Creating new version '20270101T181724Z-9c9dc'
 #> Writing to pin 'rule-eval'
 #> ✔ Pinned evaluation log: "rule-eval"
 #> ℹ Mean score: 1

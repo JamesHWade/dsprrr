@@ -47,8 +47,8 @@ concurrency_control(
 - total_timeout:
 
   Seconds allowed for the whole batch, or `Inf`. A finite value needs
-  the mirai backend. At the deadline, active work is stopped, which can
-  add a short cleanup delay.
+  the mirai backend. The time that workers take to start counts. At the
+  deadline, active work is stopped, which can add a short cleanup delay.
 
 - max_errors:
 
@@ -78,6 +78,10 @@ and
 [`chain_of_thought()`](https://jameshwade.github.io/dsprrr/reference/chain_of_thought.md)
 and for some code-running modules; for other modules, a parallel backend
 is an error.
+
+A mirai run stops with an error if its background R processes do not
+start. It waits up to 60 seconds for each one to connect; change that
+with `options(dsprrr.mirai_startup_timeout = )`.
 
 ## See also
 

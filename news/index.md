@@ -2,6 +2,12 @@
 
 ## dsprrr (development version)
 
+- Parallel runs stop with an error when a mirai worker does not start,
+  instead of waiting forever. `total_timeout` now includes the time
+  workers take to start, and applies while they do.
+  `options(dsprrr.mirai_startup_timeout = )` sets how long to wait for
+  each worker, 60 seconds by default
+  ([\#372](https://github.com/JamesHWade/dsprrr/issues/372)).
 - A batch row or parallel branch that runs out of time no longer calls
   the model afterwards. mirai sometimes lost the cancellation, so the
   call went ahead and its answer was thrown away
@@ -131,6 +137,11 @@
   graded metrics also ask for `scorer_chat` when it is missing, instead
   of failing later with “attempt to apply non-function”
   ([\#369](https://github.com/JamesHWade/dsprrr/issues/369)).
+- Printing
+  [`session_cost()`](https://jameshwade.github.io/dsprrr/reference/session_cost.md)
+  says when the cost is unknown, and for which model. It used to leave
+  the line out, or show `$NA` for a model
+  ([\#373](https://github.com/JamesHWade/dsprrr/issues/373)).
 - [`run_stream()`](https://jameshwade.github.io/dsprrr/reference/run_stream.md)
   delivers completed fields for adapters. Raw streams reject adapters
   before contacting the model

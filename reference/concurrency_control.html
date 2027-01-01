@@ -141,8 +141,9 @@ needs the mirai backend.</p></dd>
 
 <dt id="arg-total-timeout">total_timeout<a class="anchor" aria-label="anchor" href="#arg-total-timeout"></a></dt>
 <dd><p>Seconds allowed for the whole batch, or <code>Inf</code>. A
-finite value needs the mirai backend. At the deadline, active work is
-stopped, which can add a short cleanup delay.</p></dd>
+finite value needs the mirai backend. The time that workers take to start
+counts. At the deadline, active work is stopped, which can add a short
+cleanup delay.</p></dd>
 
 
 <dt id="arg-max-errors">max_errors<a class="anchor" aria-label="anchor" href="#arg-max-errors"></a></dt>
@@ -170,6 +171,9 @@ metadata reports <code>cache = "bypass"</code>); use the sequential backend when
 cached responses matter. Parallel backends are available for prediction
 modules from <code><a href="module.html">module()</a></code> and <code><a href="chain_of_thought.html">chain_of_thought()</a></code> and for some
 code-running modules; for other modules, a parallel backend is an error.</p>
+<p>A mirai run stops with an error if its background R processes do not start.
+It waits up to 60 seconds for each one to connect; change that with
+<code>options(dsprrr.mirai_startup_timeout = )</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
