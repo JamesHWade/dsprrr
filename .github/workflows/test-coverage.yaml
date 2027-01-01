@@ -32,6 +32,8 @@ jobs:
     timeout-minutes: 45
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      # One testthat worker per core on a standard public-repository runner.
+      TESTTHAT_CPUS: 4
 
     steps:
       - uses: actions/checkout@v7
@@ -48,11 +50,30 @@ jobs:
 
       - name: Test coverage
         run: |
+          temp <- normalizePath(Sys.getenv("RUNNER_TEMP"), winslash = "/")
+          library_path <- file.path(temp, "package")
+          worker_path <- file.path(temp, "coverage-workers")
+          dir.create(worker_path)
+          Sys.setenv(DSPRRR_COVERAGE_WORKERS = worker_path)
+
           cov <- covr::package_coverage(
             quiet = FALSE,
             clean = FALSE,
-            install_path = file.path(normalizePath(Sys.getenv("RUNNER_TEMP"), winslash = "/"), "package")
+            install_path = library_path
           )
+
+          # covr leaves a "pending" file for each process that never saved its
+          # counts. That is expected for subprocesses that tests kill, but a
+          # lost test worker would silently lower coverage.
+          pending <- list.files(library_path, pattern = "^covr_pending_")
+          lost <- intersect(
+            list.files(worker_path),
+            sub("^covr_pending_([0-9]+)_.*", "\\1", pending)
+          )
+          if (length(list.files(worker_path)) == 0 || length(lost) > 0) {
+            stop("Coverage counts are missing from ", length(lost), " test workers.")
+          }
+
           print(cov)
           covr::to_cobertura(cov)
         shell: Rscript {0}

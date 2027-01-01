@@ -32,6 +32,7 @@ jobs:
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
+      TESTTHAT_CPUS: 4
       MAKEFLAGS: ${{ matrix.config.os == 'ubuntu-latest' && '-j4' || '' }}
 
     steps:
@@ -66,6 +67,7 @@ jobs:
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
+      TESTTHAT_CPUS: 4
       MAKEFLAGS: -j4
 
     steps:

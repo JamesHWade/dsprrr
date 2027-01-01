@@ -51,6 +51,9 @@ jobs:
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
+      # testthat runs test files in parallel, one worker per core. Standard
+      # runners for public repositories have 3 cores on macOS and 4 elsewhere.
+      TESTTHAT_CPUS: ${{ matrix.os == 'macos-latest' && 3 || 4 }}
 
     steps:
       - uses: actions/checkout@v7

@@ -48,3 +48,10 @@ withr::defer(
   },
   envir = testthat::teardown_env()
 )
+
+# The coverage workflow sets this directory. Each process that runs test files
+# leaves its process ID there, so the workflow can tell a test worker whose
+# coverage counts were lost from a subprocess that a test killed on purpose.
+if (nzchar(Sys.getenv("DSPRRR_COVERAGE_WORKERS"))) {
+  file.create(file.path(Sys.getenv("DSPRRR_COVERAGE_WORKERS"), Sys.getpid()))
+}
