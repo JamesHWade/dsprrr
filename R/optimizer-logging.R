@@ -991,6 +991,10 @@ trial_log_validate_raw_journal <- function(path, guard) {
 }
 
 trial_log_atomic_write_raw <- function(value, path, guard) {
+  # Publication verifies the staged file and then the installed file. Both are
+  # read back and compared with `value` byte for byte, so once those bytes have
+  # parsed as a valid journal, parsing them again cannot give another answer.
+  parsed <- FALSE
   trial_log_atomic_publish(
     path = path,
     what = "trial log journal",
@@ -1007,7 +1011,10 @@ trial_log_atomic_write_raw <- function(value, path, guard) {
           class = "dsprrr_trial_log_verification_error"
         )
       }
-      trial_log_validate_raw_bytes(actual, candidate)
+      if (!parsed) {
+        trial_log_validate_raw_bytes(actual, candidate)
+        parsed <<- TRUE
+      }
     }
   )
 }
