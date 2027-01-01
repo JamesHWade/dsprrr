@@ -387,3 +387,37 @@ test_that("the namespace does not mask base::print", {
   # to the namespace's own methods table, so installed objects print as lists.
   expect_false(exists("print", envir = asNamespace("dsprrr"), inherits = FALSE))
 })
+
+test_that("forward() rejects a data frame without exactly one row", {
+  calls <- 0L
+  count_call <- function(...) {
+    calls <<- calls + 1L
+    "unused"
+  }
+  chat <- new_test_chat(chat = count_call, chat_structured = count_call)
+  factory <- function() {
+    calls <<- calls + 1L
+    stop("The interpreter should not start")
+  }
+  sig <- "question -> answer"
+  modules <- list(
+    predict = module(signature(sig)),
+    react = react(sig),
+    rag = rag_module(sig, retriever = count_call),
+    code_act = code_act(sig, interpreter_factory = factory),
+    program_of_thought = program_of_thought(sig, interpreter_factory = factory),
+    multi_chain = multi_chain_comparison(sig)
+  )
+  questions <- data.frame(question = c("first", "second"))
+
+  for (name in names(modules)) {
+    for (rows in list(1:2, integer())) {
+      expect_error(
+        modules[[name]]$forward(questions[rows, , drop = FALSE], .llm = chat),
+        "expects a single row",
+        info = name
+      )
+    }
+  }
+  expect_identical(calls, 0L)
+})

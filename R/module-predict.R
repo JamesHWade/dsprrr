@@ -47,7 +47,7 @@ PredictModule <- R6::R6Class(
 
     #' @description
     #' Execute the module with given inputs
-    #' @param batch Named list or data frame of inputs
+    #' @param batch Named list or one-row data frame of inputs
     #' @param .llm Optional ellmer chat object
     #' @param trace Logical whether to record trace information
     #' @param .cache Logical or NULL. Per-call cache control. If NULL (default),
@@ -68,7 +68,7 @@ PredictModule <- R6::R6Class(
     ) {
       reasoning_mode <- module_reasoning_mode(self)
 
-      inputs <- normalize_forward_batch(batch)
+      inputs <- single_row_forward_inputs(batch, self)
 
       request <- build_module_request(self, inputs)
       prompt <- request$prompt
