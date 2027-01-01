@@ -59,7 +59,7 @@ top_trials(log, k = 1L)
 #> # A tibble: 1 × 20
 #>   trial_id    optimizer_name status mean_score n_evaluated n_errors input_tokens
 #>   <chr>       <chr>          <chr>       <dbl>       <int>    <int>        <int>
-#> 1 trial_2026… demo           compl…          1           2        0           NA
+#> 1 trial_2027… demo           compl…          1           2        0           NA
 #> # ℹ 13 more variables: output_tokens <int>, total_tokens <int>,
 #> #   total_cost <dbl>, provider_calls <int>, metric_calls <int>,
 #> #   provider_usage_unknown <lgl>, token_usage_unknown <lgl>, latency_ms <dbl>,

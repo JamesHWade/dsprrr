@@ -2,6 +2,12 @@
 
 ## dsprrr (development version)
 
+- Changing a runtime setting on a module that already has one, such as
+  `mod$config$temperature <- 0.8`, now takes effect. The new value was
+  ignored if the setting came from
+  [`module()`](https://jameshwade.github.io/dsprrr/reference/module.md)
+  or an optimizer
+  ([\#201](https://github.com/JamesHWade/dsprrr/issues/201)).
 - The Shiny demo highlights the current investigation phase with a ring
   in the phase color
   ([\#331](https://github.com/JamesHWade/dsprrr/issues/331)).
