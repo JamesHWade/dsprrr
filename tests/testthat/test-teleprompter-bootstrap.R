@@ -27,29 +27,6 @@ test_that("BootstrapFewShot can be created with defaults", {
   expect_null(tp@metric)
 })
 
-test_that("BootstrapFewShot can be created with custom parameters", {
-  metric_fn <- function(pred, exp) as.numeric(pred == exp)
-  tp <- BootstrapFewShot(
-    metric = metric_fn,
-    metric_threshold = 0.5,
-    max_bootstrapped_demos = 8L,
-    max_labeled_demos = 4L,
-    max_rounds = 3L,
-    teacher_settings = list(temperature = 0.9),
-    seed = 42L,
-    log_dir = tempdir()
-  )
-
-  expect_identical(tp@metric, metric_fn)
-  expect_equal(tp@metric_threshold, 0.5)
-  expect_equal(tp@max_bootstrapped_demos, 8L)
-  expect_equal(tp@max_labeled_demos, 4L)
-  expect_equal(tp@max_rounds, 3L)
-  expect_equal(tp@teacher_settings, list(temperature = 0.9))
-  expect_equal(tp@seed, 42L)
-  expect_equal(tp@log_dir, tempdir())
-})
-
 test_that("teacher runtime settings stay on an isolated teacher copy", {
   program <- module(
     signature("x -> y"),
@@ -341,6 +318,7 @@ test_that("BootstrapFewShot compile adds labeled demos from trainset", {
 
   expect_true(inherits(result, "Module"))
   expect_true(result$config$compiled)
+  expect_true(result$is_compiled())
   expect_equal(result$config$teleprompter, "BootstrapFewShot")
 
   # Should have labeled demos (up to max_labeled_demos)
@@ -633,9 +611,23 @@ test_that("BootstrapFewShot print method works", {
     seed = 42L
   )
 
-  # Verify print method runs without error and returns invisibly
-  expect_invisible(print(tp))
-  expect_identical(print(tp), tp)
+  output <- capture.output(
+    {
+      expect_invisible(print(tp))
+      expect_identical(print(tp), tp)
+    },
+    type = "message"
+  )
+  expect_contains(
+    output,
+    c(
+      "max_bootstrapped_demos: 6",
+      "max_labeled_demos: 12",
+      "max_rounds: 2",
+      "metric_threshold: 0.8",
+      "seed: 42"
+    )
+  )
 })
 
 test_that("BootstrapFewShot respects metric_threshold", {
@@ -681,38 +673,6 @@ test_that("BootstrapFewShot respects metric_threshold", {
   expect_equal(bootstrap_test_metadata(result_low)$n_bootstrapped_demos, 2)
 })
 
-test_that("compile works with BootstrapFewShot", {
-  sig <- Signature(
-    inputs = list(input(name = "text", type = "string")),
-    output_type = ellmer::type_string(),
-    instructions = "Summarize"
-  )
-  mod <- module(signature = sig)
-
-  trainset <- data.frame(
-    text = c("Hello world", "Goodbye world"),
-    summary = c("greeting", "farewell")
-  )
-
-  mock_llm <- new_test_chat(
-    chat_structured = function(prompt, type, ...) {
-      list(summary = "mocked")
-    }
-  )
-
-  tp <- BootstrapFewShot(
-    metric = function(pred, exp) 0.5,
-    max_labeled_demos = 1L,
-    max_bootstrapped_demos = 1L
-  )
-
-  result <- compile(mod, tp, trainset, .llm = mock_llm)
-
-  expect_true(inherits(result, "Module"))
-  expect_true(result$is_compiled())
-  expect_equal(result$config$teleprompter, "BootstrapFewShot")
-})
-
 test_that("BootstrapFewShot harvests demos with field-aware metrics (dsprrr-s3b)", {
   # Regression: the single-module path passed the bare cell value as `expected`,
   # so a field-aware metric (the documented default) errored inside
@@ -746,7 +706,7 @@ test_that("BootstrapFewShot harvests demos with field-aware metrics (dsprrr-s3b)
 
   result <- compile(mod, tp, trainset, .llm = mock_llm)
 
-  expect_gt(bootstrap_test_metadata(result)$n_bootstrapped_demos, 0)
+  expect_equal(bootstrap_test_metadata(result)$n_bootstrapped_demos, 2)
 })
 
 test_that("BootstrapFewShot scores and keeps all declared output fields", {

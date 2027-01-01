@@ -136,7 +136,7 @@ test_that("checkpoint phase receives a value-oriented state", {
   expect_identical(observed$state$kind, "module")
   expect_length(observed$state$bootstrapped_demos, 1L)
   expect_length(observed$best_program$demos, 2L)
-  expect_identical(observed$budget, budget)
+  expect_true(identical(observed$budget, budget))
   expect_length(student$demos, 0L)
 })
 

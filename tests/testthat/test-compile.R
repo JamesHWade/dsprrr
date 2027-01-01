@@ -96,7 +96,17 @@ test_that("compile works with different teleprompters", {
   expect_true(compiled_labeled$config$compiled)
   expect_equal(compiled_labeled$config$teleprompter, "LabeledFewShot")
 
-  # Test with GridSearchTeleprompter (mock evaluation)
+  # Test with GridSearchTeleprompter: the answers are right only when the
+  # prompt carries the "detailed" variant's suffix.
+  grid_llm <- new_test_chat(
+    chat_structured = function(prompt, type, ...) {
+      if (grepl("Provide detailed explanation.", prompt, fixed = TRUE)) {
+        "right"
+      } else {
+        "wrong"
+      }
+    }
+  )
   variants <- data.frame(
     id = c("brief", "detailed"),
     instructions_suffix = c(". Be brief.", ". Provide detailed explanation."),
@@ -105,18 +115,17 @@ test_that("compile works with different teleprompters", {
   tp_grid <- GridSearchTeleprompter(
     variants = variants,
     metric = function(prediction, expected) {
-      identical(prediction, expected$answer)
+      identical(prediction, "right")
     },
     k = 1L,
     verbose = FALSE
   )
 
-  # This will use mock evaluation in the current implementation
-  compiled_grid <- compile(mod, tp_grid, trainset, .llm = mock_llm)
+  compiled_grid <- compile(mod, tp_grid, trainset, .llm = grid_llm)
   expect_true(compiled_grid$config$compiled)
   expect_equal(compiled_grid$config$teleprompter, "GridSearchTeleprompter")
-  expect_true("best_variant" %in% names(compiled_grid$config))
-  expect_true("all_scores" %in% names(compiled_grid$config))
+  expect_equal(compiled_grid$config$best_variant, "detailed")
+  expect_equal(compiled_grid$config$all_scores, c(brief = 0, detailed = 1))
 })
 
 test_that("compile warns on recompilation", {
@@ -168,9 +177,11 @@ test_that("compile workflow with validation set", {
     stringsAsFactors = FALSE
   )
 
+  scored <- character()
   tp <- GridSearchTeleprompter(
     variants = variants,
     metric = function(prediction, expected) {
+      scored <<- c(scored, expected$text)
       identical(prediction, expected$sentiment)
     },
     eval_sample_size = 2L,
@@ -180,8 +191,8 @@ test_that("compile workflow with validation set", {
   compiled <- compile(mod, tp, trainset, valset, .llm = mock_llm)
   expect_true(compiled$config$compiled)
 
-  # The validation set should have been used for evaluation
-  # (In real use, scores would differ based on actual LLM calls)
+  # Each variant is scored on the validation rows, never on training rows.
+  expect_equal(sort(scored), rep(c("amazing", "awful"), each = 2L))
 })
 
 test_that("compile integration with module pipeline", {
@@ -300,10 +311,7 @@ test_that("evaluate returns dsprrr_evaluation class", {
     .progress = FALSE
   )
 
-  # Check S3 class
-
   expect_s3_class(results, "dsprrr_evaluation")
-  expect_true(inherits(results, "dsprrr_evaluation"))
 
   # Print method should work without error
   output <- capture.output(print(results), type = "message")

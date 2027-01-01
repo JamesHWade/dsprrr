@@ -53,7 +53,7 @@ test_that("COPRO can be created with custom parameters", {
   expect_identical(tp@metric, metric_fn)
   expect_equal(tp@metric_threshold, 0.5)
   expect_equal(tp@max_errors, 10L)
-  expect_identical(tp@prompt_model, prompt_model)
+  expect_true(identical(tp@prompt_model, prompt_model))
   expect_equal(tp@breadth, 5L)
   expect_equal(tp@depth, 2L)
   expect_equal(tp@init_temperature, 1.0)
@@ -393,8 +393,12 @@ test_that("COPRO compile optimizes instructions", {
 
   expect_true(result$config$compiled)
   expect_equal(result$config$teleprompter, "COPRO")
-  expect_true(!is.null(copro_test_metadata(result)$history))
-  expect_true(length(copro_test_metadata(result)$history) > 0)
+  expect_equal(
+    result$signature@instructions,
+    "IMPROVED instruction for math problems"
+  )
+  expect_equal(mod$signature@instructions, "Answer the question")
+  expect_gt(length(copro_test_metadata(result)$history), 1L)
 
   restored <- restore_module_config(program_artifact(result))
   expect_equal(
@@ -447,44 +451,6 @@ test_that("COPRO tracks instruction history when track_stats is TRUE", {
   expect_equal(baseline$instructions, "Answer the question")
 })
 
-test_that("COPRO does not track history when track_stats is FALSE", {
-  mock_llm <- new_test_chat(
-    chat_structured = function(prompt, type, ...) {
-      "4"
-    },
-    chat = function(prompt) {
-      "New instruction"
-    }
-  )
-
-  sig <- Signature(
-    inputs = list(input(name = "question", type = "string")),
-    output_type = ellmer::type_string(),
-    instructions = "Answer the question"
-  )
-
-  mod <- module(signature = sig)
-
-  trainset <- data.frame(
-    question = "What is 2+2?",
-    answer = "4"
-  )
-
-  metric_fn <- function(pred, row) 1.0
-
-  tp <- COPRO(
-    metric = metric_fn,
-    breadth = 2L,
-    depth = 1L,
-    track_stats = FALSE,
-    seed = 42L
-  )
-
-  result <- compile(mod, tp, trainset, .llm = mock_llm)
-
-  expect_null(copro_test_metadata(result)$history)
-})
-
 test_that("COPRO print method works", {
   tp <- COPRO(
     metric = function(x, y) 1,
@@ -494,16 +460,22 @@ test_that("COPRO print method works", {
     seed = 42L
   )
 
-  # Print method should return invisibly
-  expect_invisible(print(tp))
-  expect_identical(print(tp), tp)
-})
-
-test_that("COPRO accepts Chat object as prompt_model", {
-  mock_chat <- new_copro_prompt_chat(function(prompt) "instruction")
-
-  tp <- COPRO(prompt_model = mock_chat)
-  expect_s3_class(tp, "dsprrr::COPRO")
+  output <- capture.output(
+    {
+      expect_invisible(print(tp))
+      expect_identical(print(tp), tp)
+    },
+    type = "message"
+  )
+  expect_contains(
+    output,
+    c(
+      "breadth: 5",
+      "depth: 2",
+      "init_temperature: 1.2",
+      "seed: 42"
+    )
+  )
 })
 
 test_that("COPRO rejects non-Chat prompt models", {
@@ -809,8 +781,8 @@ test_that("COPRO checkpoint resumes across failure scan, generation, and candida
   }
 
   dataset <- data.frame(
-    question = c("q1", "q2", "q3"),
-    answer = c("yes", "yes", "yes")
+    question = c("q1", "q2"),
+    answer = c("yes", "yes")
   )
   program <- module(signature("question -> answer", instructions = "Baseline"))
 
@@ -881,7 +853,7 @@ test_that("COPRO checkpoint resumes across failure scan, generation, and candida
   )
   tp_res <- make_optimizer(res_chats)
 
-  # Stage 1: stop mid-failure-scan (1 of 3 rows)
+  # Stage 1: stop mid-failure-scan (1 of 2 rows)
   p1 <- compile(
     program,
     tp_res,
@@ -897,7 +869,7 @@ test_that("COPRO checkpoint resumes across failure scan, generation, and candida
   expect_identical(res_chats$task_calls$n, 1L)
   expect_identical(res_chats$gen_calls$n, 0L)
 
-  # Stage 2: resume through failure scan (3) + baseline (3) + 1st generated candidate (provider call 7)
+  # Stage 2: resume through failure scan (2) + baseline (2) + 1st generated candidate (provider call 5)
   p2 <- compile(
     program,
     tp_res,
@@ -907,13 +879,13 @@ test_that("COPRO checkpoint resumes across failure scan, generation, and candida
       checkpoint_path = res_path,
       checkpoint_registry = res_registry,
       resume = TRUE,
-      max_provider_calls = 7L
+      max_provider_calls = 5L
     )
   )
   expect_identical(optimization_result(p2)$status, "partial")
   expect_identical(res_chats$gen_calls$n, 1L)
 
-  # Stage 3: resume into mid-candidate-1 evaluation (allow 2 more metric calls -> 8 total)
+  # Stage 3: resume into mid-candidate-1 evaluation (allow 1 more metric call -> 5 total)
   p3 <- compile(
     program,
     tp_res,
@@ -923,12 +895,12 @@ test_that("COPRO checkpoint resumes across failure scan, generation, and candida
       checkpoint_path = res_path,
       checkpoint_registry = res_registry,
       resume = TRUE,
-      max_metric_calls = 8L
+      max_metric_calls = 5L
     )
   )
   expect_identical(optimization_result(p3)$status, "partial")
   expect_identical(res_chats$gen_calls$n, 2L)
-  expect_identical(optimization_result(p3)$budget$metric_calls, 8L)
+  expect_identical(optimization_result(p3)$budget$metric_calls, 5L)
 
   # Stage 4: raise limits and finish
   resumed <- compile(
@@ -1132,7 +1104,7 @@ test_that("checkpointed COPRO preserves empty instructions on untouched composit
     instructions = ""
   ))
   pipe <- pipeline(step1, step2)
-  dataset <- tibble::tibble(x = c("a", "b"), answer = c("ok", "ok"))
+  dataset <- tibble::tibble(x = "a", answer = "ok")
 
   seen_step2_prompts <- character()
   make_task <- function() {
@@ -1191,6 +1163,7 @@ test_that("checkpointed COPRO preserves empty instructions on untouched composit
     "Extract key."
   )
   expect_identical(compiled$steps[[2L]]@module$signature@instructions, "")
+  expect_gt(length(seen_step2_prompts), 0L)
   # Candidate evaluation for step 1 must NOT inject fallback text into step 2
   expect_false(any(grepl(
     "Complete the task based on the given inputs.",
@@ -1409,4 +1382,40 @@ test_that("COPRO retains the accepted candidate even with statistics disabled", 
   expect_identical(result$trials$instructions[[result$best_trial]], "Candidate")
   expect_identical(result$best_params, list(iteration = 1L, candidate = 1L))
   expect_null(result$extensions$copro$history)
+})
+
+test_that("COPRO keeps the winner when a later candidate loses and statistics are disabled", {
+  local_reset_cache()
+  configure_cache(enable = FALSE)
+  task <- new_test_chat(chat_structured = function(prompt, type, ...) {
+    list(answer = if (grepl("Winner|q1", prompt)) "yes" else "no")
+  })
+  rewrites <- c("Winner", "Loser")
+  asked <- 0L
+  prompt_model <- new_test_chat(chat = function(...) {
+    asked <<- asked + 1L
+    rewrites[[asked]]
+  })
+  data <- data.frame(question = c("q1", "q2"), answer = c("yes", "yes"))
+  tp <- COPRO(
+    metric = metric_exact_match(field = "answer"),
+    prompt_model = prompt_model,
+    breadth = 2L,
+    depth = 1L,
+    seed = 42L,
+    init_temperature = NULL,
+    track_stats = FALSE
+  )
+  fit <- compile(
+    module(signature("question -> answer", instructions = "Baseline")),
+    tp,
+    data,
+    .llm = task
+  )
+  result <- optimization_result(fit)
+  expect_identical(asked, 2L)
+  expect_identical(fit$signature@instructions, "Winner")
+  expect_identical(result$trials$instructions, c("Baseline", "Winner"))
+  expect_identical(result$best_params, list(iteration = 1L, candidate = 1L))
+  expect_identical(result$best_score, 1)
 })

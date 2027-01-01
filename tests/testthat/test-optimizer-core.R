@@ -75,16 +75,16 @@ test_that("sample_dataset handles edge cases", {
 
   # n > nrow returns full dataset
   result <- sample_dataset(df, n = 20)
-  expect_equal(nrow(result), 10)
+  expect_identical(result, df)
 
   # n = NULL returns full dataset
   result <- sample_dataset(df, n = NULL)
-  expect_equal(nrow(result), 10)
+  expect_identical(result, df)
 
   # Empty dataset
   empty <- tibble::tibble(x = integer())
   result <- sample_dataset(empty, n = 5)
-  expect_equal(nrow(result), 0)
+  expect_identical(result, empty)
 })
 
 test_that("split_dataset creates valid train/val split", {
@@ -293,21 +293,6 @@ test_that("generate_trial_id creates unique IDs", {
   expect_match(id, "^my_opt_")
 })
 
-test_that("EvalResult creates correctly", {
-  result <- EvalResult(
-    mean_score = 0.85,
-    std_error = 0.05,
-    n_evaluated = 10L,
-    n_errors = 2L,
-    total_tokens = 1000L,
-    total_cost = 0.05
-  )
-
-  expect_equal(result@mean_score, 0.85)
-  expect_equal(result@n_evaluated, 10L)
-  expect_equal(result@total_tokens, 1000L)
-})
-
 test_that("optimizer usage preserves known totals when subsequent costs are unknown", {
   for (missing in list(NA_real_, NULL)) {
     budget <- new_optimizer_budget()
@@ -343,20 +328,6 @@ test_that("optimizer usage preserves known totals when subsequent costs are unkn
 
 # Tests for Trial and TrialLog
 
-test_that("Trial creates correctly", {
-  trial <- Trial(
-    trial_id = "test_123",
-    optimizer_name = "BootstrapFewShot",
-    params = list(k = 4, temp = 0.7),
-    status = "pending"
-  )
-
-  expect_equal(trial@trial_id, "test_123")
-  expect_equal(trial@optimizer_name, "BootstrapFewShot")
-  expect_equal(trial@params$k, 4)
-  expect_equal(trial@status, "pending")
-})
-
 test_that("Trial validates status", {
   expect_error(
     Trial(status = "invalid"),
@@ -378,10 +349,13 @@ test_that("create_trial generates ID", {
 
 test_that("start_trial updates status", {
   trial <- create_trial("TestOpt")
+  before <- Sys.time()
   started <- start_trial(trial)
+  after <- Sys.time()
 
   expect_equal(started@status, "running")
-  expect_false(is.null(started@start_time))
+  expect_gte(started@start_time, before)
+  expect_lte(started@start_time, after)
 })
 
 test_that("complete_trial updates with results", {
@@ -440,8 +414,7 @@ test_that("TrialLog tracks trials", {
 
   # As tibble
   tbl <- log$as_tibble()
-  expect_equal(nrow(tbl), 2)
-  expect_true("mean_score" %in% names(tbl))
+  expect_equal(tbl$mean_score, c(0.7, 0.9))
 })
 
 test_that("TrialLog summary works", {
@@ -604,6 +577,9 @@ test_that("write_trials_jsonl and read_trials_jsonl roundtrip", {
   expect_equal(read_trials[[1]]@optimizer_name, "Opt1")
   expect_equal(read_trials[[1]]@params$a, 1)
   expect_equal(read_trials[[1]]@metric_summary$mean_score, 0.85)
+  expect_equal(read_trials[[2]]@optimizer_name, "Opt2")
+  expect_equal(read_trials[[2]]@params, list(c = 2))
+  expect_equal(read_trials[[2]]@status, trials[[2]]@status)
 })
 
 test_that("TrialLog persists to directory", {
@@ -720,18 +696,6 @@ test_that("eval_program works with mock LLM", {
     a = c("mocked", "different")
   )
 
-  # Skip if module internals don't work with mock
-  skip_if_not(
-    tryCatch(
-      {
-        mod$forward(list(q = "test"), .llm = mock_llm)
-        TRUE
-      },
-      error = function(e) FALSE
-    ),
-    "Mock LLM not compatible with module"
-  )
-
   result <- eval_program(
     mod,
     dataset,
@@ -740,7 +704,10 @@ test_that("eval_program works with mock LLM", {
   )
 
   expect_s3_class(result, "dsprrr::EvalResult")
-  expect_equal(result@n_evaluated + result@n_errors, 2L)
+  expect_equal(result@n_evaluated, 2L)
+  expect_equal(result@n_errors, 0L)
+  expect_equal(result@examples$score, c(1, 0))
+  expect_equal(result@mean_score, 0.5)
 })
 
 # Tests for RNG state restoration

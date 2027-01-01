@@ -141,6 +141,7 @@ test_that("KNNFewShot compile validates inputs", {
     result <- compile(mod, tp, empty_trainset),
     "Empty trainset"
   )
+  expect_identical(result, mod)
 })
 
 test_that("KNNFewShot selects demos dynamically at runtime", {
@@ -174,7 +175,7 @@ test_that("KNNFewShot selects demos dynamically at runtime", {
 
   selection1 <- compiled$last_selection()
   expect_equal(selection1$n_demos, 2)
-  expect_length(selection1$indices, 2)
+  expect_setequal(selection1$indices, c(1, 2))
   expect_length(selection1$scores, 2)
   expect_true(all(is.finite(selection1$scores)))
 
@@ -186,11 +187,13 @@ test_that("KNNFewShot selects demos dynamically at runtime", {
 
   selection2 <- compiled$last_selection()
   expect_equal(selection2$n_demos, 2)
-  expect_length(selection2$indices, 2)
+  expect_setequal(selection2$indices, c(3, 4))
   expect_length(selection2$scores, 2)
 
-  # Verify selections may differ (depending on embedding similarity)
-  # At minimum, verify the structure is correct
+  # The wrapped module runs with the selected rows
+  demo_answers <- vapply(compiled$module$demos, \(x) x$output, character(1))
+  expect_setequal(demo_answers, c("Paris", "Berlin"))
+
   expect_s3_class(result1, "tbl_df")
   expect_s3_class(result2, "tbl_df")
   expect_equal(length(result1$metadata[[1]]$knn_scores), 2)
@@ -322,7 +325,10 @@ test_that("KNNFewShot with custom input_text function", {
 
   expect_s3_class(result, "tbl_df")
   selection <- compiled$last_selection()
-  expect_true(grepl("\\|", selection$query_text)) # Used custom format
+  expect_equal(
+    selection$query_text,
+    "The sun is yellow. | What color is sun?"
+  )
 })
 
 test_that("KNNFewShot keeps structured inputs in one row", {
@@ -448,6 +454,11 @@ test_that("KNNFewShot merge_demos preserves original demos", {
   selection <- compiled$last_selection()
   # Should have original demo + 1 KNN demo = 2 total
   expect_equal(selection$n_demos, 2)
+  demo_outputs <- vapply(compiled$module$demos, \(x) x$output, character(1))
+  expect_equal(
+    demo_outputs,
+    c("Original A1", trainset$answer[selection$indices])
+  )
 })
 
 test_that("KNNFewShotModule can be deep copied", {

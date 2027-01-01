@@ -239,13 +239,13 @@ test_that("generate_candidate_configs produces correct candidates", {
     max_bootstrapped_demos = 4L,
     max_labeled_demos = 8L,
     max_rounds = 2L,
+    teacher_settings = list(temperature = 0.9),
     seed = 42L
   )
 
   configs <- dsprrr:::generate_candidate_configs(tp, 100, 42L)
 
   # Should have 5 candidates
-
   expect_length(configs, 5)
 
   # First should be baseline
@@ -260,6 +260,10 @@ test_that("generate_candidate_configs produces correct candidates", {
   expect_equal(configs[[3]]$name, "bootstrap_unshuffled")
   expect_equal(configs[[3]]$type, "bootstrap")
   expect_false(configs[[3]]$shuffle)
+  expect_equal(configs[[3]]$max_bootstrapped_demos, 4L)
+  expect_equal(configs[[3]]$max_labeled_demos, 8L)
+  expect_equal(configs[[3]]$max_rounds, 2L)
+  expect_equal(configs[[3]]$teacher_settings, list(temperature = 0.9))
 
   # Remaining should be bootstrap with random seeds
   expect_equal(configs[[4]]$type, "bootstrap")
@@ -284,14 +288,14 @@ test_that("BootstrapFewShotWithRandomSearch compiles and selects best", {
   )
 
   valset <- data.frame(
-    question = c("VQ1", "VQ2"),
+    question = c("V1", "V2"),
     answer = c("correct", "correct")
   )
 
-  # Mock LLM that always returns "correct"
+  # Mock LLM that answers correctly only when the prompt carries demos
   mock_llm <- new_test_chat(
     chat_structured = function(prompt, type, ...) {
-      list(answer = "correct")
+      list(answer = if (grepl("Q[1-4]", prompt)) "correct" else "wrong")
     }
   )
 
@@ -313,19 +317,22 @@ test_that("BootstrapFewShotWithRandomSearch compiles and selects best", {
 
   expect_true(inherits(result, "Module"))
   expect_true(result$config$compiled)
+  expect_true(result$is_compiled())
   expect_equal(result$config$teleprompter, "BootstrapFewShotWithRandomSearch")
 
   # Should have optimizer info
   expect_s3_class(optimization_result(result), "dsprrr_optimization_result")
-  expect_true(
-    "candidate_programs" %in% names(bootstrap_rs_test_metadata(result))
-  )
-  expect_true("best_candidate" %in% names(bootstrap_rs_test_metadata(result)))
-  expect_true("best_score" %in% names(bootstrap_rs_test_metadata(result)))
 
-  # Candidates should be ranked
-  candidates <- bootstrap_rs_test_metadata(result)$candidate_programs
-  expect_gte(length(candidates), 1)
+  # Only demos earn a score here, so the baseline ranks last
+  metadata <- bootstrap_rs_test_metadata(result)
+  candidates <- vapply(metadata$candidate_programs, `[[`, character(1), "name")
+  scores <- vapply(metadata$candidate_programs, `[[`, numeric(1), "score")
+  expect_length(candidates, 4L)
+  expect_equal(candidates[[4]], "baseline")
+  expect_equal(scores, c(1, 1, 1, 0))
+  expect_equal(metadata$best_candidate, "labeled_only")
+  expect_equal(metadata$best_score, 1)
+  expect_gt(length(result$demos), 0L)
 })
 
 test_that("BootstrapFewShotWithRandomSearch early stopping works", {
@@ -360,10 +367,7 @@ test_that("BootstrapFewShotWithRandomSearch early stopping works", {
   result <- compile(mod, tp, trainset, valset = valset, .llm = mock_llm)
 
   # Should have stopped early (first candidate should hit threshold)
-  expect_lt(
-    bootstrap_rs_test_metadata(result)$num_candidates_evaluated,
-    10
-  )
+  expect_equal(bootstrap_rs_test_metadata(result)$num_candidates_evaluated, 1L)
   optimization <- optimization_result(result)
   expect_identical(optimization$status, "completed")
   expect_identical(optimization$stop_reason, "stop_at_score")
@@ -386,104 +390,23 @@ test_that("BootstrapFewShotWithRandomSearch print method works", {
     seed = 42L
   )
 
-  # Verify print method runs without error and returns invisibly
-  expect_invisible(print(tp))
-  expect_identical(print(tp), tp)
-})
-
-test_that("compile works with BootstrapFewShotWithRandomSearch", {
-  sig <- Signature(
-    inputs = list(input(name = "text", type = "string")),
-    output_type = ellmer::type_string(),
-    instructions = "Summarize"
-  )
-  mod <- module(signature = sig)
-
-  trainset <- data.frame(
-    text = c("Hello world", "Goodbye world"),
-    summary = c("greeting", "farewell")
-  )
-
-  valset <- data.frame(
-    text = c("Test text"),
-    summary = c("test")
-  )
-
-  mock_llm <- new_test_chat(
-    chat_structured = function(prompt, type, ...) {
-      list(summary = "mocked")
-    }
-  )
-
-  tp <- BootstrapFewShotWithRandomSearch(
-    metric = function(pred, exp) 0.5,
-    num_candidate_programs = 3L,
-    max_labeled_demos = 1L,
-    max_bootstrapped_demos = 1L
-  )
-
-  result <- compile(mod, tp, trainset, valset = valset, .llm = mock_llm)
-
-  expect_true(inherits(result, "Module"))
-  expect_true(result$is_compiled())
-  expect_equal(result$config$teleprompter, "BootstrapFewShotWithRandomSearch")
-})
-
-test_that("candidate configs include proper metadata", {
-  tp <- BootstrapFewShotWithRandomSearch(
-    num_candidate_programs = 4L,
-    max_bootstrapped_demos = 3L,
-    max_labeled_demos = 5L,
-    max_rounds = 2L,
-    teacher_settings = list(temperature = 0.9),
-    seed = 123L
-  )
-
-  configs <- dsprrr:::generate_candidate_configs(tp, 50, 123L)
-
-  # Check bootstrap configs have all required fields
-  bootstrap_config <- configs[[3]] # bootstrap_unshuffled
-  expect_equal(bootstrap_config$max_bootstrapped_demos, 3L)
-  expect_equal(bootstrap_config$max_labeled_demos, 5L)
-  expect_equal(bootstrap_config$max_rounds, 2L)
-  expect_equal(bootstrap_config$teacher_settings, list(temperature = 0.9))
-})
-
-test_that("BootstrapFewShotWithRandomSearch handles candidate compilation errors", {
-  # Use a standard module with a mock LLM
-  sig <- Signature(
-    inputs = list(input(name = "x", type = "string")),
-    output_type = ellmer::type_string(),
-    instructions = "Test"
-  )
-
-  mod <- module(signature = sig)
-
-  trainset <- data.frame(x = c("a", "b"), y = c("1", "2"))
-  valset <- data.frame(x = c("c"), y = c("ok"))
-
-  # Mock LLM that returns "ok"
-  mock_llm <- new_test_chat(
-    chat_structured = function(prompt, type, ...) {
-      list(answer = "ok")
-    }
-  )
-
-  tp <- BootstrapFewShotWithRandomSearch(
-    metric = function(pred, row) {
-      expected <- if (is.data.frame(row)) row$y else row
-      as.numeric(pred == expected)
+  output <- capture.output(
+    {
+      expect_invisible(print(tp))
+      expect_identical(print(tp), tp)
     },
-    num_candidate_programs = 3L,
-    max_labeled_demos = 1L,
-    max_bootstrapped_demos = 1L
+    type = "message"
   )
-
-  # Should complete successfully
-  result <- compile(mod, tp, trainset, valset = valset, .llm = mock_llm)
-
-  expect_true(inherits(result, "Module"))
-  expect_true(result$config$compiled)
+  expect_contains(
+    output,
+    c(
+      "num_candidate_programs: 8",
+      "num_threads: 2",
+      "max_bootstrapped_demos: 6",
+      "stop_at_score: 0.95",
+      "seed: 42"
+    )
+  )
 })
 
 test_that("Bootstrap random search resets its outer budget on valid candidates", {

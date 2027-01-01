@@ -133,9 +133,13 @@ test_that("best_demos returns demos as tibble when requested", {
   mod <- create_test_module(compiled = TRUE, with_demos = TRUE)
   demos <- best_demos(mod, as_tibble = TRUE)
 
-  expect_s3_class(demos, "tbl_df")
-  expect_true("text" %in% names(demos))
-  expect_true("sentiment" %in% names(demos))
+  expect_equal(
+    demos,
+    tibble::tibble(
+      text = c("Great product!", "Terrible service"),
+      sentiment = c("positive", "negative")
+    )
+  )
 })
 
 
@@ -188,22 +192,16 @@ test_that("apply_best_config creates fresh copy when target is NULL", {
 
 # ---- top_trials() tests ----
 
-test_that("top_trials returns top k trials for maximize", {
+test_that("top_trials returns the top k trials for each objective", {
   mod <- create_test_module(compiled = TRUE)
+
   top <- top_trials(mod, k = 2, objective = "maximize")
+  expect_equal(top$trial_id, c(2, 3))
+  expect_equal(top$score, c(0.85, 0.75))
 
-  expect_equal(nrow(top), 2)
-  expect_equal(top$trial_id[1], 2) # Highest score first
-  expect_equal(top$score[1], 0.85)
-})
-
-test_that("top_trials returns top k trials for minimize", {
-  mod <- create_test_module(compiled = TRUE)
   top <- top_trials(mod, k = 2, objective = "minimize")
-
-  expect_equal(nrow(top), 2)
-  expect_equal(top$trial_id[1], 1) # Lowest score first
-  expect_equal(top$score[1], 0.6)
+  expect_equal(top$trial_id, c(1, 3))
+  expect_equal(top$score, c(0.6, 0.75))
 })
 
 test_that("top_trials warns when no trials exist", {
@@ -282,18 +280,14 @@ test_that("export_module_code generates valid R code", {
   expect_no_error(parse(text = code))
 })
 
-test_that("export_module_code includes demos when requested", {
+test_that("export_module_code includes demos only when requested", {
   mod <- create_test_module(compiled = TRUE, with_demos = TRUE)
   code <- export_module_code(mod, include_demos = TRUE)
 
   expect_true(grepl("demos = list", code, fixed = TRUE))
   expect_true(grepl("Great product!", code, fixed = TRUE))
-})
 
-test_that("export_module_code excludes demos when not requested", {
-  mod <- create_test_module(compiled = TRUE, with_demos = TRUE)
   code <- export_module_code(mod, include_demos = FALSE)
-
   expect_false(grepl("Great product!", code, fixed = TRUE))
 })
 
@@ -303,13 +297,12 @@ test_that("export_module_code writes to file", {
   on.exit(unlink(temp_file))
 
   expect_message(
-    export_module_code(mod, file = temp_file),
+    code <- export_module_code(mod, file = temp_file),
     "written to"
   )
 
-  expect_true(file.exists(temp_file))
-  content <- readLines(temp_file)
-  expect_true(any(grepl("module", content, fixed = TRUE)))
+  expect_identical(paste(readLines(temp_file), collapse = "\n"), code)
+  expect_match(code, "restore_module_config", fixed = TRUE)
 })
 
 
@@ -324,6 +317,9 @@ test_that("optimization_summary returns correct structure", {
   expect_equal(summary$best_score, 0.85)
   expect_equal(summary$best_trial, 2)
   expect_true(summary$compiled)
+
+  # First score was 0.6, best is 0.85
+  expect_equal(summary$improvement, 0.25)
 })
 
 test_that("optimization_summary handles empty trials", {
@@ -333,14 +329,6 @@ test_that("optimization_summary handles empty trials", {
   expect_equal(summary$n_trials, 0)
   expect_true(is.na(summary$best_score))
   expect_false(summary$compiled)
-})
-
-test_that("optimization_summary calculates improvement", {
-  mod <- create_test_module(compiled = TRUE)
-  summary <- optimization_summary(mod)
-
-  # First score was 0.6, best is 0.85
-  expect_equal(summary$improvement, 0.25)
 })
 
 test_that("optimization_summary preserves known and unknown trial costs", {
@@ -368,8 +356,16 @@ test_that("optimization_summary print works", {
   mod <- create_test_module(compiled = TRUE)
   summary <- optimization_summary(mod)
 
-  # cli outputs to stderr, use expect_message or capture both streams
-  expect_no_error(print(summary))
-  expect_s3_class(summary, "dsprrr_optimization_summary")
-  expect_invisible(print(summary))
+  output <- capture.output(
+    {
+      expect_invisible(print(summary))
+      expect_identical(print(summary), summary)
+    },
+    type = "message"
+  )
+  output <- paste(output, collapse = "\n")
+  expect_match(output, "Trials: 3", fixed = TRUE)
+  expect_match(output, "Best Score: 0.85 (trial 2)", fixed = TRUE)
+  expect_match(output, "Score Range: [0.6, 0.85]", fixed = TRUE)
+  expect_match(output, "Improvement: +0.25", fixed = TRUE)
 })

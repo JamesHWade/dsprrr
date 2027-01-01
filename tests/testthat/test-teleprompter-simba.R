@@ -59,7 +59,7 @@ test_that("SIMBA can be created with custom parameters", {
   expect_equal(tp@num_candidates, 3L)
   expect_equal(tp@max_steps, 2L)
   expect_equal(tp@max_demos, 1L)
-  expect_identical(tp@prompt_model, prompt_model)
+  expect_true(identical(tp@prompt_model, prompt_model))
   expect_equal(tp@seed, 42L)
   expect_equal(tp@log_dir, tempdir())
   expect_equal(tp@patience, 4L)

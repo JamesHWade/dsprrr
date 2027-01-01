@@ -51,106 +51,6 @@ test_that("epoch summaries omit uncertainty with fewer than two epochs", {
   expect_true(all(is.na(failed_summary$ci_95)))
 })
 
-test_that("evaluate() runs multiple epochs when epochs > 1", {
-  sig <- signature("question -> answer")
-  mod <- module(sig)
-
-  # Mock LLM with some variability
-  call_count <- 0
-  mock_llm <- new_test_chat(
-    chat_structured = function(...) {
-      call_count <<- call_count + 1
-      if (call_count %% 2 == 0) "4" else "wrong"
-    }
-  )
-
-  dataset <- tibble::tibble(
-    question = c("What is 2+2?", "What is 3+3?"),
-    answer = c("4", "6")
-  )
-
-  # Simple metric that compares prediction to expected row$answer
-  metric <- function(prediction, expected_row) {
-    identical(prediction, expected_row$answer)
-  }
-
-  result <- expect_test_warnings(
-    evaluate(
-      mod,
-      data = dataset,
-      metric = metric,
-      .llm = mock_llm,
-      .progress = FALSE,
-      epochs = 3L
-    ),
-    "Confidence intervals"
-  )
-
-  expect_s3_class(result, "dsprrr_evaluation")
-  expect_true("epoch_scores" %in% names(result))
-  expect_true("score_std" %in% names(result))
-  expect_true("ci_95" %in% names(result))
-
-  # Should have 3 epoch score vectors
-  expect_equal(length(result$epoch_scores), 3)
-  expect_equal(length(result$epoch_scores[[1]]), 2) # 2 examples per epoch
-
-  # CI should be a vector of length 2
-  expect_length(result$ci_95, 2)
-  expect_named(result$ci_95, c("lower", "upper"))
-})
-
-test_that("evaluate() computes correct statistics across epochs", {
-  sig <- signature("question -> answer")
-  mod <- module(sig)
-
-  # Mock LLM with deterministic output per call
-  answers <- c("4", "4", "4") # All correct for first question across 3 epochs
-  call_idx <- 0
-  mock_llm <- new_test_chat(
-    chat_structured = function(...) {
-      call_idx <<- call_idx + 1
-      answers[((call_idx - 1) %% length(answers)) + 1]
-    }
-  )
-
-  dataset <- tibble::tibble(
-    question = "What is 2+2?",
-    answer = "4"
-  )
-
-  # Simple metric that compares prediction to expected row$answer
-  metric <- function(prediction, expected_row) {
-    identical(prediction, expected_row$answer)
-  }
-
-  result <- expect_test_warnings(
-    evaluate(
-      mod,
-      data = dataset,
-      metric = metric,
-      .llm = mock_llm,
-      .progress = FALSE,
-      epochs = 3L
-    ),
-    "Confidence intervals"
-  )
-
-  # All epochs should have score of 1.0 for this example
-  epoch_means <- vapply(
-    result$epoch_scores,
-    function(s) mean(s, na.rm = TRUE),
-    numeric(1)
-  )
-  expect_equal(epoch_means, c(1, 1, 1))
-
-  # Mean score should be 1.0
-  expect_equal(result$mean_score, 1.0)
-
-  # Standard deviation should be 0 (no variation)
-  expect_equal(result$score_std, 0)
-})
-
 test_that("eval_program() preserves failure-adjusted epoch statistics", {
   mod <- module(signature("question -> answer"))
   mock_llm <- new_test_chat(chat_structured = function(...) "4")
@@ -280,7 +180,8 @@ test_that("epoch results use all no-failure observations consistently", {
     "Confidence intervals"
   )
 
-  expect_equal(length(result$epoch_scores), 3)
+  expect_s3_class(result, "dsprrr_evaluation")
+  expect_equal(lengths(result$epoch_scores), c(2L, 2L, 2L))
 
   epoch_means <- vapply(
     result$epoch_scores,
@@ -331,11 +232,13 @@ test_that("print methods show epoch information", {
     )
   )
 
-  # Check that result has epoch fields
-  expect_true("epoch_scores" %in% names(result))
-  expect_true("score_std" %in% names(result))
-  expect_true("ci_95" %in% names(result))
-  expect_equal(length(result$epoch_scores), 3)
+  output <- paste(
+    capture.output(print(result), type = "message"),
+    collapse = "\n"
+  )
+  expect_match(output, "Epochs: 3", fixed = TRUE)
+  expect_match(output, "SD: 0", fixed = TRUE)
+  expect_match(output, "95% CI: [1, 1]", fixed = TRUE)
 })
 
 test_that("evaluate() handles empty dataset with epochs > 1", {
@@ -385,8 +288,7 @@ test_that("evaluate() reports epoch in error messages", {
     stop("Metric intentionally fails")
   }
 
-  # Capture warnings to check for epoch context
-  result <- suppressWarnings(
+  captured <- capture_test_conditions(
     evaluate(
       mod,
       data = dataset,
@@ -397,9 +299,13 @@ test_that("evaluate() reports epoch in error messages", {
     )
   )
 
+  messages <- vapply(captured$warnings, conditionMessage, character(1))
+  expect_match(messages, "row 1 (epoch 1/2)", fixed = TRUE, all = FALSE)
+  expect_match(messages, "row 1 (epoch 2/2)", fixed = TRUE, all = FALSE)
+
   # Should complete despite metric errors
-  expect_type(result, "list")
-  expect_equal(result$n_errors, 1L)
+  expect_null(captured$error)
+  expect_equal(captured$value$n_errors, 1L)
 })
 
 test_that("epochs parameter coerces non-integer", {

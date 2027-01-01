@@ -2251,7 +2251,7 @@ test_that("MIPRO resumes an interrupted BO row without repeated provider calls",
   }
   metric <- function(prediction, expected) 1
   data <- data.frame(
-    question = c("one", "two", "three"),
+    question = c("one", "two"),
     answer = "ok"
   )
   program <- module(signature("question -> answer"))
@@ -2278,7 +2278,7 @@ test_that("MIPRO resumes an interrupted BO row without repeated provider calls",
       data,
       .llm = chat,
       control = optimizer_control(
-        max_metric_calls = 4L,
+        max_metric_calls = 3L,
         checkpoint_path = path,
         checkpoint_registry = registry,
         progress = FALSE
@@ -2287,14 +2287,14 @@ test_that("MIPRO resumes an interrupted BO row without repeated provider calls",
     "No candidate received full evaluation"
   )
   expect_true(identical(optimization_result(interrupted)$status, "partial"))
-  expect_equal(counter$calls, 4L)
+  expect_equal(counter$calls, 3L)
   expect_identical(
     optimization_result(interrupted)$stop_reason,
     "max_metric_calls"
   )
 
   resume_control <- optimizer_control(
-    max_metric_calls = 15L,
+    max_metric_calls = 10L,
     checkpoint_path = path,
     resume = TRUE,
     checkpoint_registry = registry,
@@ -2319,7 +2319,7 @@ test_that("MIPRO resumes an interrupted BO row without repeated provider calls",
     "optimizer.version",
     class = "dsprrr_optimizer_checkpoint_incompatible"
   )
-  expect_equal(counter$calls, 4L)
+  expect_equal(counter$calls, 3L)
 
   changed <- teleprompter
   changed@trial_temperature <- 0.7
@@ -2333,7 +2333,7 @@ test_that("MIPRO resumes an interrupted BO row without repeated provider calls",
     ),
     class = "dsprrr_optimizer_checkpoint_incompatible"
   )
-  expect_equal(counter$calls, 4L)
+  expect_equal(counter$calls, 3L)
 
   resumed <- dsprrr:::compile_mipro(
     teleprompter,
@@ -2342,7 +2342,7 @@ test_that("MIPRO resumes an interrupted BO row without repeated provider calls",
     .llm = chat,
     control = resume_control
   )
-  expect_equal(counter$calls, 15L)
+  expect_equal(counter$calls, 10L)
   expect_false(identical(optimization_result(resumed)$status, "partial"))
 
   fresh_counter <- new.env(parent = emptyenv())
@@ -2354,11 +2354,11 @@ test_that("MIPRO resumes an interrupted BO row without repeated provider calls",
     data,
     .llm = fresh_chat,
     control = optimizer_control(
-      max_metric_calls = 15L,
+      max_metric_calls = 10L,
       progress = FALSE
     )
   )
-  expect_equal(fresh_counter$calls, 15L)
+  expect_equal(fresh_counter$calls, 10L)
   expect_identical(
     optimization_result(resumed)$trials,
     optimization_result(fresh)$trials

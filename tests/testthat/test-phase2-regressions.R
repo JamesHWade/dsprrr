@@ -143,26 +143,25 @@ test_that("ContentPDF fingerprint and replay preserve url property", {
 test_that("signature parser accepts DSPy numeric and string bounds without crashing", {
   sig_num <- signature("text -> score: float(0, 1)")
   expect_s3_class(sig_num, "dsprrr::Signature")
-  expect_true(inherits(sig_num@output_type, "ellmer::TypeObject"))
-  expect_true(inherits(
-    sig_num@output_type@properties$score,
-    "ellmer::TypeBasic"
-  ))
+  expect_equal(sig_num@output_type@properties$score@type, "number")
 
   sig_str <- signature("text -> summary: string[10, 100]")
   expect_s3_class(sig_str, "dsprrr::Signature")
-  expect_true(inherits(
-    sig_str@output_type@properties$summary,
-    "ellmer::TypeBasic"
-  ))
+  expect_equal(sig_str@output_type@properties$summary@type, "string")
 })
 
 test_that("Module$print handles list-valued config entries without error", {
-  mod <- module(
+  # PredictModule has its own print method, so build the base class directly.
+  mod <- dsprrr:::Module$new(
     signature("x -> y"),
     config = list(params = list(temperature = 0.2), tag = "v1")
   )
-  expect_no_error(suppressMessages(print(mod)))
+  output <- paste(
+    capture.output(print(mod), type = "message"),
+    collapse = "\n"
+  )
+  expect_match(output, "params: <list>", fixed = TRUE)
+  expect_match(output, "tag: v1", fixed = TRUE)
 })
 
 test_that("PipelineModule$deepcopy, FnModule$reset_copy, and KNNFewShotModule$reset_copy preserve types and config", {
@@ -196,7 +195,11 @@ test_that("PipelineModule$deepcopy, FnModule$reset_copy, and KNNFewShotModule$re
   knn_reset <- knn_mod$reset_copy()
   expect_s3_class(knn_reset, "KNNFewShotModule")
   expect_identical(knn_reset$k, 1L)
-  expect_no_error(knn_mod$reset(hard = TRUE))
+  knn_mod$state$knn_queries <- 3L
+  knn_mod$state$demo_selections <- list(list(indices = 1L))
+  knn_mod$reset(hard = TRUE)
+  expect_identical(knn_mod$state$knn_queries, 0L)
+  expect_null(knn_mod$last_selection())
 })
 
 test_that("assert_length works with non-integer numeric bounds", {
@@ -218,14 +221,33 @@ test_that("BootstrapFewShotWithRandomSearch and MIPROv2 accept numeric double se
     max_labeled_demos = 1L,
     seed = 42
   )
-  expect_no_error(compile(
+  compiled <- compile(
     mod,
     tp_rs,
     train,
     valset = train,
     .llm = mock_llm,
     .cache = FALSE
-  ))
+  )
+  # A candidate that fails to compile is recorded, not raised.
+  expect_equal(
+    optimization_result(compiled)$trials$error,
+    rep(NA_character_, 3)
+  )
+
+  tp_mipro <- MIPROv2(
+    metric = metric_exact_match(field = "a"),
+    auto = NULL,
+    num_candidates = 1L,
+    max_bootstrapped_demos = 0L,
+    max_labeled_demos = 1L,
+    seed = 42
+  )
+  # One trial never reaches a scheduled full evaluation, hence the warning.
+  expect_warning(
+    compile(mod, tp_mipro, train, .llm = mock_llm),
+    class = "dsprrr_mipro_fallback_warning"
+  )
 })
 
 test_that("GridSearchTeleprompter handles empty trainset gracefully", {
@@ -239,7 +261,7 @@ test_that("GridSearchTeleprompter handles empty trainset gracefully", {
     res <- compile(mod, tp, empty_train),
     "Empty trainset"
   )
-  expect_s3_class(res, "Module")
+  expect_identical(res, mod)
 })
 
 test_that("evaluate() returns classed dsprrr_evaluation on empty data", {
